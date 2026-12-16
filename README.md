@@ -1,12 +1,40 @@
-# Nyamote Bridge downloads
+# Nyamote Bridge
 
-This repository only holds the installers for the **Nyamote Bridge**, the small Windows app that links VRChat on your PC to your Nyamote panels.
+The **Nyamote Bridge** is the small Windows app that links VRChat on your PC to your Nyamote panels. This repository holds its installers and its full source code, so you can check exactly what runs on your PC.
 
 - Website and dashboard: https://nyamote.lewdreality.com
 - Install and pairing guide: https://nyamote.lewdreality.com/download
+- Downloads: [Releases](../../releases)
 
-Get the newest installer from [Releases](../../releases).
+The installer is not code-signed yet, so Windows SmartScreen may warn you. Choose "More info", then "Run anyway". It installs for your Windows user only. Each release lists a SHA-256 checksum for the installer, and its tag points at the source it was built from.
 
-The installer is not code-signed yet, so Windows SmartScreen may warn you. Choose "More info", then "Run anyway". It installs for your Windows user only.
+## What the bridge does, and doesn't do
 
-Nyamote uses only VRChat's local OSC and OSCQuery. It never asks for your VRChat login.
+- It talks to VRChat only through VRChat's local OSC and OSCQuery on your PC. It never calls the VRChat web API and never asks for your VRChat login.
+- It connects to the Nyamote server you paired it with, using a device token. The token is sealed with Windows data protection (DPAPI) for your Windows user.
+- Integrations (music, heart rate, toys, PiShock and OpenShock, and others) are off until you turn them on. PiShock and OpenShock keys stay on your PC and are never sent to the Nyamote server. The bridge uses them to call PiShock or OpenShock directly.
+- Bug reports you file from the bridge send your title, your description, this PC's name, the bridge version and your system (for example `windows x86_64`).
+
+## Source layout
+
+| Path | What |
+|---|---|
+| `bridge/core` | The bridge without a window: VRChat discovery, OSC and OSCQuery, pairing, the server link, integrations and bug reports |
+| `bridge/src-tauri` | The Windows app (Tauri 2): window, tray icon, start with Windows |
+| `bridge/ui` | The window's HTML, CSS and JavaScript (no build step) |
+| `crates/protocol` | Messages and shared rules between the bridge and the server |
+
+## Building it yourself
+
+You need Windows 10 or 11, [Rust](https://rustup.rs) (stable), the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) and the Tauri CLI (`cargo install tauri-cli --version "^2"`).
+
+```
+cd bridge/src-tauri
+cargo tauri build
+```
+
+The installer is written to `target/release/bundle/nsis/`. Run the tests with `cargo test --workspace`.
+
+## License
+
+Copyright © 2026 Elfie. All rights reserved. The source is published so that anyone can read and check it. It is not licensed for reuse or redistribution.

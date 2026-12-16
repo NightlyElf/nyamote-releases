@@ -1,0 +1,429 @@
+//! Optional add-ons on the wearer's PC. Every one is off until the wearer turns it on in the
+//! Integrations page; the adult ones also need the 18+ confirmation.
+//!
+//! Each module keeps its I/O behind a small trait so the tests run against fakes and never reach a
+//! real device or third-party service. Modules talk to the runtime through [`Event`]s; the engine
+//! decides what reaches the server, VRChat or a device.
+
+use std::collections::BTreeMap;
+
+use nyamote_protocol::bridge::{Shocker, Toy, Track, DEFAULT_COOLDOWN_MS, MAX_COOLDOWN_MS};
+use serde::{Deserialize, Serialize};
+
+pub mod chatbox;
+pub mod heart_rate;
+pub mod lovense;
+pub mod music;
+pub mod openshock;
+pub mod pishock;
+pub mod running;
+pub mod steamvr;
+pub mod toys;
+pub mod xsoverlay;
+
+/// Everything the wearer can switch on. Stored in `bridge.json` as `integrations`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct IntegrationSettings {
+    pub chatbox: ChatboxSettings,
+    pub music: MusicSettings,
+    pub heart_rate: HeartRateSettings,
+    pub steamvr: SteamVrSettings,
+    pub sleep: SleepSettings,
+    pub leash: LeashSettings,
+    pub xsoverlay: XsOverlaySettings,
+    pub adult: AdultSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChatboxSettings {
+    /// Nyamote writes to the chatbox (viewer lines and activity lines).
+    pub enabled: bool,
+    /// When VRCOSC starts (it writes the chatbox itself), turn [`Self::enabled`] off once instead of
+    /// fighting it. The wearer may turn it back on; it then stays on.
+    pub defer_to_vrcosc: bool,
+}
+
+impl Default for ChatboxSettings {
+    fn default() -> Self {
+        Self { enabled: false, defer_to_vrcosc: true }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct MusicSettings {
+    pub enabled: bool,
+    /// Also share what web browsers play (off: browsers are ignored).
+    pub allow_browsers: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct HeartRateSettings {
+    pub enabled: bool,
+    /// Only use a monitor whose name contains this; empty takes the first one found.
+    pub device: String,
+    /// Write the heart rate to avatar parameters too (only names the avatar has).
+    pub avatar_params: bool,
+    /// The wearer's own parameters, written whether or not `avatar_params` is on (only names the
+    /// avatar has).
+    pub custom: Vec<HrParam>,
+}
+
+/// Most custom heart rate parameters the window lets the wearer add.
+pub const MAX_HR_PARAMS: usize = 16;
+
+/// One avatar parameter the wearer named, and what it shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct HrParam {
+    pub name: String,
+    pub show: HrShow,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HrShow {
+    /// Beats per minute, int 0–255.
+    #[default]
+    Bpm,
+    /// One digit of the rate, int 0–9.
+    Ones,
+    Tens,
+    Hundreds,
+    /// Float 0–1 (200 bpm is 1).
+    Percent,
+    /// Float -1–1 (200 bpm is 1).
+    Signed,
+    /// Bool that flips on every reading.
+    Beat,
+    /// Bool, true while a monitor sends.
+    Connected,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct SteamVrSettings {
+    /// Registered with SteamVR and started with it.
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SleepSettings {
+    pub enabled: bool,
+    /// Avatar parameter (bool) that says the wearer sleeps, e.g. set by an OyasumiVR OSC automation.
+    pub param: String,
+    pub on_sleep: SleepAction,
+    /// Look to apply when falling asleep (with [`SleepAction::Look`]).
+    pub look: Option<i64>,
+    /// Start sharing again on waking, if sleep stopped it.
+    pub resume_on_wake: bool,
+}
+
+impl Default for SleepSettings {
+    fn default() -> Self {
+        Self { enabled: false, param: "Nyamote/Sleep".into(), on_sleep: SleepAction::Stop, look: None, resume_on_wake: false }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SleepAction {
+    /// Stop sharing (reason `asleep`).
+    #[default]
+    Stop,
+    /// Apply a look and keep sharing.
+    Look,
+    /// Only tell the wearer.
+    Nothing,
+}
+
+/// The leash: an avatar leash grabbed in game walks the wearer the way it is pulled.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LeashSettings {
+    pub enabled: bool,
+    /// The parameters are `<prefix>_IsGrabbed`, `<prefix>_Stretch` and `<prefix>_X+` … `<prefix>_Z-`.
+    pub prefix: String,
+    /// The fastest walk, 1–100 % of a full stick.
+    pub strength: u8,
+    /// Stretch below this (0–90 %) does not pull.
+    pub deadzone: u8,
+}
+
+impl Default for LeashSettings {
+    fn default() -> Self {
+        Self { enabled: false, prefix: "Leash".into(), strength: 50, deadzone: 15 }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct XsOverlaySettings {
+    /// Asks and messages also show as XSOverlay notifications.
+    pub enabled: bool,
+}
+
+/// Shockers and toys. Nothing here runs until `confirmed` is set by the 18+ confirmation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct AdultSettings {
+    /// When the wearer confirmed being 18 or older (RFC 3339), `None` until then.
+    pub confirmed_at: Option<String>,
+    pub openshock: OpenShockSettings,
+    pub pishock: PiShockSettings,
+    pub toys: ToySettings,
+    pub lovense: LovenseSettings,
+}
+
+impl AdultSettings {
+    pub fn confirmed(&self) -> bool {
+        self.confirmed_at.is_some()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OpenShockSettings {
+    pub enabled: bool,
+    /// The wearer's API token. Never leaves this PC; sealed on disk.
+    #[serde(with = "crate::secret::opt", skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    pub api_url: String,
+    /// Shockers the wearer exposed, by OpenShock id, with the wearer's caps.
+    pub shockers: BTreeMap<String, ShockerCaps>,
+}
+
+impl Default for OpenShockSettings {
+    fn default() -> Self {
+        Self { enabled: false, token: None, api_url: openshock::DEFAULT_API.into(), shockers: BTreeMap::new() }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PiShockSettings {
+    pub enabled: bool,
+    /// The PiShock.com username the commands are sent as.
+    pub username: String,
+    /// The account's API key. Never leaves this PC; sealed on disk.
+    #[serde(with = "crate::secret::opt", skip_serializing_if = "Option::is_none")]
+    pub apikey: Option<String>,
+    /// Shockers by the bridge's own number (the wire id is `ps:<n>`), each with its share code.
+    pub shockers: BTreeMap<String, PiShocker>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PiShocker {
+    /// The share code made on PiShock.com. Never leaves this PC; sealed on disk.
+    #[serde(with = "crate::secret::opt", skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    pub caps: ShockerCaps,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShockerCaps {
+    pub name: String,
+    /// Shown on the panel at all.
+    pub exposed: bool,
+    /// Shock stays off until the wearer enables it; vibrate and beep work without it.
+    pub shock_enabled: bool,
+    /// 1–100.
+    pub max_intensity: u8,
+    /// OpenShock 300–30000, PiShock 1000–15000 (the services' ranges).
+    pub max_duration_ms: u16,
+    /// Gap between two actions on this shocker, across all viewers, 0–60000. 0 = none.
+    pub cooldown_ms: u16,
+}
+
+impl Default for ShockerCaps {
+    fn default() -> Self {
+        Self { name: String::new(), exposed: false, shock_enabled: false, max_intensity: 25, max_duration_ms: 1000, cooldown_ms: DEFAULT_COOLDOWN_MS }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ToySettings {
+    /// Bluetooth toys through Intiface Central (Buttplug protocol).
+    pub enabled: bool,
+    pub intiface_url: String,
+    /// The strongest level viewers can set, 0–100.
+    pub max_level: u8,
+}
+
+impl Default for ToySettings {
+    fn default() -> Self {
+        Self { enabled: false, intiface_url: toys::DEFAULT_URL.into(), max_level: 100 }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LovenseSettings {
+    /// Lovense Remote's local "game mode" API.
+    pub enabled: bool,
+    pub url: String,
+    /// The strongest level viewers can set, 0–100.
+    pub max_level: u8,
+}
+
+impl Default for LovenseSettings {
+    fn default() -> Self {
+        Self { enabled: false, url: lovense::DEFAULT_URL.into(), max_level: 100 }
+    }
+}
+
+impl IntegrationSettings {
+    pub fn openshock_on(&self) -> bool {
+        self.adult.confirmed() && self.adult.openshock.enabled && self.adult.openshock.token.is_some()
+    }
+
+    pub fn pishock_on(&self) -> bool {
+        let p = &self.adult.pishock;
+        self.adult.confirmed() && p.enabled && !p.username.trim().is_empty() && p.apikey.is_some()
+    }
+
+    /// The share codes to send with, by the bridge's number. Empty codes are left out.
+    pub fn pishock_codes(&self) -> BTreeMap<String, String> {
+        self.adult
+            .pishock
+            .shockers
+            .iter()
+            .filter_map(|(id, s)| s.code.as_ref().filter(|c| !c.trim().is_empty()).map(|c| (id.clone(), c.trim().to_string())))
+            .collect()
+    }
+
+    pub fn toys_on(&self) -> bool {
+        self.adult.confirmed() && self.adult.toys.enabled
+    }
+
+    pub fn lovense_on(&self) -> bool {
+        self.adult.confirmed() && self.adult.lovense.enabled
+    }
+
+    /// The shockers viewers may see, with the wearer's caps: OpenShock's, then PiShock's.
+    pub fn exposed_shockers(&self) -> Vec<Shocker> {
+        let mut out = Vec::new();
+        if self.openshock_on() {
+            let range = (openshock::MIN_DURATION_MS, openshock::MAX_DURATION_MS, 100);
+            out.extend(self.adult.openshock.shockers.iter().filter_map(|(id, c)| shocker(id.clone(), c, range)));
+        }
+        if self.pishock_on() {
+            let codes = self.pishock_codes();
+            let range = (pishock::MIN_DURATION_MS, pishock::MAX_DURATION_MS, pishock::STEP_MS);
+            out.extend(
+                self.adult
+                    .pishock
+                    .shockers
+                    .iter()
+                    .filter(|(id, _)| codes.contains_key(*id))
+                    .filter_map(|(id, s)| shocker(format!("{}{id}", pishock::PREFIX), &s.caps, range)),
+            );
+        }
+        out
+    }
+
+    /// The same settings with secrets removed, for the window.
+    pub fn redacted(&self) -> Self {
+        let mut s = self.clone();
+        s.adult.openshock.token = s.adult.openshock.token.as_ref().map(|_| String::new());
+        s.adult.pishock.apikey = s.adult.pishock.apikey.as_ref().map(|_| String::new());
+        for p in s.adult.pishock.shockers.values_mut() {
+            p.code = p.code.as_ref().map(|_| String::new());
+        }
+        s
+    }
+}
+
+/// One exposed shocker on the wire, its length capped to the service's `(min, max, step)`.
+fn shocker(id: String, c: &ShockerCaps, (min, max, step): (u16, u16, u16)) -> Option<Shocker> {
+    if !c.exposed {
+        return None;
+    }
+    let max_duration_ms = c.max_duration_ms.clamp(min, max) / step * step;
+    Some(Shocker {
+        name: if c.name.trim().is_empty() { id.clone() } else { c.name.clone() },
+        id,
+        shock_enabled: c.shock_enabled,
+        max_intensity: c.max_intensity.clamp(1, 100),
+        max_duration_ms: max_duration_ms.max(min),
+        min_duration_ms: min,
+        duration_step_ms: step,
+        cooldown_ms: c.cooldown_ms.min(MAX_COOLDOWN_MS),
+    })
+}
+
+/// Where a toy is reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ToySource {
+    Intiface,
+    Lovense,
+}
+
+impl ToySource {
+    /// Toy ids on the wire carry their source, e.g. `bp:3` or `lv:abc123`.
+    pub fn prefix(self) -> &'static str {
+        match self {
+            ToySource::Intiface => "bp:",
+            ToySource::Lovense => "lv:",
+        }
+    }
+
+    pub fn of(id: &str) -> Option<(ToySource, &str)> {
+        [ToySource::Intiface, ToySource::Lovense].into_iter().find_map(|s| id.strip_prefix(s.prefix()).map(|rest| (s, rest)))
+    }
+}
+
+/// From an integration task to the runtime.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    /// `None`: the monitor went away.
+    HeartRate(Option<u16>),
+    /// `None`: nothing plays.
+    Track(Option<Track>),
+    /// VRCOSC started or stopped.
+    Vrcosc(bool),
+    /// The toys one source has now (ids already prefixed).
+    Toys { source: ToySource, toys: Vec<Toy> },
+    /// The shockers on the wearer's OpenShock account (id, name).
+    ShockersFound(Vec<(String, String)>),
+    /// Something the wearer should know (a device refused, a token is wrong).
+    Problem { title: String, body: String },
+}
+
+/// Now as RFC 3339 in UTC, for [`AdultSettings::confirmed_at`].
+pub fn now_rfc3339() -> String {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    rfc3339(secs)
+}
+
+fn rfc3339(secs: u64) -> String {
+    let (days, rem) = (secs / 86_400, secs % 86_400);
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn rfc3339() {
+        assert_eq!(super::rfc3339(0), "1970-01-01T00:00:00Z");
+        assert_eq!(super::rfc3339(1_798_761_599), "2026-12-31T23:59:59Z");
+        assert_eq!(super::rfc3339(951_782_400), "2000-02-29T00:00:00Z");
+    }
+}

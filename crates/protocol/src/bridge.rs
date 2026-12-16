@@ -1,0 +1,278 @@
+//! Messages between the desktop bridge and the server on `/ws/bridge`.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{ParamInfo, Value};
+
+pub type ViewerId = u64;
+
+/// Bridge → server.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum BridgeMsg {
+    /// First message after connecting.
+    Hello {
+        protocol: u32,
+        app_version: String,
+        /// VRChat user id (`usr_…`), when the bridge knows it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vrc_user: Option<String>,
+        /// Sharing on or off in the bridge right now. Older bridges leave it out (then: on).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sharing: Option<bool>,
+        /// Safety mode on or off in the bridge right now. Older bridges leave it out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        safe_mode: Option<bool>,
+    },
+    /// The avatar now worn, with its full parameter list (blocked ones already removed).
+    Avatar {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        params: Vec<ParamInfo>,
+    },
+    /// VRChat closed or no avatar is known.
+    AvatarUnload,
+    /// Parameter values changed in game (coalesced).
+    Params { changes: BTreeMap<String, Value> },
+    /// Sharing was started or stopped from the bridge, tray, wrist or by Safe Mode / sleep.
+    Sharing {
+        on: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<StopReason>,
+    },
+    /// Which integrations are switched on, so the panel can show their cards and controls.
+    Integrations(IntegrationState),
+    /// Heart rate in bpm, or `None` when the monitor went away.
+    HeartRate { bpm: Option<u16> },
+    NowPlaying { track: Option<Track> },
+    /// The wearer answered an "ask" request (from the bridge window or XSOverlay).
+    AskReply { viewer: ViewerId, admit: bool },
+    /// The wearer removed a viewer; `block` keeps them out for good.
+    Kick { viewer: ViewerId, block: bool },
+    /// The wearer picked a look from the bridge or the wrist.
+    UseLook { look: i64 },
+    /// Safety mode in the bridge: while on, every adult control is locked.
+    SafeMode { on: bool },
+    /// Whether the chatbox line with this `id` went to VRChat or was dropped (chatbox off, too soon).
+    ChatboxDone { id: u64, sent: bool },
+    Pong { n: u64 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason {
+    Wearer,
+    SafeMode,
+    Asleep,
+    AppClosing,
+    /// The wearer pressed stop in the dashboard (the server sent `stop_sharing`).
+    Dashboard,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IntegrationState {
+    #[serde(default)]
+    pub heart_rate: bool,
+    #[serde(default)]
+    pub music: bool,
+    #[serde(default)]
+    pub chatbox: bool,
+    /// Shockers the wearer exposed (OpenShock ids, or `ps:<n>` for PiShock), with their display names and limits.
+    #[serde(default)]
+    pub shockers: Vec<Shocker>,
+    /// Toys from Bluetooth or Lovense Remote.
+    #[serde(default)]
+    pub toys: Vec<Toy>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shocker {
+    pub id: String,
+    pub name: String,
+    /// Shock stays off until the wearer enables it.
+    pub shock_enabled: bool,
+    /// 1–100.
+    pub max_intensity: u8,
+    pub max_duration_ms: u16,
+    /// The shortest command the service accepts (OpenShock 300 ms, PiShock 1 s).
+    #[serde(default = "default_min_duration_ms")]
+    pub min_duration_ms: u16,
+    /// Lengths go in steps of this (PiShock counts whole seconds).
+    #[serde(default = "default_duration_step_ms")]
+    pub duration_step_ms: u16,
+    /// The wearer's gap between two actions on this shocker, across all viewers. 0 = none.
+    /// Bridges that leave it out get [`DEFAULT_COOLDOWN_MS`].
+    #[serde(default = "default_cooldown_ms")]
+    pub cooldown_ms: u16,
+}
+
+/// The cooldown of a shocker whose bridge does not report one.
+pub const DEFAULT_COOLDOWN_MS: u16 = 1000;
+/// The longest cooldown a wearer can set.
+pub const MAX_COOLDOWN_MS: u16 = 60_000;
+
+fn default_cooldown_ms() -> u16 {
+    DEFAULT_COOLDOWN_MS
+}
+
+fn default_min_duration_ms() -> u16 {
+    300
+}
+
+fn default_duration_step_ms() -> u16 {
+    100
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Toy {
+    pub id: String,
+    pub name: String,
+    /// One slider per function, e.g. "Vibrate", "Rotate".
+    pub functions: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Track {
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artist: Option<String>,
+    /// Small cover image as a `data:` URL, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
+}
+
+/// Server → bridge.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum ServerMsg {
+    Welcome { user: String, device: String },
+    /// The wearer's own extra blocklist patterns.
+    Config { blocklist: Vec<String> },
+    /// Set one avatar parameter.
+    Set { name: String, value: Value },
+    /// Set several at once (a look or a random roll).
+    SetMany { changes: BTreeMap<String, Value> },
+    /// Stop forwarding these noisy parameters.
+    Suppress { names: Vec<String> },
+    /// Switch into an avatar (`/avatar/change`).
+    ChangeAvatar { id: String },
+    /// Height in metres, already clamped to the wearer's range.
+    Height { meters: f32 },
+    /// Movement pad, each -1..1. All zero means stop.
+    Move { vertical: f32, horizontal: f32, turn: f32 },
+    /// Someone asks to be let in.
+    Ask { viewer: ViewerId, name: String, panel: String },
+    /// Who is on the wearer's panels now.
+    Viewers { list: Vec<ViewerInfo> },
+    /// A chatbox line (the bridge rate-limits it to one every 2 s). Lines a viewer typed carry an
+    /// `id`, and the bridge answers them with [`BridgeMsg::ChatboxDone`].
+    Chatbox {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<u64>,
+    },
+    /// An ask ended without the bridge: answered on the dashboard, timed out, or the viewer left.
+    /// The bridge drops its prompt. Added in protocol 1; older bridges ignore it.
+    AskDone { viewer: ViewerId },
+    Shock { shocker: String, action: ShockAction, intensity: u8, duration_ms: u16 },
+    /// Toy function level 0..1. The bridge zeroes everything when sharing stops.
+    ToyLevel { toy: String, function: u8, level: f32 },
+    /// Stop sharing, as if the wearer pressed stop in the bridge (from the dashboard or the app).
+    /// The bridge answers with `sharing { on: false, reason: dashboard }`. Older bridges ignore it.
+    StopSharing,
+    Notice { level: NoticeLevel, title: String, body: String },
+    Ping { n: u64 },
+    /// The wearer's looks for the avatar worn now, so the bridge and the wrist can switch them with
+    /// [`BridgeMsg::UseLook`]. Sent after `config`, after every avatar change and whenever looks are
+    /// edited. Added in protocol 1; older bridges ignore it.
+    Looks { list: Vec<LookInfo> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LookInfo {
+    pub id: i64,
+    pub name: String,
+    /// The panel the look belongs to.
+    pub panel: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViewerInfo {
+    pub id: ViewerId,
+    pub name: String,
+    pub panel: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShockAction {
+    Vibrate,
+    Shock,
+    Beep,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoticeLevel {
+    Info,
+    Warn,
+    Error,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Access, ParamKind};
+
+    #[test]
+    fn bridge_round_trip() {
+        let msg = BridgeMsg::Avatar {
+            id: "avtr_3e1f0c2a-7b31-4d6e-9a0b-1234567890ab".into(),
+            name: Some("Beast Magician".into()),
+            params: vec![ParamInfo {
+                name: "Tail".into(),
+                kind: ParamKind::Float,
+                value: Some(Value::Float(0.35)),
+                access: Access::ReadWrite,
+            }],
+        };
+        let json = serde_json::to_string(&msg).unwrap();
+        assert!(json.starts_with(r#"{"t":"avatar""#), "{json}");
+        assert_eq!(serde_json::from_str::<BridgeMsg>(&json).unwrap(), msg);
+    }
+
+    #[test]
+    fn wire_shapes() {
+        let set = ServerMsg::Set { name: "Hat".into(), value: Value::Bool(true) };
+        assert_eq!(
+            serde_json::to_string(&set).unwrap(),
+            r#"{"t":"set","name":"Hat","value":{"type":"bool","value":true}}"#
+        );
+        let hello: BridgeMsg =
+            serde_json::from_str(r#"{"t":"hello","protocol":1,"app_version":"0.1.0"}"#).unwrap();
+        assert_eq!(hello, BridgeMsg::Hello { protocol: 1, app_version: "0.1.0".into(), vrc_user: None, sharing: None, safe_mode: None });
+        let integ: BridgeMsg = serde_json::from_str(r#"{"t":"integrations","music":true}"#).unwrap();
+        assert_eq!(
+            integ,
+            BridgeMsg::Integrations(IntegrationState { music: true, ..Default::default() })
+        );
+        let old: Shocker = serde_json::from_str(
+            r#"{"id":"s1","name":"Collar","shock_enabled":false,"max_intensity":20,"max_duration_ms":900}"#,
+        )
+        .unwrap();
+        assert_eq!(old.cooldown_ms, DEFAULT_COOLDOWN_MS, "older bridges keep the old 1 s cooldown");
+        let none: Shocker = serde_json::from_str(
+            r#"{"id":"s1","name":"Collar","shock_enabled":false,"max_intensity":20,"max_duration_ms":900,"cooldown_ms":0}"#,
+        )
+        .unwrap();
+        assert_eq!(none.cooldown_ms, 0);
+        let looks = ServerMsg::Looks { list: vec![LookInfo { id: 7, name: "Cozy".into(), panel: "Main".into() }] };
+        assert_eq!(
+            serde_json::to_string(&looks).unwrap(),
+            r#"{"t":"looks","list":[{"id":7,"name":"Cozy","panel":"Main"}]}"#
+        );
+    }
+}

@@ -1,0 +1,174 @@
+//! The integration tasks that run now, started and stopped as the settings change.
+
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+
+use super::openshock::ShockCmd;
+use super::toys::ToyCmd;
+use super::{chatbox, heart_rate, lovense, music, openshock, pishock, toys, xsoverlay, Event, IntegrationSettings, ToySource};
+use crate::engine::UiEvent;
+
+/// A task that ends when its sender is dropped (so it can stop its devices first).
+struct Feed<T, K> {
+    key: K,
+    tx: mpsc::UnboundedSender<T>,
+}
+
+/// A task that is simply aborted.
+struct Task<K> {
+    key: K,
+    handle: JoinHandle<()>,
+}
+
+impl<K> Drop for Task<K> {
+    fn drop(&mut self) {
+        self.handle.abort();
+    }
+}
+
+pub struct Running {
+    events: mpsc::UnboundedSender<Event>,
+    vrcosc: Option<Task<()>>,
+    music: Option<Task<bool>>,
+    heart: Option<Task<String>>,
+    shock: Option<Feed<ShockCmd, (String, String)>>,
+    pishock: Option<Feed<ShockCmd, (pishock::Account, std::collections::BTreeMap<String, String>)>>,
+    intiface: Option<Feed<ToyCmd, String>>,
+    lovense: Option<Feed<ToyCmd, String>>,
+    xs: Option<xsoverlay::Notifier>,
+}
+
+impl Running {
+    pub fn new(events: mpsc::UnboundedSender<Event>) -> Self {
+        Self { events, vrcosc: None, music: None, heart: None, shock: None, pishock: None, intiface: None, lovense: None, xs: None }
+    }
+
+    /// Start what was turned on, stop what was turned off, restart what changed.
+    pub fn update(&mut self, s: &IntegrationSettings) {
+        let ev = self.events.clone();
+        // Watched while the wearer wants to give way, even with the chatbox off: the engine turns it back
+        // on when VRCOSC closes, if it was the one that turned it off.
+        let want_vrcosc = s.chatbox.defer_to_vrcosc;
+        sync(&mut self.vrcosc, want_vrcosc.then_some(()), |_| {
+            #[cfg(windows)]
+            let h = tokio::spawn(chatbox::watch(chatbox::System, ev.clone()));
+            #[cfg(not(windows))]
+            let h = tokio::spawn(async {});
+            h
+        });
+        if !want_vrcosc {
+            let _ = self.events.send(Event::Vrcosc(false));
+        }
+
+        let ev = self.events.clone();
+        let music_was_on = self.music.is_some();
+        sync(&mut self.music, s.music.enabled.then_some(s.music.allow_browsers), |allow| {
+            #[cfg(windows)]
+            let h = tokio::spawn(music::watch(music::System::default(), allow, ev.clone()));
+            #[cfg(not(windows))]
+            let h = {
+                let _ = allow;
+                tokio::spawn(async {})
+            };
+            h
+        });
+        if music_was_on && self.music.is_none() {
+            let _ = self.events.send(Event::Track(None));
+        }
+
+        let ev = self.events.clone();
+        let heart_was_on = self.heart.is_some();
+        sync(&mut self.heart, s.heart_rate.enabled.then(|| s.heart_rate.device.clone()), |device| {
+            tokio::spawn(heart_rate::watch(device, ev.clone()))
+        });
+        if heart_was_on && self.heart.is_none() {
+            let _ = self.events.send(Event::HeartRate(None));
+        }
+
+        let os = &s.adult.openshock;
+        let want = s.openshock_on().then(|| (os.api_url.clone(), os.token.clone().unwrap_or_default()));
+        if self.shock.as_ref().map(|f| &f.key) != want.as_ref() {
+            self.shock = want.map(|key| {
+                let (tx, rx) = mpsc::unbounded_channel();
+                tokio::spawn(openshock::run(openshock::Http::new(&key.0, &key.1), rx, self.events.clone()));
+                Feed { key, tx }
+            });
+        }
+
+        let ps = &s.adult.pishock;
+        let want = s.pishock_on().then(|| {
+            let account = pishock::Account { username: ps.username.trim().to_string(), apikey: ps.apikey.clone().unwrap_or_default() };
+            (account, s.pishock_codes())
+        });
+        if self.pishock.as_ref().map(|f| &f.key) != want.as_ref() {
+            self.pishock = want.map(|key| {
+                let (tx, rx) = mpsc::unbounded_channel();
+                tokio::spawn(pishock::run(pishock::Http::new(key.0.clone()), key.1.clone(), rx, self.events.clone()));
+                Feed { key, tx }
+            });
+        }
+
+        let want = s.toys_on().then(|| s.adult.toys.intiface_url.clone());
+        if self.intiface.as_ref().map(|f| &f.key) != want.as_ref() {
+            if self.intiface.take().is_some() {
+                let _ = self.events.send(Event::Toys { source: ToySource::Intiface, toys: Vec::new() });
+            }
+            self.intiface = want.map(|key| {
+                let (tx, rx) = mpsc::unbounded_channel();
+                tokio::spawn(toys::run(key.clone(), rx, self.events.clone()));
+                Feed { key, tx }
+            });
+        }
+
+        let want = s.lovense_on().then(|| s.adult.lovense.url.clone());
+        if self.lovense.as_ref().map(|f| &f.key) != want.as_ref() {
+            if self.lovense.take().is_some() {
+                let _ = self.events.send(Event::Toys { source: ToySource::Lovense, toys: Vec::new() });
+            }
+            self.lovense = want.map(|key| {
+                let (tx, rx) = mpsc::unbounded_channel();
+                tokio::spawn(lovense::run(lovense::Http::new(&key), rx, self.events.clone()));
+                Feed { key, tx }
+            });
+        }
+
+        if s.xsoverlay.enabled != self.xs.is_some() {
+            self.xs = if s.xsoverlay.enabled {
+                xsoverlay::Notifier::new().map_err(|e| tracing::warn!("XSOverlay: {e}")).ok()
+            } else {
+                None
+            };
+        }
+    }
+
+    pub fn shock(&self, cmd: ShockCmd) {
+        let tx = if cmd.shocker.starts_with(pishock::PREFIX) { self.pishock.as_ref().map(|f| &f.tx) } else { self.shock.as_ref().map(|f| &f.tx) };
+        if let Some(tx) = tx {
+            let _ = tx.send(cmd);
+        }
+    }
+
+    pub fn toy(&self, toy: &str, function: u8, level: f32) {
+        let Some((source, id)) = ToySource::of(toy) else { return };
+        let feed = match source {
+            ToySource::Intiface => &self.intiface,
+            ToySource::Lovense => &self.lovense,
+        };
+        if let Some(f) = feed {
+            let _ = f.tx.send(ToyCmd { toy: id.to_string(), function, level });
+        }
+    }
+
+    pub fn ui(&self, ev: &UiEvent) {
+        if let Some(xs) = &self.xs {
+            xs.show(ev);
+        }
+    }
+}
+
+fn sync<K: PartialEq + Clone>(slot: &mut Option<Task<K>>, want: Option<K>, start: impl FnOnce(K) -> JoinHandle<()>) {
+    if slot.as_ref().map(|t| &t.key) == want.as_ref() {
+        return;
+    }
+    *slot = want.map(|key| Task { handle: start(key.clone()), key });
+}

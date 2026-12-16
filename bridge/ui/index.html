@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nyamote</title>
+  <link rel="stylesheet" href="fonts/fonts.css">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <aside class="side">
+    <div class="brand"><img src="logo.svg" alt="" width="24" height="24"><span>Nyamote</span><span class="tag">Bridge</span></div>
+
+    <div class="sec">Status</div>
+    <div class="uptime"><span class="dim">Uptime</span><span id="uptime" class="mono">00:00:00</span></div>
+    <div id="pill" class="stat"><span class="dot"></span><span id="pill-text">Starting</span></div>
+    <div id="st-vrchat" class="stat"><span class="dot"></span><span id="st-vrchat-text">VRChat: -</span></div>
+    <div id="st-share" class="stat"><span class="dot"></span><span id="st-share-text">Sharing: -</span></div>
+
+    <button id="share" class="share" hidden>
+      <span id="share-title">Stop sharing</span>
+      <span id="share-sub" class="sub">Viewers can change your avatar</span>
+    </button>
+
+    <nav id="tabs" class="tabs" hidden>
+      <div class="sec">Pages</div>
+      <button data-tab="home" class="on">Home</button>
+      <button data-tab="viewers">Viewers <span id="viewer-count" class="count" hidden></span></button>
+      <button data-tab="integrations">Integrations</button>
+      <button data-tab="themes">Themes</button>
+      <button data-tab="reports">Bug reports <span id="report-count" class="count" hidden></span></button>
+      <button data-tab="settings">Settings</button>
+    </nav>
+
+    <div class="side-foot">
+      <span id="side-user" class="who" hidden><b id="side-user-name">-</b></span>
+      <span class="dim small">v<span id="side-version">-</span></span>
+    </div>
+    <p class="copy dim">© 2026 Elfie. All rights reserved.</p>
+  </aside>
+
+  <div class="pane">
+    <!-- Shown until the device is paired. -->
+    <section id="pair-view" class="view" hidden>
+      <header class="page-h">
+        <h1>Pair this PC</h1>
+        <p>On the Nyamote dashboard, open Devices and press <b>Pair a bridge</b>. Type the code here.</p>
+      </header>
+      <form id="pair-form" class="card">
+        <div class="card-h">Pairing code</div>
+        <div class="stack">
+          <label>Server
+            <input id="pair-server" type="text" autocomplete="off" spellcheck="false" value="nyamote.lewdreality.com" placeholder="nyamote.lewdreality.com" required>
+          </label>
+          <label>Code
+            <input id="pair-code" class="code" type="text" autocomplete="off" spellcheck="false" maxlength="7" placeholder="ABC234" required>
+          </label>
+          <p id="pair-error" class="error" hidden></p>
+          <button id="pair-button" class="primary" type="submit">Pair</button>
+        </div>
+      </form>
+    </section>
+
+    <main id="main-view" hidden>
+      <section id="tab-home" class="view">
+        <header class="page-h">
+          <h1>Home</h1>
+          <p>Your avatar, your viewers and what they can do right now.</p>
+        </header>
+
+        <div id="rejected" class="banner error" hidden>
+          The server no longer knows this PC. It was probably removed on the dashboard.
+          <button id="pair-again" class="link">Pair again</button>
+        </div>
+
+        <div id="asks"></div>
+
+        <div class="grid">
+          <div class="card rows">
+            <div class="card-h">Session</div>
+            <div class="row"><span class="dim">Server</span><span id="s-server">-</span></div>
+            <div class="row"><span class="dim">VRChat</span><span id="s-vrchat">-</span></div>
+            <div class="row"><span class="dim">Avatar</span><span id="s-avatar" class="ellipsis">-</span></div>
+            <div class="row"><span class="dim">Viewers</span><span id="s-viewers">0</span></div>
+            <div class="row" id="lock-row" hidden><span class="dim">Panel lock</span><span class="warn">On in game</span></div>
+          </div>
+
+          <div class="card rows">
+            <div class="card-h">Safety</div>
+            <label class="row switch">
+              <span>Safety mode<span class="hint">Locks every control marked 18+.</span></span>
+              <input id="safe" type="checkbox"><span class="knob"></span>
+            </label>
+          </div>
+        </div>
+
+        <div id="looks-card" class="card" hidden>
+          <div class="card-h">Looks</div>
+          <ul id="looks" class="list"></ul>
+        </div>
+
+        <div id="notices-card" class="card" hidden>
+          <div class="card-h row"><span>Messages</span><button id="dismiss" class="link">Clear</button></div>
+          <ul id="notices" class="list"></ul>
+        </div>
+      </section>
+
+      <section id="tab-viewers" class="view" hidden>
+        <header class="page-h">
+          <h1>Viewers</h1>
+          <p>People on your panels right now. Kick sends them out; Block keeps them out.</p>
+        </header>
+        <div class="card">
+          <div class="card-h">On your panels</div>
+          <p id="viewers-empty" class="empty">Nobody is on your panels right now.</p>
+          <ul id="viewers" class="list"></ul>
+        </div>
+      </section>
+
+      <section id="tab-integrations" class="view" hidden>
+        <header class="page-h">
+          <h1>Integrations</h1>
+          <p>Everything here is off until you turn it on. Nothing leaves this PC unless a card says so.</p>
+        </header>
+        <p id="integ-error" class="error" hidden></p>
+        <div id="integ" class="integ"></div>
+        <h2 class="sec-h">18+</h2>
+        <div id="adult" class="integ"></div>
+      </section>
+
+      <section id="tab-themes" class="view" hidden>
+        <header class="page-h">
+          <h1>Themes</h1>
+          <p>Colours for this window. The dashboard keeps its own.</p>
+        </header>
+        <div class="card">
+          <div class="card-h">Pick a theme</div>
+          <div id="themes" class="themes"></div>
+        </div>
+      </section>
+
+      <section id="tab-reports" class="view" hidden>
+        <header class="page-h">
+          <h1>Bug reports</h1>
+          <p>Tell the Nyamote team what went wrong, then follow the answer here.</p>
+        </header>
+
+        <div id="report-list-view" class="reports">
+          <form id="report-form" class="card">
+            <div class="card-h">Report a problem</div>
+            <div class="stack">
+              <label>Title
+                <input id="report-title" type="text" maxlength="120" autocomplete="off" placeholder="The radial for Ears stops at 50" required>
+              </label>
+              <label>What happened
+                <textarea id="report-body" rows="5" maxlength="5000" placeholder="What you did, what you expected and what happened instead." required></textarea>
+              </label>
+              <p class="hint">Sent with it: your account, this PC's name, the bridge version and your system (for example windows x86_64). Never paste passwords or keys.</p>
+              <p id="report-error" class="error" hidden></p>
+              <button id="report-send" class="primary" type="submit">Send report</button>
+            </div>
+          </form>
+
+          <div class="card">
+            <div class="card-h row"><span>Your reports</span><button id="reports-reload" class="link">Refresh</button></div>
+            <p id="reports-empty" class="empty">You haven't filed any reports.</p>
+            <p id="reports-error" class="error empty" hidden></p>
+            <ul id="reports" class="list reports-list"></ul>
+          </div>
+        </div>
+
+        <div id="report-view" class="reports" hidden>
+          <div><button id="report-back" class="link">← All reports</button></div>
+          <div class="card">
+            <div class="card-h row"><span id="rv-title" class="grow">-</span><span id="rv-status" class="status">-</span></div>
+            <div class="stack">
+              <p id="rv-meta" class="hint">-</p>
+              <p id="rv-body" class="msg-body"></p>
+            </div>
+          </div>
+          <ul id="rv-messages" class="thread"></ul>
+          <form id="reply-form" class="card">
+            <div class="stack">
+              <label>Reply
+                <textarea id="reply-body" rows="3" maxlength="5000" placeholder="Add details or answer the team." required></textarea>
+              </label>
+              <p id="reply-error" class="error" hidden></p>
+              <button id="reply-send" class="primary" type="submit">Send reply</button>
+            </div>
+          </form>
+          <p id="rv-closed" class="hint" hidden>This report is closed. If the problem comes back, file a new one.</p>
+        </div>
+      </section>
+
+      <section id="tab-settings" class="view" hidden>
+        <header class="page-h">
+          <h1>Settings</h1>
+          <p>This PC, its connection and how it starts.</p>
+        </header>
+        <div class="grid">
+          <div class="card rows">
+            <div class="card-h">Device</div>
+            <div class="row"><span class="dim">Account</span><span id="set-user">-</span></div>
+            <div class="row"><span class="dim">Device</span><span id="set-device">-</span></div>
+            <div class="row"><span class="dim">Server</span><span id="set-server" class="ellipsis">-</span></div>
+            <div class="row"><button id="unpair" class="danger">Unpair this PC</button></div>
+          </div>
+          <div class="card rows">
+            <div class="card-h">VRChat</div>
+            <div class="row"><span class="dim">OSC in</span><span id="set-osc" class="mono">-</span></div>
+            <div class="row"><span class="dim">OSCQuery</span><span id="set-query" class="mono">-</span></div>
+            <div class="row"><span class="dim">Service</span><span id="set-service" class="mono">-</span></div>
+            <div class="row"><button id="refetch">Read avatar again</button></div>
+          </div>
+        </div>
+        <div class="card rows">
+          <div class="card-h">Startup</div>
+          <label class="row switch">
+            <span>Start with Windows<span class="hint">Starts in the tray.</span></span>
+            <input id="autostart" type="checkbox"><span class="knob"></span>
+          </label>
+        </div>
+        <div class="row foot"><span class="dim">Version <span id="version">-</span></span><button id="quit" class="link">Quit Nyamote</button></div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

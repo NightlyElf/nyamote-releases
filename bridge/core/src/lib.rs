@@ -1,0 +1,20 @@
+//! The Nyamote bridge without a window. It finds VRChat on this PC, reads the avatar, links to the
+//! Nyamote server and carries changes both ways. The desktop app (`bridge/src-tauri`) is a thin shell
+//! around [`runtime::start`]; nothing here needs a window or Windows itself, so a mobile shell can
+//! reuse it.
+
+pub mod engine;
+pub mod integrations;
+pub mod link;
+pub mod oscquery_host;
+pub mod pair;
+pub mod reports;
+pub mod runtime;
+pub mod secret;
+pub mod settings;
+pub mod vrchat;
+pub mod vrclog;
+
+pub use engine::{Status, UiEvent};
+pub use runtime::{start, Command, Handle, Options};
+pub use settings::Settings;

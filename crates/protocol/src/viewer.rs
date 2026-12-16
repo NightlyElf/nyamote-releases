@@ -1,0 +1,356 @@
+//! Messages between a panel viewer (web page or mobile app) and the server on `/ws/view/{panel}`.
+//!
+//! Controls are addressed by id, never by parameter name: a viewer can only reach what the owner
+//! put on the panel.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::bridge::{ShockAction, Track};
+use crate::Value;
+
+pub type ControlId = i64;
+
+/// Viewer → server.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum ViewerMsg {
+    /// Answer to `need_auth`. `name` is shown to the wearer for "ask".
+    Auth {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        password: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    /// Toggle: bool. Radial: float 0–100 (percent, as shown). The server maps it.
+    Set { control: ControlId, value: Value },
+    /// Two-axis or four-axis pad: `x` right, `y` up, each -100..100 (percent of full reach). The
+    /// server maps it to the control's axes. Release sends 0, 0 when the control springs back.
+    Pad { control: ControlId, x: f32, y: f32 },
+    /// Button press: the server sends the set value, then the default.
+    Press { control: ControlId },
+    Look { look: i64 },
+    Random,
+    /// Height as 0–100 of the owner's range.
+    Height { percent: f32 },
+    /// Movement pad, each -1..1.
+    Move { vertical: f32, horizontal: f32, turn: f32 },
+    /// A shocker action. `intensity` is 1–100; the server clamps it and `duration_ms` to the
+    /// shocker's limits. Needs the panel's 18+ switch.
+    Shock { shocker: String, action: ShockAction, intensity: u8, duration_ms: u16 },
+    /// One toy function, `level` 0–100 (percent, like radials). The server sends 0..1 to the bridge.
+    /// Needs the panel's 18+ switch.
+    ToyLevel { toy: String, function: u8, level: f32 },
+    /// A line for the wearer's VRChat chatbox, when the panel allows it. At most 144 characters.
+    Chatbox { text: String },
+}
+
+/// Server → viewer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum ViewOut {
+    /// What the viewer must send before getting in.
+    NeedAuth { password: bool, way: Way },
+    /// "Ask": waiting for the wearer.
+    Waiting,
+    Denied,
+    Kicked { blocked: bool },
+    /// The browser key to keep and send as `k` next time, when the one sent was missing or not
+    /// signed by this server. Added later; older clients ignore it.
+    Key { key: String },
+    /// Whether the viewer's last chatbox line reached VRChat. Older clients ignore it.
+    ChatboxSent { sent: bool },
+    /// The full panel; sent on join and when the avatar or layout changes.
+    Panel(PanelView),
+    /// Live values, as shown (radials in percent).
+    Values {
+        #[serde(with = "id_keys")]
+        changes: BTreeMap<ControlId, Value>,
+    },
+    /// Live pad positions, x and y in -100..100. Added later; older clients ignore it.
+    Pads {
+        #[serde(with = "id_keys")]
+        changes: BTreeMap<ControlId, [f32; 2]>,
+    },
+    /// Controls locked right now.
+    Locks { locked: Vec<ControlId> },
+    Viewers { count: u32 },
+    HeartRate { bpm: Option<u16> },
+    NowPlaying { track: Option<Track> },
+    /// Sharing stopped or the bridge went offline.
+    Online { online: bool },
+    Error { code: ErrorCode, message: String },
+}
+
+/// How people get into a panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Way {
+    #[default]
+    LinkOnly,
+    Code,
+    Ask,
+    CodeOrAsk,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    BadAuth,
+    Locked,
+    RateLimited,
+    Offline,
+    NotFound,
+    TooManyViewers,
+    Invalid,
+    /// The server is under maintenance; try again later.
+    Maintenance,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PanelView {
+    pub name: String,
+    pub online: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<AvatarView>,
+    pub groups: Vec<GroupView>,
+    #[serde(default)]
+    pub looks: Vec<LookView>,
+    #[serde(default)]
+    pub random: bool,
+    #[serde(default)]
+    pub links: Vec<LinkView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<HeightView>,
+    #[serde(default)]
+    pub movement: bool,
+    #[serde(default)]
+    pub heart_rate: bool,
+    #[serde(default)]
+    pub music: bool,
+    /// Viewers may send chatbox lines (`ViewerMsg::Chatbox`).
+    #[serde(default)]
+    pub chatbox: bool,
+    /// Present only when the owner turned on 18+ for the panel (which needs an 18+ account).
+    /// Viewer pages ask the viewer to confirm 18+ before showing them.
+    #[serde(default)]
+    pub shockers: Vec<crate::bridge::Shocker>,
+    #[serde(default)]
+    pub toys: Vec<crate::bridge::Toy>,
+    /// Owner's theme name, used unless the viewer picked their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AvatarView {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GroupView {
+    pub id: i64,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    pub controls: Vec<ControlView>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ControlKind {
+    Button,
+    Toggle,
+    Radial,
+    /// Two floats, -1..1 in VRChat: x then y.
+    TwoAxis,
+    /// Four floats, 0..1 in VRChat: up, right, down, left.
+    FourAxis,
+}
+
+impl ControlKind {
+    /// A pad driving several parameters.
+    pub fn is_pad(self) -> bool {
+        matches!(self, Self::TwoAxis | Self::FourAxis)
+    }
+    /// How many parameters the control drives.
+    pub fn axes(self) -> usize {
+        match self {
+            Self::TwoAxis => 2,
+            Self::FourAxis => 4,
+            _ => 1,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LockLook {
+    #[default]
+    Dim,
+    Blur,
+    Hidden,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ControlView {
+    pub id: ControlId,
+    pub label: String,
+    /// Icon URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    pub kind: ControlKind,
+    /// Current value as shown (radials in percent); `None` before the bridge reports it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<Value>,
+    /// Radial range in percent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<u8>,
+    #[serde(default)]
+    pub invert: bool,
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default)]
+    pub lock_look: LockLook,
+    /// Pads: the current position, x and y in -100..100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pad: Option<[f32; 2]>,
+    /// Pads: return to the centre when let go.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spring: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LookView {
+    pub id: i64,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkView {
+    pub label: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct HeightView {
+    /// Current height as 0–100 of the range.
+    pub percent: f32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn viewer_wire_shapes() {
+        let m: ViewerMsg =
+            serde_json::from_str(r#"{"t":"set","control":4,"value":{"type":"float","value":35}}"#).unwrap();
+        assert_eq!(m, ViewerMsg::Set { control: 4, value: Value::Float(35.0) });
+        assert_eq!(serde_json::from_str::<ViewerMsg>(r#"{"t":"random"}"#).unwrap(), ViewerMsg::Random);
+        assert_eq!(
+            serde_json::from_str::<ViewerMsg>(r#"{"t":"chatbox","text":"hi"}"#).unwrap(),
+            ViewerMsg::Chatbox { text: "hi".into() }
+        );
+        // Panels from older servers have no chatbox field.
+        let old: PanelView = serde_json::from_str(r#"{"name":"P","online":false,"groups":[]}"#).unwrap();
+        assert!(!old.chatbox);
+        assert_eq!(
+            serde_json::to_string(&ViewOut::NeedAuth { password: false, way: Way::CodeOrAsk }).unwrap(),
+            r#"{"t":"need_auth","password":false,"way":"code_or_ask"}"#
+        );
+    }
+
+    #[test]
+    fn panel_round_trip() {
+        let p = ViewOut::Panel(PanelView {
+            name: "Elfie :3".into(),
+            online: true,
+            avatar: Some(AvatarView { id: "avtr_x".into(), name: "Beast Magician".into() }),
+            groups: vec![GroupView {
+                id: 1,
+                name: "Outfit".into(),
+                icon: None,
+                controls: vec![ControlView {
+                    id: 4,
+                    label: "Tail wag".into(),
+                    icon: None,
+                    kind: ControlKind::Radial,
+                    value: Some(Value::Float(35.0)),
+                    min: Some(0),
+                    max: Some(100),
+                    step: Some(1),
+                    invert: false,
+                    locked: false,
+                    lock_look: LockLook::Blur,
+                    pad: None,
+                    spring: false,
+                }],
+            }],
+            looks: vec![LookView { id: 1, name: "Cozy".into() }],
+            random: true,
+            links: vec![],
+            height: None,
+            movement: false,
+            heart_rate: true,
+            music: false,
+            chatbox: true,
+            shockers: vec![],
+            toys: vec![],
+            theme: Some("nyamote".into()),
+        });
+        let json = serde_json::to_string(&p).unwrap();
+        assert_eq!(serde_json::from_str::<ViewOut>(&json).unwrap(), p);
+    }
+
+    #[test]
+    fn pads_on_the_wire() {
+        let m: ViewerMsg = serde_json::from_str(r#"{"t":"pad","control":7,"x":-50,"y":100}"#).unwrap();
+        assert_eq!(m, ViewerMsg::Pad { control: 7, x: -50.0, y: 100.0 });
+        let p = ViewOut::Pads { changes: BTreeMap::from([(7, [-50.0, 100.0])]) };
+        let json = serde_json::to_string(&p).unwrap();
+        assert_eq!(json, r#"{"t":"pads","changes":{"7":[-50.0,100.0]}}"#);
+        assert_eq!(serde_json::from_str::<ViewOut>(&json).unwrap(), p);
+        assert_eq!(serde_json::to_string(&ControlKind::FourAxis).unwrap(), r#""four_axis""#);
+        assert_eq!(ControlKind::TwoAxis.axes(), 2);
+    }
+
+    #[test]
+    fn values_round_trip() {
+        let v = ViewOut::Values { changes: BTreeMap::from([(1, Value::Bool(true))]) };
+        let json = serde_json::to_string(&v).unwrap();
+        assert_eq!(json, r#"{"t":"values","changes":{"1":{"type":"bool","value":true}}}"#);
+        assert_eq!(serde_json::from_str::<ViewOut>(&json).unwrap(), v);
+    }
+}
+
+/// JSON object keys are strings. Inside a `tag = "t"` enum serde buffers the content and can no
+/// longer turn `"1"` back into a number, so ids are parsed here.
+mod id_keys {
+    use std::collections::BTreeMap;
+
+    use serde::{de::Error, Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::ControlId;
+
+    pub fn serialize<S: Serializer, V: Serialize>(m: &BTreeMap<ControlId, V>, s: S) -> Result<S::Ok, S::Error> {
+        m.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>, V: Deserialize<'de>>(
+        d: D,
+    ) -> Result<BTreeMap<ControlId, V>, D::Error> {
+        BTreeMap::<String, V>::deserialize(d)?
+            .into_iter()
+            .map(|(k, v)| k.parse().map(|id| (id, v)).map_err(D::Error::custom))
+            .collect()
+    }
+}

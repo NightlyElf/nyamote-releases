@@ -1,0 +1,579 @@
+//! The running bridge: sockets, timers and tasks around the [`Engine`]. Start it with [`start`] and
+//! steer it through the returned [`Handle`]; the desktop window, the tray and the headless example all
+//! use the same handle.
+
+use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result};
+use nyamote_protocol::bridge::{BridgeMsg, StopReason, ViewerId};
+use nyamote_protocol::oscquery::AvatarDesc;
+use nyamote_protocol::osc::VRCHAT_IN_PORT;
+use tokio::net::UdpSocket;
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio::task::JoinHandle;
+
+use crate::engine::{Action, Engine, Link, Status, UiEvent, Vrc};
+use crate::integrations::openshock::ShockCmd;
+use crate::integrations::running::Running;
+use crate::integrations::{Event, IntegrationSettings};
+use crate::link::{self, LinkEvent};
+use crate::oscquery_host;
+use crate::vrclog;
+use crate::vrchat::{self, Found, OscIn};
+
+/// Deltas are coalesced and sent this often.
+pub const FLUSH_EVERY: Duration = Duration::from_millis(50);
+/// How often to look for VRChat again while it is not found.
+const PROBE_EVERY: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Clone)]
+pub struct Options {
+    pub app_version: String,
+    pub server_url: Option<String>,
+    pub token: Option<String>,
+    pub safe_mode: bool,
+    /// Where VRChat listens for OSC.
+    pub vrchat_osc: SocketAddr,
+    /// Our OSC port (0 picks a free one; VRChat learns it from our OSCQuery service).
+    pub osc_in_port: u16,
+    /// Our OSCQuery HTTP port (0 picks a free one).
+    pub oscquery_port: u16,
+    /// Announce our services over mDNS so VRChat sends to us.
+    pub advertise: bool,
+    /// Look for VRChat's OSCQuery service over mDNS.
+    pub discover: bool,
+    /// A fixed VRChat OSCQuery address (tests, or when mDNS is blocked).
+    pub vrchat_query: Option<SocketAddr>,
+    /// VRChat's OSC config folder; `None` skips the file fallback.
+    pub osc_dir: Option<PathBuf>,
+    /// VRChat's log folder, watched for Safe Mode; `None` skips it.
+    pub vrchat_log_dir: Option<PathBuf>,
+    /// The wearer's integrations (all off by default).
+    pub integrations: IntegrationSettings,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            app_version: env!("CARGO_PKG_VERSION").into(),
+            server_url: None,
+            token: None,
+            safe_mode: false,
+            vrchat_osc: SocketAddr::from(([127, 0, 0, 1], VRCHAT_IN_PORT)),
+            osc_in_port: 0,
+            oscquery_port: 0,
+            advertise: true,
+            discover: true,
+            vrchat_query: None,
+            osc_dir: vrchat::default_osc_dir(),
+            vrchat_log_dir: vrclog::default_log_dir(),
+            integrations: IntegrationSettings::default(),
+        }
+    }
+}
+
+/// What the wearer (or the shell) can ask for.
+#[derive(Debug)]
+pub enum Command {
+    SetSharing(bool),
+    SetSafeMode(bool),
+    AnswerAsk { viewer: ViewerId, admit: bool },
+    Kick { viewer: ViewerId, block: bool },
+    /// Apply one of the wearer's looks.
+    UseLook(i64),
+    /// Use this server and token from now on; `None` disconnects (unpaired).
+    Connect { server_url: Option<String>, token: Option<String> },
+    /// Read the avatar again.
+    Refetch,
+    DismissNotices,
+    /// The wearer changed the Integrations page.
+    SetIntegrations(Box<IntegrationSettings>),
+    /// Tell the server sharing stopped, release everything, then end.
+    Shutdown(oneshot::Sender<()>),
+}
+
+/// The ports in use, for the window's settings page.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Ports {
+    pub osc_in: u16,
+    pub oscquery: u16,
+    pub service: String,
+}
+
+#[derive(Clone)]
+pub struct Handle {
+    cmd: mpsc::UnboundedSender<Command>,
+    status: watch::Receiver<Status>,
+    events: broadcast::Sender<UiEvent>,
+    pub ports: Ports,
+}
+
+impl Handle {
+    pub fn send(&self, cmd: Command) {
+        let _ = self.cmd.send(cmd);
+    }
+
+    pub fn status(&self) -> Status {
+        self.status.borrow().clone()
+    }
+
+    pub fn watch_status(&self) -> watch::Receiver<Status> {
+        self.status.clone()
+    }
+
+    pub fn events(&self) -> broadcast::Receiver<UiEvent> {
+        self.events.subscribe()
+    }
+
+    /// Stop sharing (reason: app closing) and wait, briefly, for the server to hear it.
+    pub async fn shutdown(&self) {
+        let (tx, rx) = oneshot::channel();
+        self.send(Command::Shutdown(tx));
+        let _ = tokio::time::timeout(Duration::from_secs(2), rx).await;
+    }
+}
+
+/// Bind the sockets, start the services and run the bridge in the background.
+pub async fn start(opts: Options) -> Result<Handle> {
+    let sock = UdpSocket::bind(("0.0.0.0", opts.osc_in_port)).await.context("OSC port")?;
+    let osc_in = sock.local_addr()?.port();
+    let service = oscquery_host::service_name();
+    let query = oscquery_host::serve(service.clone(), opts.oscquery_port, osc_in).await?;
+
+    let mdns = if opts.advertise || opts.discover {
+        mdns_sd::ServiceDaemon::new().map_err(|e| tracing::warn!("mDNS unavailable: {e}")).ok()
+    } else {
+        None
+    };
+    let (found_tx, found_rx) = mpsc::unbounded_channel();
+    if let Some(d) = &mdns {
+        if opts.advertise {
+            if let Err(e) = oscquery_host::advertise(d, &service, query.port(), osc_in) {
+                tracing::warn!("could not announce over mDNS: {e}");
+            }
+        }
+        if opts.discover {
+            if let Err(e) = vrchat::browse(d, found_tx) {
+                tracing::warn!("could not look for VRChat over mDNS: {e}");
+            }
+        }
+    }
+
+    let mut engine = Engine::new(opts.app_version.clone(), opts.safe_mode);
+    engine.set_link(Link::Unpaired, opts.server_url.clone());
+    let (status_tx, status_rx) = watch::channel(engine.status());
+    let (events_tx, _) = broadcast::channel(32);
+    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    let (internal_tx, internal_rx) = mpsc::unbounded_channel();
+    let (integ_tx, integ_rx) = mpsc::unbounded_channel();
+
+    let mut rt = Runtime {
+        engine,
+        sock: Arc::new(sock),
+        vrchat_osc: opts.vrchat_osc,
+        fixed_query: opts.vrchat_query,
+        query: opts.vrchat_query,
+        osc_dir: opts.osc_dir.clone(),
+        local_ips: local_ips(),
+        link: None,
+        link_tx: None,
+        internal_tx,
+        fetch_gen: 0,
+        fetching: false,
+        status_tx,
+        events_tx: events_tx.clone(),
+        mdns,
+        running: Running::new(integ_tx),
+    };
+    rt.set_integrations(opts.integrations);
+    rt.connect(opts.server_url, opts.token);
+    rt.start_fetch(None);
+    let (safe_tx, safe_rx) = mpsc::unbounded_channel();
+    if let Some(dir) = opts.vrchat_log_dir.clone() {
+        tokio::spawn(vrclog::watch(dir, safe_tx));
+    }
+    tokio::spawn(rt.run(cmd_rx, internal_rx, found_rx, safe_rx, integ_rx));
+
+    Ok(Handle { cmd: cmd_tx, status: status_rx, events: events_tx, ports: Ports { osc_in, oscquery: query.port(), service } })
+}
+
+struct LinkTask {
+    task: JoinHandle<()>,
+    events: mpsc::UnboundedReceiver<LinkEvent>,
+}
+
+enum Internal {
+    Fetched { gen: u64, fetched: Fetched },
+}
+
+struct Fetched {
+    /// The OSCQuery service answered.
+    query_ok: bool,
+    requested: Option<String>,
+    desc: Option<AvatarDesc>,
+    vrc_user: Option<String>,
+}
+
+struct Runtime {
+    engine: Engine,
+    sock: Arc<UdpSocket>,
+    vrchat_osc: SocketAddr,
+    fixed_query: Option<SocketAddr>,
+    /// VRChat's OSCQuery service, when known.
+    query: Option<SocketAddr>,
+    osc_dir: Option<PathBuf>,
+    local_ips: Vec<IpAddr>,
+    link: Option<LinkTask>,
+    link_tx: Option<mpsc::UnboundedSender<BridgeMsg>>,
+    internal_tx: mpsc::UnboundedSender<Internal>,
+    /// Only the newest avatar read counts.
+    fetch_gen: u64,
+    fetching: bool,
+    status_tx: watch::Sender<Status>,
+    events_tx: broadcast::Sender<UiEvent>,
+    mdns: Option<mdns_sd::ServiceDaemon>,
+    running: Running,
+}
+
+async fn next_link_event(link: &mut Option<LinkTask>) -> Option<LinkEvent> {
+    match link {
+        Some(l) => l.events.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+impl Runtime {
+    async fn run(
+        mut self,
+        mut cmds: mpsc::UnboundedReceiver<Command>,
+        mut internal: mpsc::UnboundedReceiver<Internal>,
+        mut found: mpsc::UnboundedReceiver<Found>,
+        mut vrc_safe: mpsc::UnboundedReceiver<bool>,
+        mut integ: mpsc::UnboundedReceiver<Event>,
+    ) {
+        let mut flush = tokio::time::interval(FLUSH_EVERY);
+        flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut probe = tokio::time::interval(PROBE_EVERY);
+        probe.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let sock = self.sock.clone();
+        let mut buf = vec![0u8; 65_536];
+        loop {
+            tokio::select! {
+                cmd = cmds.recv() => {
+                    let Some(cmd) = cmd else { break };
+                    if let Command::Shutdown(done) = cmd {
+                        self.shutdown().await;
+                        let _ = done.send(());
+                        return;
+                    }
+                    self.command(cmd);
+                }
+                packet = sock.recv_from(&mut buf) => {
+                    // Windows reports an ICMP "port unreachable" from an earlier send as an error here.
+                    let Ok((n, from)) = packet else { continue };
+                    if self.from_this_pc(from.ip()) {
+                        self.osc(&buf[..n]);
+                    }
+                }
+                ev = next_link_event(&mut self.link) => match ev {
+                    Some(ev) => self.link_event(ev),
+                    None => self.link = None,
+                },
+                Some(Internal::Fetched { gen, fetched }) = internal.recv() => {
+                    if gen == self.fetch_gen {
+                        self.fetching = false;
+                        self.fetched(fetched);
+                    }
+                }
+                Some(f) = found.recv() => self.found(f),
+                Some(on) = vrc_safe.recv() => {
+                    let actions = self.engine.on_vrchat_safe_mode(on);
+                    self.apply(actions);
+                }
+                Some(ev) = integ.recv() => {
+                    let actions = self.engine.on_integration(ev, Instant::now());
+                    self.apply(actions);
+                }
+                _ = flush.tick() => {
+                    if let Some(a) = self.engine.flush() {
+                        self.apply(vec![a]);
+                    }
+                }
+                _ = probe.tick() => {
+                    if self.engine.status().vrchat == Vrc::NotFound && self.query.is_some() && !self.fetching {
+                        self.start_fetch(None);
+                    }
+                }
+            }
+        }
+        self.shutdown().await;
+    }
+
+    fn publish(&self) {
+        let status = self.engine.status();
+        self.status_tx.send_if_modified(|s| {
+            if *s == status {
+                false
+            } else {
+                *s = status;
+                true
+            }
+        });
+    }
+
+    fn apply(&mut self, actions: Vec<Action>) {
+        for a in actions {
+            match a {
+                Action::Server(msg) => {
+                    if let Some(tx) = &self.link_tx {
+                        let _ = tx.send(msg);
+                    }
+                }
+                Action::Osc(out) => {
+                    let buf = vrchat::encode(&out);
+                    if let Err(e) = self.sock.try_send_to(&buf, self.vrchat_osc) {
+                        tracing::debug!("OSC send: {e}");
+                    }
+                }
+                Action::FetchAvatar { id } => self.start_fetch(id),
+                Action::Ui(ev) => {
+                    self.running.ui(&ev);
+                    let _ = self.events_tx.send(ev);
+                }
+                Action::Shock { shocker, action, intensity, duration_ms } => {
+                    self.running.shock(ShockCmd { shocker, action, intensity, duration_ms });
+                }
+                Action::Toy { toy, function, level } => self.running.toy(&toy, function, level),
+            }
+        }
+        self.publish();
+    }
+
+    fn command(&mut self, cmd: Command) {
+        let actions = match cmd {
+            Command::SetSharing(on) => self.engine.set_sharing(on, StopReason::Wearer),
+            Command::SetSafeMode(on) => self.engine.set_safe_mode(on),
+            Command::AnswerAsk { viewer, admit } => self.engine.answer_ask(viewer, admit),
+            Command::Kick { viewer, block } => self.engine.kick(viewer, block),
+            Command::UseLook(look) => self.engine.use_look(look),
+            Command::Connect { server_url, token } => {
+                self.connect(server_url, token);
+                Vec::new()
+            }
+            Command::Refetch => {
+                let id = self.engine.status().avatar_id;
+                self.start_fetch(id);
+                Vec::new()
+            }
+            Command::DismissNotices => {
+                self.engine.dismiss_notices();
+                Vec::new()
+            }
+            Command::SetIntegrations(s) => {
+                self.set_integrations(*s);
+                Vec::new()
+            }
+            Command::Shutdown(_) => unreachable!("handled in run"),
+        };
+        self.apply(actions);
+    }
+
+    /// The engine first (it zeroes toys of sources going away), then the tasks.
+    fn set_integrations(&mut self, s: IntegrationSettings) {
+        let actions = self.engine.set_integrations(s.clone());
+        self.apply(actions);
+        self.running.update(&s);
+    }
+
+    fn connect(&mut self, server_url: Option<String>, token: Option<String>) {
+        if let Some(old) = self.link.take() {
+            old.task.abort();
+        }
+        self.link_tx = None;
+        let (link, actions) = match (server_url.clone(), token) {
+            (Some(url), Some(token)) => {
+                let (tx, rx) = mpsc::unbounded_channel();
+                let task = tokio::spawn(link::run(url, token, tx));
+                self.link = Some(LinkTask { task, events: rx });
+                (Link::Connecting, self.engine.on_disconnected(Link::Connecting))
+            }
+            _ => (Link::Unpaired, self.engine.on_disconnected(Link::Unpaired)),
+        };
+        self.engine.set_link(link, server_url);
+        self.apply(actions);
+    }
+
+    fn link_event(&mut self, ev: LinkEvent) {
+        let actions = match ev {
+            LinkEvent::Connecting => {
+                let url = self.engine.status().server_url;
+                self.engine.set_link(Link::Connecting, url);
+                Vec::new()
+            }
+            LinkEvent::Connected(tx) => {
+                self.link_tx = Some(tx);
+                self.engine.on_connected()
+            }
+            LinkEvent::Msg(msg) => self.engine.on_server(msg, Instant::now()),
+            LinkEvent::Disconnected { .. } => {
+                self.link_tx = None;
+                self.engine.on_disconnected(Link::Connecting)
+            }
+            LinkEvent::Rejected => {
+                self.link_tx = None;
+                self.link = None;
+                self.engine.on_disconnected(Link::Rejected)
+            }
+        };
+        self.apply(actions);
+    }
+
+    /// OSC should only come from VRChat on this PC (we listen on every interface, see `oscquery_host`).
+    fn from_this_pc(&mut self, ip: IpAddr) -> bool {
+        if ip.is_loopback() || self.local_ips.contains(&ip) {
+            return true;
+        }
+        // Addresses change (Wi-Fi, VPN); look again before refusing.
+        self.local_ips = local_ips();
+        self.local_ips.contains(&ip)
+    }
+
+    fn osc(&mut self, buf: &[u8]) {
+        let msgs = vrchat::decode(buf);
+        if msgs.is_empty() {
+            return;
+        }
+        if self.engine.status().vrchat == Vrc::NotFound {
+            // VRChat is talking even though its OSCQuery service was not found.
+            self.engine.set_vrchat(Vrc::Files);
+            if self.engine.status().avatar_id.is_none() && !self.fetching {
+                self.start_fetch(None);
+            }
+        }
+        let mut actions = Vec::new();
+        for m in msgs {
+            match m {
+                OscIn::Param { name, value } => actions.extend(self.engine.on_param(&name, value)),
+                OscIn::AvatarChange(id) => actions.extend(self.engine.on_avatar_change(id)),
+            }
+        }
+        self.apply(actions);
+    }
+
+    fn found(&mut self, f: Found) {
+        match f {
+            Found::Up { name, addr } => {
+                tracing::info!("found {name} at {addr}");
+                if self.fixed_query.is_none() && self.query != Some(addr) {
+                    self.query = Some(addr);
+                    self.start_fetch(None);
+                }
+            }
+            Found::Gone { name } => {
+                tracing::info!("{name} went away");
+                if self.fixed_query.is_none() {
+                    self.query = None;
+                    self.engine.set_vrchat(Vrc::NotFound);
+                    let actions = self.engine.on_avatar_unloaded();
+                    self.apply(actions);
+                }
+            }
+        }
+    }
+
+    fn start_fetch(&mut self, id: Option<String>) {
+        self.fetch_gen += 1;
+        self.fetching = true;
+        let gen = self.fetch_gen;
+        let (query, dir, tx) = (self.query, self.osc_dir.clone(), self.internal_tx.clone());
+        tokio::spawn(async move {
+            let fetched = fetch(query, id, dir).await;
+            let _ = tx.send(Internal::Fetched { gen, fetched });
+        });
+    }
+
+    fn fetched(&mut self, f: Fetched) {
+        if f.query_ok {
+            if let Some(q) = self.query {
+                self.engine.set_vrchat(Vrc::OscQuery { addr: q.to_string() });
+            }
+        } else if matches!(self.engine.status().vrchat, Vrc::OscQuery { .. }) {
+            self.engine.set_vrchat(Vrc::NotFound);
+        }
+        let mut actions = self.engine.set_vrc_user(f.vrc_user);
+        match (f.desc, f.requested) {
+            (Some(desc), _) if desc.id.is_some() => actions.extend(self.engine.on_avatar(desc)),
+            // We know the id from `/avatar/change` but nothing describes it: share it with no
+            // parameter list, so the server still knows which avatar is on.
+            (_, Some(id)) => actions.extend(self.engine.on_avatar(AvatarDesc { id: Some(id), ..AvatarDesc::default() })),
+            (Some(_), None) if f.query_ok => actions.extend(self.engine.on_avatar_unloaded()),
+            _ => {}
+        }
+        self.apply(actions);
+    }
+
+    async fn shutdown(&mut self) {
+        let mut actions = self.engine.set_sharing(false, StopReason::AppClosing);
+        actions.extend(self.engine.stop_toys());
+        self.apply(actions);
+        // Dropping the device feeds lets them stop every toy before the process ends.
+        self.running.update(&IntegrationSettings::default());
+        if self.link_tx.take().is_some() {
+            // Give the link a moment to write the last message.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        if let Some(l) = self.link.take() {
+            l.task.abort();
+        }
+        if let Some(d) = self.mdns.take() {
+            let _ = d.shutdown();
+        }
+    }
+}
+
+fn local_ips() -> Vec<IpAddr> {
+    if_addrs::get_if_addrs().map(|v| v.into_iter().map(|i| i.ip()).collect()).unwrap_or_default()
+}
+
+/// Read the avatar: OSCQuery first (retrying briefly, since VRChat updates it a moment after
+/// `/avatar/change`), then the config file, which also tells us the VRChat user id.
+async fn fetch(query: Option<SocketAddr>, requested: Option<String>, osc_dir: Option<PathBuf>) -> Fetched {
+    let mut query_ok = false;
+    let mut desc = None;
+    if let Some(q) = query {
+        for attempt in 0..4 {
+            if attempt > 0 {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+            }
+            match vrchat::fetch_avatar(q).await {
+                Ok(d) => {
+                    query_ok = true;
+                    let matches = requested.is_none() || d.id == requested;
+                    if matches {
+                        desc = Some(d);
+                        break;
+                    }
+                }
+                Err(e) => {
+                    tracing::debug!("OSCQuery {q}: {e}");
+                    break;
+                }
+            }
+        }
+    }
+    let id = desc.as_ref().and_then(|d: &AvatarDesc| d.id.clone()).or_else(|| requested.clone());
+    let mut vrc_user = None;
+    if let (Some(dir), Some(id)) = (osc_dir, id) {
+        let file = tokio::task::spawn_blocking(move || vrchat::read_avatar_file(&dir, &id)).await.ok().flatten();
+        if let Some((user, file_desc)) = file {
+            vrc_user = Some(user);
+            if desc.is_none() {
+                desc = Some(file_desc);
+            }
+        }
+    }
+    Fetched { query_ok, requested, desc, vrc_user }
+}

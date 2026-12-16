@@ -1,0 +1,36 @@
+[package]
+name = "nyamote-bridge-core"
+description = "The Nyamote bridge without a window: VRChat discovery, OSC, pairing and the server link"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "nyamote_bridge"
+
+[dependencies]
+nyamote-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+anyhow.workspace = true
+rosc.workspace = true
+mdns-sd.workspace = true
+axum.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rand = "0.8"
+if-addrs = "0.15"
+base64 = "0.22"
+btleplug = "0.11"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Diagnostics_ToolHelp", "Media_Control", "Foundation", "Foundation_Collections", "Storage_Streams"] }
+
+[dev-dependencies]
+tracing-subscriber.workspace = true
+tempfile = "3"
+tokio = { workspace = true, features = ["io-std", "io-util", "test-util"] }

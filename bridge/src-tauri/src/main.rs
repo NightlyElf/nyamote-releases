@@ -1,0 +1,434 @@
+//! The desktop bridge window, tray icon and start-with-Windows switch. Everything else lives in
+//! `nyamote-bridge-core`; this file only passes commands in and status out.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use nyamote_bridge::engine::Link;
+use nyamote_bridge::integrations::{self, steamvr, IntegrationSettings};
+use nyamote_bridge::runtime::Ports;
+use nyamote_bridge::{pair, reports, start, Command, Handle, Options, Settings, Status, UiEvent};
+use serde::Serialize;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+
+const MINIMIZED: &str = "--minimized";
+
+struct App {
+    data_dir: PathBuf,
+    settings: Mutex<Settings>,
+    bridge: Handle,
+}
+
+#[derive(Serialize)]
+struct Snapshot {
+    status: Status,
+    ports: Ports,
+    version: &'static str,
+    paired: bool,
+    autostart: bool,
+    /// Without secrets: an OpenShock token shows only as present.
+    integrations: IntegrationSettings,
+}
+
+type CmdResult<T> = Result<T, String>;
+
+#[tauri::command]
+fn snapshot(app: AppHandle, state: State<'_, App>) -> Snapshot {
+    // Lock once: two `lock()` calls in one expression keep the first guard alive and hang the window.
+    let (paired, integrations) = {
+        let s = state.settings.lock().unwrap();
+        (s.paired(), s.integrations.redacted())
+    };
+    Snapshot {
+        status: state.bridge.status(),
+        ports: state.bridge.ports.clone(),
+        version: env!("CARGO_PKG_VERSION"),
+        paired,
+        autostart: app.autolaunch().is_enabled().unwrap_or(false),
+        integrations,
+    }
+}
+
+/// Save the Integrations page. The 18+ confirmation, the OpenShock token, the PiShock key and share
+/// codes have their own commands, so a stale window cannot change them. The window may remove a
+/// PiShock shocker, but not add one.
+#[tauri::command]
+fn set_integrations(state: State<'_, App>, mut integrations: IntegrationSettings) -> CmdResult<IntegrationSettings> {
+    let mut s = state.settings.lock().unwrap();
+    let old = &s.integrations;
+    integrations.adult.confirmed_at = old.adult.confirmed_at.clone();
+    integrations.adult.openshock.token = old.adult.openshock.token.clone();
+    integrations.adult.pishock.apikey = old.adult.pishock.apikey.clone();
+    let old_ps = &old.adult.pishock.shockers;
+    integrations.adult.pishock.shockers.retain(|id, _| old_ps.contains_key(id));
+    for (id, p) in integrations.adult.pishock.shockers.iter_mut() {
+        p.code = old_ps[id].code.clone();
+    }
+    if integrations.steamvr.enabled != old.steamvr.enabled {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let vrpath = steamvr::default_vrpath().ok_or("SteamVR is not installed")?;
+        steamvr::set_registered(integrations.steamvr.enabled, &exe, &state.data_dir, &vrpath)
+            .map_err(|e| format!("SteamVR: {e:#}"))?;
+    }
+    apply_integrations(&state, &mut s, integrations)
+}
+
+/// The 18+ confirmation. Withdrawing it turns every adult integration off.
+#[tauri::command]
+fn confirm_adult(state: State<'_, App>, confirmed: bool) -> CmdResult<IntegrationSettings> {
+    let mut s = state.settings.lock().unwrap();
+    let mut i = s.integrations.clone();
+    if confirmed {
+        i.adult.confirmed_at.get_or_insert_with(integrations::now_rfc3339);
+    } else {
+        i.adult.confirmed_at = None;
+        i.adult.openshock.enabled = false;
+        i.adult.pishock.enabled = false;
+        i.adult.toys.enabled = false;
+        i.adult.lovense.enabled = false;
+    }
+    apply_integrations(&state, &mut s, i)
+}
+
+/// Store (or with an empty string, forget) the OpenShock API token. It never goes back to the window.
+#[tauri::command]
+fn set_openshock_token(state: State<'_, App>, token: String) -> CmdResult<IntegrationSettings> {
+    let mut s = state.settings.lock().unwrap();
+    let mut i = s.integrations.clone();
+    let token = token.trim().to_string();
+    i.adult.openshock.token = (!token.is_empty()).then_some(token);
+    apply_integrations(&state, &mut s, i)
+}
+
+/// Store (or with an empty string, forget) the PiShock API key. It never goes back to the window.
+#[tauri::command]
+fn set_pishock_key(state: State<'_, App>, apikey: String) -> CmdResult<IntegrationSettings> {
+    let mut s = state.settings.lock().unwrap();
+    let mut i = s.integrations.clone();
+    let apikey = apikey.trim().to_string();
+    i.adult.pishock.apikey = (!apikey.is_empty()).then_some(apikey);
+    apply_integrations(&state, &mut s, i)
+}
+
+/// Add a PiShock shocker by its share code. The code never goes back to the window; the shocker
+/// starts hidden from panels, like every new shocker.
+#[tauri::command]
+fn add_pishock_shocker(state: State<'_, App>, code: String, name: String) -> CmdResult<IntegrationSettings> {
+    let code = code.trim().to_string();
+    if code.is_empty() || code.len() > 64 || !code.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err("That does not look like a PiShock share code.".into());
+    }
+    let mut s = state.settings.lock().unwrap();
+    let mut i = s.integrations.clone();
+    if i.adult.pishock.shockers.len() >= 16 {
+        return Err("At most 16 PiShock shockers.".into());
+    }
+    let id = (1..).map(|n: u32| n.to_string()).find(|n| !i.adult.pishock.shockers.contains_key(n)).unwrap_or_default();
+    let name: String = name.trim().chars().take(40).collect();
+    let caps = integrations::ShockerCaps { name: if name.is_empty() { format!("PiShock {id}") } else { name }, ..Default::default() };
+    i.adult.pishock.shockers.insert(id, integrations::PiShocker { code: Some(code), caps });
+    apply_integrations(&state, &mut s, i)
+}
+
+fn apply_integrations(state: &App, s: &mut Settings, i: IntegrationSettings) -> CmdResult<IntegrationSettings> {
+    s.integrations = i.clone();
+    s.save(&state.data_dir).map_err(|e| format!("Could not save settings: {e}"))?;
+    state.bridge.send(Command::SetIntegrations(Box::new(i)));
+    Ok(s.integrations.redacted())
+}
+
+#[tauri::command]
+async fn pair_device(state: State<'_, App>, server: String, code: String) -> CmdResult<String> {
+    let server = pair::normalize_url(&server).map_err(|e| e.to_string())?;
+    let paired = pair::pair(&server, &code, &pair::device_name()).await.map_err(|e| e.to_string())?;
+    {
+        let mut s = state.settings.lock().unwrap();
+        s.server_url = Some(server.clone());
+        s.token = Some(paired.token.clone());
+        s.user = Some(paired.user.clone());
+        s.save(&state.data_dir).map_err(|e| format!("Could not save settings: {e}"))?;
+    }
+    state.bridge.send(Command::Connect { server_url: Some(server), token: Some(paired.token) });
+    Ok(paired.user)
+}
+
+#[tauri::command]
+fn unpair(state: State<'_, App>) -> CmdResult<()> {
+    {
+        let mut s = state.settings.lock().unwrap();
+        s.token = None;
+        s.user = None;
+        s.save(&state.data_dir).map_err(|e| format!("Could not save settings: {e}"))?;
+    }
+    state.bridge.send(Command::Connect { server_url: None, token: None });
+    Ok(())
+}
+
+#[tauri::command]
+fn set_sharing(state: State<'_, App>, on: bool) {
+    state.bridge.send(Command::SetSharing(on));
+}
+
+#[tauri::command]
+fn set_safe_mode(state: State<'_, App>, on: bool) -> CmdResult<()> {
+    state.bridge.send(Command::SetSafeMode(on));
+    let mut s = state.settings.lock().unwrap();
+    s.safe_mode = on;
+    s.save(&state.data_dir).map_err(|e| format!("Could not save settings: {e}"))
+}
+
+#[tauri::command]
+fn answer_ask(state: State<'_, App>, viewer: u64, admit: bool) {
+    state.bridge.send(Command::AnswerAsk { viewer, admit });
+}
+
+#[tauri::command]
+fn use_look(state: State<'_, App>, look: i64) {
+    state.bridge.send(Command::UseLook(look));
+}
+
+#[tauri::command]
+fn kick(state: State<'_, App>, viewer: u64, block: bool) {
+    state.bridge.send(Command::Kick { viewer, block });
+}
+
+#[tauri::command]
+fn refetch(state: State<'_, App>) {
+    state.bridge.send(Command::Refetch);
+}
+
+#[tauri::command]
+fn dismiss_notices(state: State<'_, App>) {
+    state.bridge.send(Command::DismissNotices);
+}
+
+#[tauri::command]
+fn set_autostart(app: AppHandle, on: bool) -> CmdResult<bool> {
+    let auto = app.autolaunch();
+    let r = if on { auto.enable() } else { auto.disable() };
+    r.map_err(|e| format!("Could not change start with Windows: {e}"))?;
+    Ok(auto.is_enabled().unwrap_or(on))
+}
+
+/// The paired server and token, for the bug report calls.
+fn server_login(state: &State<'_, App>) -> CmdResult<(String, String)> {
+    let s = state.settings.lock().unwrap();
+    match (s.server_url.clone(), s.token.clone()) {
+        (Some(url), Some(token)) => Ok((url, token)),
+        _ => Err("Pair this PC first.".into()),
+    }
+}
+
+#[tauri::command]
+async fn list_reports(state: State<'_, App>) -> CmdResult<serde_json::Value> {
+    let (url, token) = server_login(&state)?;
+    reports::list(&url, &token).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_report(state: State<'_, App>, id: i64) -> CmdResult<serde_json::Value> {
+    let (url, token) = server_login(&state)?;
+    reports::get(&url, &token, id).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn file_report(state: State<'_, App>, title: String, body: String) -> CmdResult<serde_json::Value> {
+    let (url, token) = server_login(&state)?;
+    reports::file(&url, &token, &title, &body, env!("CARGO_PKG_VERSION")).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn reply_report(state: State<'_, App>, id: i64, body: String) -> CmdResult<serde_json::Value> {
+    let (url, token) = server_login(&state)?;
+    reports::reply(&url, &token, id, &body).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn quit(app: AppHandle) {
+    shutdown_and_exit(app);
+}
+
+fn show_window(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+/// Tells the server sharing stopped (closing the bridge stops sharing), then exits.
+fn shutdown_and_exit(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<App>();
+        state.bridge.shutdown().await;
+        app.exit(0);
+    });
+}
+
+fn tray_label(status: &Status) -> &'static str {
+    if status.sharing {
+        "Stop sharing"
+    } else {
+        "Start sharing"
+    }
+}
+
+fn tray_tooltip(status: &Status) -> String {
+    let link = match status.link {
+        Link::Unpaired => "not paired",
+        Link::Connecting => "connecting",
+        Link::Connected => "online",
+        Link::Rejected => "pair again",
+    };
+    let sharing = if status.sharing { "sharing" } else { "stopped" };
+    format!("Nyamote: {link}, {sharing}")
+}
+
+fn main() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,nyamote_bridge=info".into()),
+        )
+        .init();
+
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_window(app)))
+        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![MINIMIZED])))
+        .setup(|app| {
+            let data_dir = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&data_dir)?;
+            let settings = Settings::load(&data_dir);
+            let opts = Options {
+                app_version: env!("CARGO_PKG_VERSION").into(),
+                server_url: settings.server_url.clone(),
+                token: settings.token.clone(),
+                safe_mode: settings.safe_mode,
+                integrations: settings.integrations.clone(),
+                ..Options::default()
+            };
+            let bridge = tauri::async_runtime::block_on(start(opts))?;
+
+            let open = MenuItem::with_id(app, "open", "Open Nyamote", true, None::<&str>)?;
+            let toggle = MenuItem::with_id(app, "toggle", tray_label(&bridge.status()), true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let sep = PredefinedMenuItem::separator(app)?;
+            let menu = Menu::with_items(app, &[&open, &toggle, &sep, &quit])?;
+            let mut tray = TrayIconBuilder::with_id("main")
+                .tooltip(tray_tooltip(&bridge.status()))
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "open" => show_window(app),
+                    "toggle" => {
+                        let state = app.state::<App>();
+                        let sharing = state.bridge.status().sharing;
+                        state.bridge.send(Command::SetSharing(!sharing));
+                    }
+                    "quit" => shutdown_and_exit(app.clone()),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                        show_window(tray.app_handle());
+                    }
+                });
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            tray.build(app)?;
+
+            // Status and events to the window and the tray.
+            let mut watch = bridge.watch_status();
+            let mut events = bridge.events();
+            let handle = app.handle().clone();
+            let toggle_item = toggle;
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    let status = watch.borrow_and_update().clone();
+                    let _ = toggle_item.set_text(tray_label(&status));
+                    if let Some(tray) = handle.tray_by_id("main") {
+                        let _ = tray.set_tooltip(Some(tray_tooltip(&status)));
+                    }
+                    let _ = handle.emit("status", &status);
+                    if watch.changed().await.is_err() {
+                        break;
+                    }
+                }
+            });
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                use tokio::sync::broadcast::error::RecvError;
+                loop {
+                    match events.recv().await {
+                        Ok(ev) => {
+                            if matches!(ev, UiEvent::Ask { .. }) {
+                                show_window(&handle);
+                            }
+                            // The engine switched the chatbox itself (VRCOSC): keep bridge.json in step.
+                            if let (UiEvent::ChatboxSwitched { on }, Some(state)) = (&ev, handle.try_state::<App>()) {
+                                let mut s = state.settings.lock().unwrap();
+                                s.integrations.chatbox.enabled = *on;
+                                if let Err(e) = s.save(&state.data_dir) {
+                                    tracing::warn!("Could not save settings: {e}");
+                                }
+                            }
+                            let _ = handle.emit("bridge-event", &ev);
+                        }
+                        Err(RecvError::Lagged(_)) => continue,
+                        Err(RecvError::Closed) => break,
+                    }
+                }
+            });
+
+            app.manage(App { data_dir, settings: Mutex::new(settings), bridge });
+
+            if !std::env::args().any(|a| a == MINIMIZED) {
+                show_window(app.handle());
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Closing the window keeps the bridge running in the tray; Quit in the tray ends it.
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            snapshot,
+            pair_device,
+            unpair,
+            set_sharing,
+            set_safe_mode,
+            answer_ask,
+            kick,
+            use_look,
+            refetch,
+            dismiss_notices,
+            set_autostart,
+            set_integrations,
+            confirm_adult,
+            set_openshock_token,
+            set_pishock_key,
+            add_pishock_shocker,
+            list_reports,
+            get_report,
+            file_report,
+            reply_report,
+            quit
+        ])
+        .build(tauri::generate_context!())
+        .expect("could not start the Nyamote bridge");
+
+    app.run(|_app, event| {
+        if let RunEvent::ExitRequested { code: None, api, .. } = event {
+            // The last window closed some other way: stay in the tray.
+            api.prevent_exit();
+        }
+    });
+}

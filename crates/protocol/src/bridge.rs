@@ -162,11 +162,14 @@ pub struct Track {
     pub cover: Option<String>,
 }
 
-/// A bridge release: its version and where to download it.
+/// A bridge release: its version and where to download it. `url` is the Windows installer; `linux_url`
+/// the Linux AppImage, when the release has one (older bridges ignore it).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BridgeRelease {
     pub version: String,
     pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linux_url: Option<String>,
 }
 
 /// Server → bridge.

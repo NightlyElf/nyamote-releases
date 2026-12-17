@@ -56,6 +56,12 @@ impl Settings {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
         let tmp = dir.join(format!("{FILE}.tmp"));
         std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+        // Elsewhere than Windows the secrets are not sealed for the user, so only the user may read the file.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+        }
         std::fs::rename(&tmp, Self::path(dir))?;
         Ok(())
     }

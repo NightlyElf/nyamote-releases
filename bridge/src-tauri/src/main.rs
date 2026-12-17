@@ -72,7 +72,7 @@ fn set_integrations(state: State<'_, App>, mut integrations: IntegrationSettings
         p.code = old_ps[id].code.clone();
     }
     if integrations.steamvr.enabled != old.steamvr.enabled {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let exe = nyamote_bridge::platform::launch_path().map_err(|e| e.to_string())?;
         let vrpath = steamvr::default_vrpath().ok_or("SteamVR is not installed")?;
         steamvr::set_registered(integrations.steamvr.enabled, &exe, &state.data_dir, &vrpath)
             .map_err(|e| format!("SteamVR: {e:#}"))?;
@@ -107,14 +107,7 @@ fn set_pulsoid_token(state: State<'_, App>, token: String) -> CmdResult<Integrat
 /// Open Pulsoid's token page in the browser. The address is fixed; the window cannot pass one.
 #[tauri::command]
 fn open_pulsoid_keys() -> CmdResult<()> {
-    #[cfg(windows)]
-    {
-        std::process::Command::new("explorer")
-            .arg(integrations::pulsoid::TOKEN_PAGE)
-            .spawn()
-            .map_err(|e| format!("Could not open the browser: {e}"))?;
-    }
-    Ok(())
+    open_link(integrations::pulsoid::TOKEN_PAGE)
 }
 
 /// Open the download of a newer bridge, if the server told of one. Only links to the releases repo.
@@ -124,14 +117,11 @@ fn open_update(state: State<'_, App>) -> CmdResult<()> {
     if !update.url.starts_with(nyamote_bridge::engine::RELEASES_URL) {
         return Err("That download link is not from Nyamote's releases.".into());
     }
-    #[cfg(windows)]
-    {
-        std::process::Command::new("explorer")
-            .arg(&update.url)
-            .spawn()
-            .map_err(|e| format!("Could not open the browser: {e}"))?;
-    }
-    Ok(())
+    open_link(&update.url)
+}
+
+fn open_link(url: &str) -> CmdResult<()> {
+    nyamote_bridge::platform::open_url(url).map_err(|e| format!("Could not open the browser: {e}"))
 }
 
 /// Store (or with an empty string, forget) the PiShock API key. It never goes back to the window.
@@ -337,16 +327,7 @@ fn open_panel(state: State<'_, App>, id: i64) -> CmdResult<()> {
         return Err("The paired server address is not a web address.".into());
     }
     let link = format!("{}/panels/{id}", url.trim_end_matches('/'));
-    #[cfg(windows)]
-    {
-        std::process::Command::new("explorer")
-            .arg(&link)
-            .spawn()
-            .map_err(|e| format!("Could not open the browser: {e}"))?;
-    }
-    #[cfg(not(windows))]
-    let _ = link;
-    Ok(())
+    open_link(&link)
 }
 
 #[tauri::command]

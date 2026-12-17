@@ -18,10 +18,10 @@ const POLL_EVERY: Duration = Duration::from_secs(1);
 /// Never read more than this per poll, so a huge backlog cannot stall us.
 const MAX_READ: u64 = 1 << 20;
 
-/// `%UserProfile%\AppData\LocalLow\VRChat\VRChat`, where the `output_log_*.txt` files are.
+/// `%UserProfile%\AppData\LocalLow\VRChat\VRChat` (inside the Proton prefix on Linux), where the
+/// `output_log_*.txt` files are.
 pub fn default_log_dir() -> Option<PathBuf> {
-    let base = std::env::var_os("USERPROFILE")?;
-    Some(PathBuf::from(base).join("AppData").join("LocalLow").join("VRChat").join("VRChat"))
+    crate::platform::vrchat_data_dir()
 }
 
 /// The log of the newest VRChat session.

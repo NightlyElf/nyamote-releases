@@ -49,7 +49,7 @@ pub fn config_dir(vrpath: &Json) -> Option<PathBuf> {
 }
 
 pub fn default_vrpath() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("openvr").join("openvrpaths.vrpath"))
+    crate::platform::openvr_paths()
 }
 
 /// Register (or unregister) with SteamVR. `data_dir` holds our manifest; `vrpath` is usually

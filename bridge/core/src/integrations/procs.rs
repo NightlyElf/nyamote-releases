@@ -31,8 +31,49 @@ impl Processes for System {
         out
     }
 
+    /// Each process's program name and the file name of its first argument, so Windows apps run
+    /// through Wine or Proton (`Z:\...\OSCLeash.exe`) are found by the same names as on Windows.
     #[cfg(not(windows))]
     fn names(&mut self) -> Vec<String> {
-        Vec::new()
+        let mut out = Vec::new();
+        let Ok(dir) = std::fs::read_dir("/proc") else { return out };
+        for entry in dir.flatten() {
+            if !entry.file_name().to_string_lossy().bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            let path = entry.path();
+            if let Ok(comm) = std::fs::read_to_string(path.join("comm")) {
+                out.push(comm.trim().to_ascii_lowercase());
+            }
+            if let Ok(cmd) = std::fs::read(path.join("cmdline")) {
+                if let Some(name) = program_name(&cmd) {
+                    out.push(name);
+                }
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+}
+
+/// The lower-case file name of a `/proc/<pid>/cmdline`'s first argument, for Linux or Windows paths.
+#[cfg_attr(windows, allow(dead_code))]
+fn program_name(cmdline: &[u8]) -> Option<String> {
+    let first = cmdline.split(|&b| b == 0).next()?;
+    let first = String::from_utf8_lossy(first);
+    let name = first.rsplit(['/', '\\']).next()?.trim();
+    (!name.is_empty()).then(|| name.to_ascii_lowercase())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::program_name;
+
+    #[test]
+    fn program_names_from_command_lines() {
+        assert_eq!(program_name(b"Z:\\home\\elf\\OSCLeash\\OSCLeash.exe\0--x\0").as_deref(), Some("oscleash.exe"));
+        assert_eq!(program_name(b"/usr/bin/oscleash\0").as_deref(), Some("oscleash"));
+        assert_eq!(program_name(b""), None);
     }
 }

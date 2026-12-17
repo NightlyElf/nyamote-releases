@@ -49,13 +49,7 @@ impl Running {
         let ev = self.events.clone();
         let want_apps = s.shock_button_on() || s.pregnancy_on() || s.leash.enabled;
         let apps_were_on = self.apps.is_some();
-        sync(&mut self.apps, want_apps.then_some(()), |_| {
-            #[cfg(windows)]
-            let h = tokio::spawn(apps::watch(procs::System, ev.clone()));
-            #[cfg(not(windows))]
-            let h = tokio::spawn(async {});
-            h
-        });
+        sync(&mut self.apps, want_apps.then_some(()), |_| tokio::spawn(apps::watch(procs::System, ev.clone())));
         if apps_were_on && self.apps.is_none() {
             let _ = self.events.send(Event::Apps(apps::OtherApps::default()));
         }
@@ -70,9 +64,9 @@ impl Running {
         let ev = self.events.clone();
         let music_was_on = self.music.is_some();
         sync(&mut self.music, s.music.enabled.then_some((s.music.allow_browsers, s.music.allow_spotify)), |allow| {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             let h = tokio::spawn(music::watch(music::System::default(), allow, ev.clone()));
-            #[cfg(not(windows))]
+            #[cfg(not(any(windows, target_os = "linux")))]
             let h = {
                 let _ = allow;
                 tokio::spawn(async {})

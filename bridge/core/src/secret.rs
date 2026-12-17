@@ -1,6 +1,7 @@
 //! Secrets at rest (the device token, an OpenShock token). On Windows they are sealed with DPAPI for
 //! the current Windows user, so copying `bridge.json` to another account or PC does not leak them.
-//! Elsewhere they are only base64 encoded (the mobile shell keeps no OSC secrets).
+//! Elsewhere (Linux) they are only base64 encoded, and the settings file is readable by the user alone
+//! (mode 0600); the mobile shell keeps no OSC secrets.
 //!
 //! On disk a sealed value is `dpapi1:<base64>` or `b64:<base64>`. Anything else is a plain value from
 //! an older version; [`is_sealed`] tells the settings loader to write it back sealed.

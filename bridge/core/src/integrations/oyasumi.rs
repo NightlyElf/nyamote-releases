@@ -88,6 +88,7 @@ pub trait Source: Send + 'static {
 /// The real OyasumiVR on this PC.
 #[derive(Default)]
 pub struct System {
+    #[cfg_attr(not(windows), allow(dead_code))]
     /// (pid, settings.dat time, event_log.dat time) → the state read then, so unchanged files are not
     /// parsed again.
     last: Option<((u32, Option<std::time::SystemTime>, Option<std::time::SystemTime>), bool)>,

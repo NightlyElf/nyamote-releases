@@ -4,6 +4,8 @@
 const tauri = window.__TAURI__;
 const invoke = (cmd, args) => tauri.core.invoke(cmd, args);
 const $ = (id) => document.getElementById(id);
+/** OyasumiVR and XSOverlay are Windows apps, so their switches are hidden on Linux. */
+const LINUX = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
 
 const THEMES = [
   ['nyamote', 'Nyamote', '#ed79b5'],
@@ -247,9 +249,10 @@ $('update-open').addEventListener('click', () => invoke('open_update').catch((er
 $('dismiss').addEventListener('click', () => invoke('dismiss_notices'));
 $('refetch').addEventListener('click', () => invoke('refetch'));
 $('quit').addEventListener('click', () => invoke('quit'));
+if (LINUX) $('autostart-label').textContent = 'Start on sign-in';
 $('autostart').addEventListener('change', async (e) => {
   try { e.target.checked = await invoke('set_autostart', { on: e.target.checked }); }
-  catch (err) { e.target.checked = !e.target.checked; ask(String(err), { title: 'Could not change start with Windows', cancel: false }); }
+  catch (err) { e.target.checked = !e.target.checked; ask(String(err), { title: LINUX ? 'Could not change start on sign-in' : 'Could not change start with Windows', cancel: false }); }
 });
 $('start-in-tray').addEventListener('change', async (e) => {
   try { e.target.checked = await invoke('set_start_in_tray', { on: e.target.checked }); }
@@ -362,7 +365,7 @@ function renderInteg() {
 
   $('integ').replaceChildren(
     card(
-      toggle('Media Detection', 'Shows the song from Windows media controls on your panels.', i.music.enabled, (n, v) => { n.music.enabled = v; }),
+      toggle('Media Detection', LINUX ? 'Shows the song from your media players (MPRIS) on your panels.' : 'Shows the song from Windows media controls on your panels.', i.music.enabled, (n, v) => { n.music.enabled = v; }),
       i.music.enabled && toggle('Include Spotify', 'Off: songs playing in Spotify are never shared.',
         i.music.allow_spotify ?? true, (n, v) => { n.music.allow_spotify = v; }),
       i.music.enabled && toggle('Include browsers', 'Off: tabs in Chrome, Edge or Firefox are never shared.',
@@ -380,8 +383,8 @@ function renderInteg() {
       i.heart_rate.enabled && liveRow('Heart rate', 'live-bpm')),
     card(
       toggle('Start with SteamVR', 'Adds Nyamote to the SteamVR startup list.', i.steamvr.enabled, (n, v) => { n.steamvr.enabled = v; }),
-      toggle('XSOverlay', 'Shows join requests and warnings in XSOverlay.', i.xsoverlay.enabled, (n, v) => { n.xsoverlay.enabled = v; })),
-    card(
+      !LINUX && toggle('XSOverlay', 'Shows join requests and warnings in XSOverlay.', i.xsoverlay.enabled, (n, v) => { n.xsoverlay.enabled = v; })),
+    ...(LINUX ? [] : [card(
       toggle('Sleep mode', 'Follows OyasumiVR\'s sleep mode on its own. Nothing to set up in OyasumiVR.', i.sleep.enabled, (n, v) => { n.sleep.enabled = v; }),
       i.sleep.enabled && toggle('Show on my panel', 'Viewers see Awake or Asleep on your link.', i.sleep.show_on_panel, (n, v) => { n.sleep.show_on_panel = v; }),
       i.sleep.enabled && selectRow('When asleep', i.sleep.on_sleep,
@@ -390,7 +393,7 @@ function renderInteg() {
         [['', 'Pick a look'], ...(status?.looks ?? []).map((l) => [String(l.id), `${l.name} (${l.panel})`])],
         (n, v) => { n.sleep.look = v ? Number(v) : null; }),
       i.sleep.enabled && i.sleep.on_sleep === 'stop' && toggle('Share again on wake', '', i.sleep.resume_on_wake, (n, v) => { n.sleep.resume_on_wake = v; }),
-      i.sleep.enabled && liveRow('Now', 'live-asleep')),
+      i.sleep.enabled && liveRow('Now', 'live-asleep'))]),
     card(
       toggle('Leash (OSCLeash)', 'For avatars with the OSCLeash prefab: when someone grabs your leash in game, you walk the way it is pulled. No need to run the OSCLeash app; if it runs, Nyamote lets it walk you. Lets go while sharing is stopped or Safety mode is on.',
         i.leash.enabled, (n, v) => { n.leash.enabled = v; }),

@@ -82,10 +82,10 @@ pub async fn fetch_avatar(query: SocketAddr) -> Result<AvatarDesc> {
     Ok(oscquery::parse_tree(&tree))
 }
 
-/// `%LocalAppData%\..\LocalLow\VRChat\VRChat\OSC`, where VRChat writes one config file per avatar.
+/// `…\LocalLow\VRChat\VRChat\OSC`, where VRChat writes one config file per avatar (inside the Proton
+/// prefix on Linux).
 pub fn default_osc_dir() -> Option<PathBuf> {
-    let base = std::env::var_os("USERPROFILE")?;
-    Some(PathBuf::from(base).join("AppData").join("LocalLow").join("VRChat").join("VRChat").join("OSC"))
+    crate::platform::vrchat_data_dir().map(|d| d.join("OSC"))
 }
 
 /// Find `usr_*/Avatars/<id>.json` under the OSC folder. Returns the VRChat user id (the folder name) and

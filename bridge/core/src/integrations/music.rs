@@ -58,7 +58,7 @@ pub trait Source: Send + 'static {
 
 pub fn is_browser(app: &str) -> bool {
     let a = app.to_lowercase();
-    ["chrome", "msedge", "firefox", "308046b0af4a39cb", "opera", "brave", "vivaldi", "arc.exe", "thebrowsercompany"]
+    ["chrome", "chromium", "msedge", "firefox", "308046b0af4a39cb", "opera", "brave", "vivaldi", "arc.exe", "thebrowsercompany"]
         .iter()
         .any(|b| a.contains(b))
 }
@@ -106,6 +106,84 @@ pub async fn watch<S: Source>(source: S, allow: (bool, bool), tx: mpsc::Unbounde
 
 #[cfg(windows)]
 pub use win::System;
+#[cfg(target_os = "linux")]
+pub use linux::System;
+
+/// Linux media players, read over MPRIS (D-Bus). The app is the player's bus name, such as
+/// `org.mpris.MediaPlayer2.spotify` or `org.mpris.MediaPlayer2.firefox.instance_1_23`. Covers are read only
+/// from local files: a cover the player links on the web is not downloaded.
+#[cfg(target_os = "linux")]
+mod linux {
+    use mpris::{PlaybackStatus, PlayerFinder};
+
+    use super::{Session, Source, MAX_COVER_READ};
+
+    #[derive(Default)]
+    pub struct System;
+
+    impl Source for System {
+        fn sessions(&mut self) -> Vec<Session> {
+            let Ok(finder) = PlayerFinder::new() else { return Vec::new() };
+            let Ok(players) = finder.find_all() else { return Vec::new() };
+            let mut out: Vec<Session> = players
+                .iter()
+                .filter_map(|p| {
+                    let meta = p.get_metadata().ok()?;
+                    let cover = meta.art_url().and_then(cover);
+                    Some(Session {
+                        app: p.bus_name().to_string(),
+                        playing: p.get_playback_status().ok()? == PlaybackStatus::Playing,
+                        title: meta.title().unwrap_or_default().to_string(),
+                        artist: meta.artists().map(|a| a.join(", ")).unwrap_or_default(),
+                        cover,
+                    })
+                })
+                .collect();
+            // Playing players first, like Windows' current session.
+            out.sort_by_key(|s| !s.playing);
+            out
+        }
+    }
+
+    fn cover(url: &str) -> Option<(Vec<u8>, String)> {
+        let path = url.strip_prefix("file://")?;
+        let path = percent_decode(path);
+        let meta = std::fs::metadata(&path).ok()?;
+        if meta.len() == 0 || meta.len() as usize > MAX_COVER_READ {
+            return None;
+        }
+        let bytes = std::fs::read(&path).ok()?;
+        let kind = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) { "image/png" } else { "image/jpeg" };
+        super::fit_cover(bytes, kind)
+    }
+
+    /// `%20` and friends in a file URL.
+    fn percent_decode(s: &str) -> String {
+        let b = s.as_bytes();
+        let mut out = Vec::with_capacity(b.len());
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] == b'%' && i + 2 < b.len() {
+                let hex = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok());
+                if let Some(v) = hex {
+                    out.push(v);
+                    i += 3;
+                    continue;
+                }
+            }
+            out.push(b[i]);
+            i += 1;
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn decodes_file_urls() {
+        assert_eq!(percent_decode("/home/a%20b/c%C3%A9.png"), "/home/a b/cé.png");
+        assert_eq!(percent_decode("/x%2"), "/x%2");
+    }
+}
 
 #[cfg(windows)]
 mod win {

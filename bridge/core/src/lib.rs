@@ -9,6 +9,7 @@ pub mod integrations;
 pub mod link;
 pub mod oscquery_host;
 pub mod pair;
+pub mod platform;
 pub mod reports;
 pub mod runtime;
 pub mod secret;

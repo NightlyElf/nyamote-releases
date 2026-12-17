@@ -493,6 +493,12 @@ impl Engine {
             ServerMsg::Welcome { user, device, latest } => {
                 self.status.user = Some(user);
                 self.status.device = Some(device);
+                // A Linux bridge is told only of releases with a Linux download, and opens that.
+                let latest = if cfg!(target_os = "linux") {
+                    latest.and_then(|r| Some(BridgeRelease { url: r.linux_url.clone()?, ..r }))
+                } else {
+                    latest
+                };
                 self.status.update =
                     latest.filter(|r| r.url.starts_with(RELEASES_URL) && is_newer(&r.version, &self.app_version));
             }
@@ -895,7 +901,7 @@ mod tests {
         let welcome = |version: &str, url: &str| ServerMsg::Welcome {
             user: "u".into(),
             device: "d".into(),
-            latest: Some(BridgeRelease { version: version.into(), url: url.into() }),
+            latest: Some(BridgeRelease { version: version.into(), url: url.into(), linux_url: Some(url.into()) }),
         };
         let url = format!("{RELEASES_URL}releases/download/v0.3.0/Nyamote-Bridge_0.3.0_x64-setup.exe");
         let mut e = Engine::new("0.2.0", false);

@@ -6,6 +6,8 @@ const invoke = (cmd, args) => tauri.core.invoke(cmd, args);
 const $ = (id) => document.getElementById(id);
 /** OyasumiVR and XSOverlay are Windows apps, so their switches are hidden on Linux. */
 const LINUX = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
+// Linux draws bundled web fonts softer than its own: there the window uses the desktop's fonts.
+if (LINUX) document.documentElement.classList.add('linux');
 
 const THEMES = [
   ['nyamote', 'Nyamote', '#ed79b5'],

@@ -35,6 +35,10 @@ body {
   overflow: hidden;
 }
 [hidden] { display: none !important; }
+/* Linux: the desktop's own fonts, with its hinting and smoothing, and whole pixel sizes. */
+:root.linux body { font-family: system-ui, "Noto Sans", "Ubuntu", "Cantarell", "DejaVu Sans", sans-serif; }
+:root.linux .mono, :root.linux input.code, :root.linux #tab-record .mono { font-family: ui-monospace, "Noto Sans Mono", "Ubuntu Mono", "DejaVu Sans Mono", monospace; }
+:root.linux .stat, :root.linux .rec-param .mono, :root.linux .rec-left ul { font-size: 13px; }
 h1 { font-size: 24px; font-weight: 600; margin: 0; color: var(--accent); }
 b { font-weight: 600; }
 .dim { color: var(--dim); }

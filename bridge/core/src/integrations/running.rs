@@ -5,7 +5,7 @@ use tokio::task::JoinHandle;
 
 use super::openshock::ShockCmd;
 use super::toys::ToyCmd;
-use super::{apps, heart_rate, lovense, music, openshock, pishock, procs, pulsoid, toys, xsoverlay, Event, HrSource, IntegrationSettings, ToySource};
+use super::{apps, heart_rate, lovense, music, openshock, oyasumi, pishock, procs, pulsoid, toys, xsoverlay, Event, HrSource, IntegrationSettings, ToySource};
 use crate::engine::UiEvent;
 
 /// A task that ends when its sender is dropped (so it can stop its devices first).
@@ -29,6 +29,7 @@ impl<K> Drop for Task<K> {
 pub struct Running {
     events: mpsc::UnboundedSender<Event>,
     apps: Option<Task<()>>,
+    sleep: Option<Task<()>>,
     music: Option<Task<(bool, bool)>>,
     heart: Option<Task<(HrSource, String)>>,
     shock: Option<Feed<ShockCmd, (String, String)>>,
@@ -40,7 +41,7 @@ pub struct Running {
 
 impl Running {
     pub fn new(events: mpsc::UnboundedSender<Event>) -> Self {
-        Self { events, apps: None, music: None, heart: None, shock: None, pishock: None, intiface: None, lovense: None, xs: None }
+        Self { events, apps: None, sleep: None, music: None, heart: None, shock: None, pishock: None, intiface: None, lovense: None, xs: None }
     }
 
     /// Start what was turned on, stop what was turned off, restart what changed.
@@ -57,6 +58,13 @@ impl Running {
         });
         if apps_were_on && self.apps.is_none() {
             let _ = self.events.send(Event::Apps(apps::OtherApps::default()));
+        }
+
+        let ev = self.events.clone();
+        let sleep_was_on = self.sleep.is_some();
+        sync(&mut self.sleep, s.sleep.enabled.then_some(()), |_| tokio::spawn(oyasumi::watch(oyasumi::System::default(), ev.clone())));
+        if sleep_was_on && self.sleep.is_none() {
+            let _ = self.events.send(Event::Sleep(None));
         }
 
         let ev = self.events.clone();

@@ -16,6 +16,8 @@ pub struct LiveIntegrations {
     pub heart_rate: Option<u16>,
     pub track: Option<Track>,
     pub asleep: bool,
+    /// OyasumiVR runs (watched only while Sleep mode is on).
+    pub oyasumi: bool,
     /// The leash is walking the wearer now.
     pub leashed: bool,
     pub toys: Vec<Toy>,
@@ -80,6 +82,8 @@ impl Engine {
         }
         if !s.sleep.enabled {
             self.status.integrations.asleep = false;
+            self.status.integrations.oyasumi = false;
+            self.integ.stopped_by_sleep = false;
         }
         self.push_apps(&mut out);
         out.extend(self.drive_leash());
@@ -95,6 +99,8 @@ impl Engine {
             toys: self.status.integrations.toys.clone(),
             shock_button: self.shock_button_ready(),
             pregnancy: self.pregnancy_ready(),
+            asleep: (s.sleep.enabled && s.sleep.show_on_panel && self.status.integrations.oyasumi)
+                .then_some(self.status.integrations.asleep),
         }
     }
 
@@ -165,6 +171,21 @@ impl Engine {
                 self.server(&mut out, BridgeMsg::NowPlaying { track });
             }
             Event::Apps(apps) => self.on_apps(apps, &mut out),
+            Event::Sleep(state) => {
+                if !self.integ.settings.sleep.enabled {
+                    return out;
+                }
+                self.status.integrations.oyasumi = state.is_some();
+                match state {
+                    Some(asleep) => out.extend(self.on_sleep(asleep)),
+                    // OyasumiVR closed: nothing is known, so nothing is resumed either.
+                    None => {
+                        self.status.integrations.asleep = false;
+                        self.integ.stopped_by_sleep = false;
+                    }
+                }
+                self.push_integrations(&mut out);
+            }
             Event::Toys { source, toys } => {
                 let on = match source {
                     ToySource::Intiface => self.integ.settings.toys_on(),
@@ -191,7 +212,7 @@ impl Engine {
         out
     }
 
-    /// The sleep parameter changed (OyasumiVR or anything else that sets it).
+    /// OyasumiVR's sleep mode turned on or off.
     pub(super) fn on_sleep(&mut self, asleep: bool) -> Vec<Action> {
         let mut out = Vec::new();
         if !self.integ.settings.sleep.enabled || self.status.integrations.asleep == asleep {
@@ -562,30 +583,64 @@ mod tests {
         assert_eq!(e.on_integration(Event::Track(t.clone()), Instant::now()), [Action::Server(BridgeMsg::NowPlaying { track: t })]);
     }
 
+    fn sleep(e: &mut Engine, state: Option<bool>) -> Vec<Action> {
+        e.on_integration(Event::Sleep(state), Instant::now())
+    }
+
     #[test]
     fn sleep_stops_sharing_or_applies_a_look() {
         let mut e = ready();
         let mut s = IntegrationSettings::default();
         s.sleep.enabled = true;
         e.set_integrations(s.clone());
-        let out = e.on_param("Nyamote/Sleep", Value::Bool(true));
+        assert!(e.on_param("Nyamote/Sleep", Value::Bool(true)).is_empty(), "only OyasumiVR counts");
+        assert!(e.status().sharing);
+        let out = sleep(&mut e, Some(true));
         assert!(out.contains(&Action::Server(BridgeMsg::Sharing { on: false, reason: Some(StopReason::Asleep) })));
-        let out = e.on_param("Nyamote/Sleep", Value::Bool(false));
+        let out = sleep(&mut e, Some(false));
         assert!(!out.iter().any(|a| matches!(a, Action::Server(_))), "no auto-resume by default");
         assert!(!e.status().sharing);
 
         e.set_sharing(true, StopReason::Wearer);
         s.sleep.resume_on_wake = true;
         e.set_integrations(s.clone());
-        e.on_param("Nyamote/Sleep", Value::Bool(true));
-        let out = e.on_param("Nyamote/Sleep", Value::Bool(false));
+        sleep(&mut e, Some(true));
+        let out = sleep(&mut e, Some(false));
         assert!(out.contains(&Action::Server(BridgeMsg::Sharing { on: true, reason: None })));
 
+        // OyasumiVR closing while asleep wakes nobody up.
+        sleep(&mut e, Some(true));
+        let out = sleep(&mut e, None);
+        assert!(!out.iter().any(|a| matches!(a, Action::Server(BridgeMsg::Sharing { .. }))));
+        assert!(!e.status().sharing && !e.status().integrations.oyasumi);
+
+        e.set_sharing(true, StopReason::Wearer);
         s.sleep.on_sleep = SleepAction::Look;
         s.sleep.look = Some(9);
         e.set_integrations(s);
-        let out = e.on_param("Nyamote/Sleep", Value::Bool(true));
+        sleep(&mut e, Some(false));
+        let out = sleep(&mut e, Some(true));
         assert_eq!(out, [Action::Server(BridgeMsg::UseLook { look: 9 })]);
         assert!(e.status().sharing);
+    }
+
+    #[test]
+    fn the_panel_shows_awake_or_asleep_when_asked() {
+        let mut e = ready();
+        let mut s = IntegrationSettings::default();
+        s.sleep.enabled = true;
+        s.sleep.on_sleep = SleepAction::Nothing;
+        e.set_integrations(s.clone());
+        let sent = |out: &[Action]| {
+            out.iter().find_map(|a| if let Action::Server(BridgeMsg::Integrations(i)) = a { Some(i.asleep) } else { None })
+        };
+        assert_eq!(sent(&sleep(&mut e, Some(true))), None, "not shown unless switched on");
+        s.sleep.show_on_panel = true;
+        assert_eq!(sent(&e.set_integrations(s.clone())), Some(Some(true)));
+        assert_eq!(sent(&sleep(&mut e, Some(false))), Some(Some(false)));
+        assert_eq!(sent(&sleep(&mut e, None)), Some(None), "OyasumiVR closed");
+        sleep(&mut e, Some(true));
+        s.sleep.enabled = false;
+        assert_eq!(sent(&e.set_integrations(s)), Some(None));
     }
 }

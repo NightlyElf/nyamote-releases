@@ -126,7 +126,7 @@ function render() {
   $('s-avatar-id').title = s.avatar_id || '';
   const sleepOn = !!integ?.sleep?.enabled;
   $('sleep-row').hidden = !sleepOn;
-  $('s-sleep').textContent = s.integrations?.asleep ? 'Asleep' : 'Awake';
+  $('s-sleep').textContent = !s.integrations?.oyasumi ? 'OyasumiVR not running' : s.integrations.asleep ? 'Asleep' : 'Awake';
   $('s-sleep').className = s.integrations?.asleep ? 'warn' : '';
   renderSafety(s.safety ?? []);
   $('s-viewers').textContent = String(s.viewers.length);
@@ -382,8 +382,8 @@ function renderInteg() {
       toggle('Start with SteamVR', 'Adds Nyamote to the SteamVR startup list.', i.steamvr.enabled, (n, v) => { n.steamvr.enabled = v; }),
       toggle('XSOverlay', 'Shows join requests and warnings in XSOverlay.', i.xsoverlay.enabled, (n, v) => { n.xsoverlay.enabled = v; })),
     card(
-      toggle('Sleep mode', 'Follows an avatar parameter, for example one set by OyasumiVR.', i.sleep.enabled, (n, v) => { n.sleep.enabled = v; }),
-      i.sleep.enabled && textRow('Parameter', i.sleep.param, (n, v) => { n.sleep.param = v || 'Nyamote/Sleep'; }),
+      toggle('Sleep mode', 'Follows OyasumiVR\'s sleep mode on its own. Nothing to set up in OyasumiVR.', i.sleep.enabled, (n, v) => { n.sleep.enabled = v; }),
+      i.sleep.enabled && toggle('Show on my panel', 'Viewers see Awake or Asleep on your link.', i.sleep.show_on_panel, (n, v) => { n.sleep.show_on_panel = v; }),
       i.sleep.enabled && selectRow('When asleep', i.sleep.on_sleep,
         [['stop', 'Stop sharing'], ['look', 'Use a look'], ['nothing', 'Do nothing']], (n, v) => { n.sleep.on_sleep = v; }),
       i.sleep.enabled && i.sleep.on_sleep === 'look' && selectRow('Look', String(i.sleep.look ?? ''),
@@ -558,7 +558,7 @@ function renderLive() {
   const set = (id, text) => { const n = $(id); if (n) n.textContent = text; };
   set('live-track', live.track ? [live.track.title, live.track.artist].filter(Boolean).join(' - ') : 'Nothing');
   set('live-bpm', live.heart_rate ? `${live.heart_rate} bpm` : 'Not connected');
-  set('live-asleep', live.asleep ? 'Asleep' : 'Awake');
+  set('live-asleep', !live.oyasumi ? 'OyasumiVR not running' : live.asleep ? 'Asleep' : 'Awake');
   set('live-leash', live.leashed ? 'Pulling' : 'Slack');
   set('live-shock-button', live.apps?.shock_button ? 'Running' : 'Not running');
   const p = live.pregnancy;

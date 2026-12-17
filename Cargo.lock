@@ -3089,7 +3089,7 @@ dependencies = [
 
 [[package]]
 name = "nyamote-bridge"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "nyamote-bridge-core",

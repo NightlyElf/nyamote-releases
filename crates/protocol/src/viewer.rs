@@ -145,6 +145,9 @@ pub struct PanelView {
     /// A Pregnancy-OSC status card (18+ panels only).
     #[serde(default)]
     pub pregnancy: bool,
+    /// The wearer is awake (`false`) or asleep (`true`), per OyasumiVR; absent when not shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asleep: Option<bool>,
     /// Owner's theme name, used unless the viewer picked their own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
@@ -312,6 +315,7 @@ mod tests {
             toys: vec![],
             shock_button: false,
             pregnancy: false,
+            asleep: Some(true),
             theme: Some("nyamote".into()),
         });
         let json = serde_json::to_string(&p).unwrap();

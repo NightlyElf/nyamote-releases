@@ -453,9 +453,6 @@ impl Engine {
         if let Some(n) = safety_index(name) {
             self.set_safety_bit(n, value.as_f32() != 0.0);
         }
-        if self.integ.settings.sleep.enabled && name == self.integ.settings.sleep.param {
-            out.extend(self.on_sleep(value.as_f32() != 0.0));
-        }
         out.extend(self.on_leash_param(name, value));
         let Some(a) = self.avatar.as_mut() else { return out };
         if a.values.get(name) == Some(&value) {

@@ -91,6 +91,10 @@ pub struct IntegrationState {
     /// The wearer shows Pregnancy-OSC status, the app runs and the avatar has its parameters.
     #[serde(default)]
     pub pregnancy: bool,
+    /// OyasumiVR's sleep mode, when the wearer shows it on the panel and OyasumiVR runs. Older bridges
+    /// leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asleep: Option<bool>,
 }
 
 /// Pregnancy-OSC status, read from the avatar's parameters.

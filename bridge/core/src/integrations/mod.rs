@@ -14,6 +14,7 @@ pub mod apps;
 pub mod heart_rate;
 pub mod lovense;
 pub mod music;
+pub mod oyasumi;
 pub mod openshock;
 pub mod pishock;
 pub mod procs;
@@ -122,9 +123,10 @@ pub struct SteamVrSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SleepSettings {
+    /// Follow OyasumiVR's sleep mode (found on its own; see [`oyasumi`]).
     pub enabled: bool,
-    /// Avatar parameter (bool) that says the wearer sleeps, e.g. set by an OyasumiVR OSC automation.
-    pub param: String,
+    /// Show "Awake" or "Asleep" on the panel.
+    pub show_on_panel: bool,
     pub on_sleep: SleepAction,
     /// Look to apply when falling asleep (with [`SleepAction::Look`]).
     pub look: Option<i64>,
@@ -134,7 +136,7 @@ pub struct SleepSettings {
 
 impl Default for SleepSettings {
     fn default() -> Self {
-        Self { enabled: false, param: "Nyamote/Sleep".into(), on_sleep: SleepAction::Stop, look: None, resume_on_wake: false }
+        Self { enabled: false, show_on_panel: false, on_sleep: SleepAction::Stop, look: None, resume_on_wake: false }
     }
 }
 
@@ -427,6 +429,8 @@ pub enum Event {
     Track(Option<Track>),
     /// The VRC Shock Button or Pregnancy-OSC started or stopped.
     Apps(apps::OtherApps),
+    /// OyasumiVR's sleep mode; `None` while OyasumiVR is not running.
+    Sleep(Option<bool>),
     /// The toys one source has now (ids already prefixed).
     Toys { source: ToySource, toys: Vec<Toy> },
     /// The shockers on the wearer's OpenShock account (id, name).

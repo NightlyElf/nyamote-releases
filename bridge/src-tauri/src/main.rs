@@ -31,6 +31,7 @@ struct Snapshot {
     version: &'static str,
     paired: bool,
     autostart: bool,
+    start_in_tray: bool,
     /// Without secrets: an OpenShock token shows only as present.
     integrations: IntegrationSettings,
 }
@@ -40,9 +41,9 @@ type CmdResult<T> = Result<T, String>;
 #[tauri::command]
 fn snapshot(app: AppHandle, state: State<'_, App>) -> Snapshot {
     // Lock once: two `lock()` calls in one expression keep the first guard alive and hang the window.
-    let (paired, integrations) = {
+    let (paired, start_in_tray, integrations) = {
         let s = state.settings.lock().unwrap();
-        (s.paired(), s.integrations.redacted())
+        (s.paired(), s.start_in_tray, s.integrations.redacted())
     };
     Snapshot {
         status: state.bridge.status(),
@@ -50,20 +51,21 @@ fn snapshot(app: AppHandle, state: State<'_, App>) -> Snapshot {
         version: env!("CARGO_PKG_VERSION"),
         paired,
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
+        start_in_tray,
         integrations,
     }
 }
 
-/// Save the Integrations page. The 18+ confirmation, the OpenShock token, the PiShock key and share
+/// Save the Integrations page. The OpenShock token, the PiShock key and share
 /// codes have their own commands, so a stale window cannot change them. The window may remove a
 /// PiShock shocker, but not add one.
 #[tauri::command]
 fn set_integrations(state: State<'_, App>, mut integrations: IntegrationSettings) -> CmdResult<IntegrationSettings> {
     let mut s = state.settings.lock().unwrap();
     let old = &s.integrations;
-    integrations.adult.confirmed_at = old.adult.confirmed_at.clone();
     integrations.adult.openshock.token = old.adult.openshock.token.clone();
     integrations.adult.pishock.apikey = old.adult.pishock.apikey.clone();
+    integrations.heart_rate.pulsoid_token = old.heart_rate.pulsoid_token.clone();
     let old_ps = &old.adult.pishock.shockers;
     integrations.adult.pishock.shockers.retain(|id, _| old_ps.contains_key(id));
     for (id, p) in integrations.adult.pishock.shockers.iter_mut() {
@@ -78,22 +80,6 @@ fn set_integrations(state: State<'_, App>, mut integrations: IntegrationSettings
     apply_integrations(&state, &mut s, integrations)
 }
 
-/// The 18+ confirmation. Withdrawing it turns every adult integration off.
-#[tauri::command]
-fn confirm_adult(state: State<'_, App>, confirmed: bool) -> CmdResult<IntegrationSettings> {
-    let mut s = state.settings.lock().unwrap();
-    let mut i = s.integrations.clone();
-    if confirmed {
-        i.adult.confirmed_at.get_or_insert_with(integrations::now_rfc3339);
-    } else {
-        i.adult.confirmed_at = None;
-        i.adult.openshock.enabled = false;
-        i.adult.pishock.enabled = false;
-        i.adult.toys.enabled = false;
-        i.adult.lovense.enabled = false;
-    }
-    apply_integrations(&state, &mut s, i)
-}
 
 /// Store (or with an empty string, forget) the OpenShock API token. It never goes back to the window.
 #[tauri::command]
@@ -103,6 +89,49 @@ fn set_openshock_token(state: State<'_, App>, token: String) -> CmdResult<Integr
     let token = token.trim().to_string();
     i.adult.openshock.token = (!token.is_empty()).then_some(token);
     apply_integrations(&state, &mut s, i)
+}
+
+/// Store (or with an empty string, forget) the Pulsoid token. It never goes back to the window.
+#[tauri::command]
+fn set_pulsoid_token(state: State<'_, App>, token: String) -> CmdResult<IntegrationSettings> {
+    let token = token.trim().to_string();
+    if token.len() > 200 || token.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("That does not look like a Pulsoid token.".into());
+    }
+    let mut s = state.settings.lock().unwrap();
+    let mut i = s.integrations.clone();
+    i.heart_rate.pulsoid_token = (!token.is_empty()).then_some(token);
+    apply_integrations(&state, &mut s, i)
+}
+
+/// Open Pulsoid's token page in the browser. The address is fixed; the window cannot pass one.
+#[tauri::command]
+fn open_pulsoid_keys() -> CmdResult<()> {
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer")
+            .arg(integrations::pulsoid::TOKEN_PAGE)
+            .spawn()
+            .map_err(|e| format!("Could not open the browser: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Open the download of a newer bridge, if the server told of one. Only links to the releases repo.
+#[tauri::command]
+fn open_update(state: State<'_, App>) -> CmdResult<()> {
+    let update = state.bridge.status().update.ok_or("No update is known.")?;
+    if !update.url.starts_with(nyamote_bridge::engine::RELEASES_URL) {
+        return Err("That download link is not from Nyamote's releases.".into());
+    }
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer")
+            .arg(&update.url)
+            .spawn()
+            .map_err(|e| format!("Could not open the browser: {e}"))?;
+    }
+    Ok(())
 }
 
 /// Store (or with an empty string, forget) the PiShock API key. It never goes back to the window.
@@ -182,6 +211,31 @@ fn set_safe_mode(state: State<'_, App>, on: bool) -> CmdResult<()> {
     s.save(&state.data_dir).map_err(|e| format!("Could not save settings: {e}"))
 }
 
+/// One of the avatar's safety locks, on or off.
+#[tauri::command]
+fn set_safety(state: State<'_, App>, n: u8, on: bool) {
+    state.bridge.send(Command::SetSafety { n, on });
+}
+
+/// Console lines after `since`, oldest first.
+#[tauri::command]
+fn console(state: State<'_, App>, since: u64) -> Vec<nyamote_bridge::console::Line> {
+    state.bridge.console.since(since)
+}
+
+#[tauri::command]
+fn clear_console(state: State<'_, App>) {
+    state.bridge.console.clear();
+}
+
+#[tauri::command]
+fn set_start_in_tray(state: State<'_, App>, on: bool) -> CmdResult<bool> {
+    let mut s = state.settings.lock().unwrap();
+    s.start_in_tray = on;
+    s.save(&state.data_dir).map_err(|e| format!("Could not save settings: {e}"))?;
+    Ok(on)
+}
+
 #[tauri::command]
 fn answer_ask(state: State<'_, App>, viewer: u64, admit: bool) {
     state.bridge.send(Command::AnswerAsk { viewer, admit });
@@ -246,6 +300,53 @@ async fn file_report(state: State<'_, App>, title: String, body: String) -> CmdR
 async fn reply_report(state: State<'_, App>, id: i64, body: String) -> CmdResult<serde_json::Value> {
     let (url, token) = server_login(&state)?;
     reports::reply(&url, &token, id, &body).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn record_start(state: State<'_, App>) {
+    state.bridge.send(Command::RecordStart);
+}
+
+#[tauri::command]
+fn record_stop(state: State<'_, App>) {
+    state.bridge.send(Command::RecordStop);
+}
+
+#[tauri::command]
+fn record_discard(state: State<'_, App>) {
+    state.bridge.send(Command::RecordDiscard);
+}
+
+#[tauri::command]
+async fn record_targets(state: State<'_, App>, avatar: String) -> CmdResult<serde_json::Value> {
+    let (url, token) = server_login(&state)?;
+    reports::record_targets(&url, &token, &avatar).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn record_add(state: State<'_, App>, body: serde_json::Value) -> CmdResult<serde_json::Value> {
+    let (url, token) = server_login(&state)?;
+    reports::record_add(&url, &token, body).await.map_err(|e| e.to_string())
+}
+
+/// Open a panel in the dashboard, on the paired server only.
+#[tauri::command]
+fn open_panel(state: State<'_, App>, id: i64) -> CmdResult<()> {
+    let (url, _) = server_login(&state)?;
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("The paired server address is not a web address.".into());
+    }
+    let link = format!("{}/panels/{id}", url.trim_end_matches('/'));
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer")
+            .arg(&link)
+            .spawn()
+            .map_err(|e| format!("Could not open the browser: {e}"))?;
+    }
+    #[cfg(not(windows))]
+    let _ = link;
+    Ok(())
 }
 
 #[tauri::command]
@@ -369,14 +470,6 @@ fn main() {
                             if matches!(ev, UiEvent::Ask { .. }) {
                                 show_window(&handle);
                             }
-                            // The engine switched the chatbox itself (VRCOSC): keep bridge.json in step.
-                            if let (UiEvent::ChatboxSwitched { on }, Some(state)) = (&ev, handle.try_state::<App>()) {
-                                let mut s = state.settings.lock().unwrap();
-                                s.integrations.chatbox.enabled = *on;
-                                if let Err(e) = s.save(&state.data_dir) {
-                                    tracing::warn!("Could not save settings: {e}");
-                                }
-                            }
                             let _ = handle.emit("bridge-event", &ev);
                         }
                         Err(RecvError::Lagged(_)) => continue,
@@ -385,9 +478,11 @@ fn main() {
                 }
             });
 
+            let start_in_tray = settings.start_in_tray;
             app.manage(App { data_dir, settings: Mutex::new(settings), bridge });
 
-            if !std::env::args().any(|a| a == MINIMIZED) {
+            // Starting with Windows and starting in the tray are separate settings.
+            if !start_in_tray {
                 show_window(app.handle());
             }
             Ok(())
@@ -409,12 +504,24 @@ fn main() {
             kick,
             use_look,
             refetch,
+            record_start,
+            record_stop,
+            record_discard,
+            record_targets,
+            record_add,
+            open_panel,
             dismiss_notices,
             set_autostart,
+            set_start_in_tray,
+            set_safety,
+            console,
+            clear_console,
             set_integrations,
-            confirm_adult,
             set_openshock_token,
             set_pishock_key,
+            set_pulsoid_token,
+            open_pulsoid_keys,
+            open_update,
             add_pishock_shocker,
             list_reports,
             get_report,

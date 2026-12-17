@@ -39,6 +39,8 @@ function showTab(name) {
   for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('on', b.dataset.tab === name);
   for (const s of document.querySelectorAll('main > .view')) s.hidden = s.id !== `tab-${name}`;
   if (name === 'reports') loadReports();
+  if (name === 'record') loadRecTargets();
+  consoleTab(name === 'console');
 }
 for (const b of document.querySelectorAll('#tabs button')) b.addEventListener('click', () => showTab(b.dataset.tab));
 
@@ -80,8 +82,8 @@ setInterval(tickUptime, 1000);
 
 function vrchatText(v) {
   if (!v || v.via === 'not_found') return 'Not running';
-  if (v.via === 'osc_query') return 'Found';
-  return 'Found (files only)';
+  if (v.via === 'osc_query') return 'Online';
+  return 'Online (files only)';
 }
 
 function render() {
@@ -100,8 +102,16 @@ function render() {
   else setPill('bad', 'Not paired');
   const vrcFound = s.vrchat && s.vrchat.via !== 'not_found';
   setStat('st-vrchat', vrcFound ? 'ok' : 'bad', `VRChat: ${vrchatText(s.vrchat)}`);
-  setStat('st-share', !paired ? '' : s.sharing ? 'ok' : 'warn', `Sharing: ${!paired ? '-' : s.sharing ? 'On' : 'Off'}`);
+  const recording = s.record?.phase === 'recording';
+  setStat('st-share', !paired ? '' : s.sharing ? 'ok' : 'warn', `Sharing: ${!paired ? '-' : recording ? 'Paused while recording' : s.sharing ? 'On' : 'Off'}`);
   $('rejected').hidden = s.link !== 'rejected';
+  $('update').hidden = !s.update;
+  $('update-dot').hidden = !s.update;
+  $('version-update').hidden = !s.update;
+  if (s.update) {
+    $('update-version').textContent = s.update.version;
+    $('update-current').textContent = $('version').textContent;
+  }
 
   const share = $('share');
   share.className = `share ${s.sharing ? 'sharing' : 'stopped'}`;
@@ -110,8 +120,15 @@ function render() {
 
   $('s-server').textContent = s.link === 'connected' ? 'Online' : s.link === 'connecting' ? 'Connecting' : s.link === 'rejected' ? 'Refused' : '-';
   $('s-vrchat').textContent = vrchatText(s.vrchat);
-  $('s-avatar').textContent = s.avatar_name || s.avatar_id || '-';
-  $('s-avatar').title = s.avatar_id ? `${s.avatar_id} (${s.param_count} parameters)` : '';
+  $('s-avatar').textContent = s.avatar_name || (s.avatar_id ? 'Unnamed avatar' : '-');
+  $('s-avatar').title = s.avatar_id ? `${s.param_count} parameters` : '';
+  $('s-avatar-id').textContent = s.avatar_id || '-';
+  $('s-avatar-id').title = s.avatar_id || '';
+  const sleepOn = !!integ?.sleep?.enabled;
+  $('sleep-row').hidden = !sleepOn;
+  $('s-sleep').textContent = s.integrations?.asleep ? 'Asleep' : 'Awake';
+  $('s-sleep').className = s.integrations?.asleep ? 'warn' : '';
+  renderSafety(s.safety ?? []);
   $('s-viewers').textContent = String(s.viewers.length);
   $('lock-row').hidden = !s.panel_lock;
   $('safe').checked = s.safe_mode;
@@ -150,6 +167,7 @@ function render() {
   $('set-device').textContent = s.device || '-';
   $('set-server').textContent = host(s.server_url);
 
+  renderRecord();
   onStatusInteg();
 }
 
@@ -160,13 +178,34 @@ async function refresh() {
   integ = snap.integrations;
   integKey = '';
   $('version').textContent = snap.version;
-  $('side-version').textContent = snap.version;
   $('autostart').checked = snap.autostart;
+  $('start-in-tray').checked = snap.start_in_tray;
   $('set-osc').textContent = String(snap.ports.osc_in);
   $('set-query').textContent = String(snap.ports.oscquery);
   $('set-service').textContent = snap.ports.service;
   if (!$('pair-server').value && snap.status.server_url) $('pair-server').value = host(snap.status.server_url);
   render();
+}
+
+/** One switch per safety lock. Rebuilt only when the names change, so a click is not lost. */
+let safetyKey = '';
+function renderSafety(locks) {
+  const box = $('safety-locks');
+  const key = JSON.stringify(locks.map((l) => [l.n, l.name]));
+  if (key !== safetyKey) {
+    safetyKey = key;
+    box.replaceChildren(...locks.map((l) => {
+      const input = el('input', { type: 'checkbox', 'data-n': String(l.n),
+        onchange: (e) => invoke('set_safety', { n: l.n, on: e.target.checked }) });
+      return el('label', { class: 'row switch' },
+        el('span', {}, l.name || `Safety ${l.n}`, el('span', { class: 'hint' }, 'Locks the controls tied to it on your panels.')),
+        input, el('span', { class: 'knob' }));
+    }));
+  }
+  for (const l of locks) {
+    const input = box.querySelector(`input[data-n="${l.n}"]`);
+    if (input) input.checked = l.on;
+  }
 }
 
 // --- questions ------------------------------------------------------------
@@ -204,12 +243,17 @@ function ask(text, { title = 'Are you sure?', ok = 'OK', danger = false, cancel 
 
 $('share').addEventListener('click', () => invoke('set_sharing', { on: !status.sharing }));
 $('safe').addEventListener('change', (e) => invoke('set_safe_mode', { on: e.target.checked }));
+$('update-open').addEventListener('click', () => invoke('open_update').catch((err) => ask(String(err), { title: 'Could not open the download', cancel: false })));
 $('dismiss').addEventListener('click', () => invoke('dismiss_notices'));
 $('refetch').addEventListener('click', () => invoke('refetch'));
 $('quit').addEventListener('click', () => invoke('quit'));
 $('autostart').addEventListener('change', async (e) => {
   try { e.target.checked = await invoke('set_autostart', { on: e.target.checked }); }
   catch (err) { e.target.checked = !e.target.checked; ask(String(err), { title: 'Could not change start with Windows', cancel: false }); }
+});
+$('start-in-tray').addEventListener('change', async (e) => {
+  try { e.target.checked = await invoke('set_start_in_tray', { on: e.target.checked }); }
+  catch (err) { e.target.checked = !e.target.checked; ask(String(err), { title: 'Could not change start in tray', cancel: false }); }
 });
 $('unpair').addEventListener('click', async () => {
   if (!(await ask('Your panels stay, but viewers cannot reach this PC until you pair again.', { title: 'Unpair this PC?', ok: 'Unpair', danger: true }))) return;
@@ -318,18 +362,18 @@ function renderInteg() {
 
   $('integ').replaceChildren(
     card(
-      toggle('Chatbox', 'Viewers can write in your chatbox from a panel.', i.chatbox.enabled, (n, v) => { n.chatbox.enabled = v; }),
-      toggle('Give way to VRCOSC', 'When VRCOSC starts, the chatbox turns off, and back on when VRCOSC closes. Turn it on yourself and it stays on.',
-        i.chatbox.defer_to_vrcosc, (n, v) => { n.chatbox.defer_to_vrcosc = v; }),
-      i.chatbox.defer_to_vrcosc && liveRow('VRCOSC', 'live-vrcosc')),
-    card(
-      toggle('Now playing', 'Shows the song from Windows media controls on your panels.', i.music.enabled, (n, v) => { n.music.enabled = v; }),
+      toggle('Media Detection', 'Shows the song from Windows media controls on your panels.', i.music.enabled, (n, v) => { n.music.enabled = v; }),
+      i.music.enabled && toggle('Include Spotify', 'Off: songs playing in Spotify are never shared.',
+        i.music.allow_spotify ?? true, (n, v) => { n.music.allow_spotify = v; }),
       i.music.enabled && toggle('Include browsers', 'Off: tabs in Chrome, Edge or Firefox are never shared.',
         i.music.allow_browsers, (n, v) => { n.music.allow_browsers = v; }),
       i.music.enabled && liveRow('Playing', 'live-track')),
     card(
-      toggle('Heart rate', 'Reads a Bluetooth heart rate strap or watch and shows it on your panels.', i.heart_rate.enabled, (n, v) => { n.heart_rate.enabled = v; }),
-      i.heart_rate.enabled && textRow('Device name', i.heart_rate.device, (n, v) => { n.heart_rate.device = v; }, { placeholder: 'First one found' }),
+      toggle('Heart rate', 'Reads a Bluetooth heart rate strap or watch, or your Pulsoid account, and shows it on your panels.', i.heart_rate.enabled, (n, v) => { n.heart_rate.enabled = v; }),
+      i.heart_rate.enabled && selectRow('Source', i.heart_rate.source ?? 'bluetooth',
+        [['bluetooth', 'Bluetooth'], ['pulsoid', 'Pulsoid']], (n, v) => { n.heart_rate.source = v; }),
+      ...(i.heart_rate.enabled && i.heart_rate.source === 'pulsoid' ? pulsoidRows(i.heart_rate) : []),
+      i.heart_rate.enabled && i.heart_rate.source !== 'pulsoid' && textRow('Device name', i.heart_rate.device, (n, v) => { n.heart_rate.device = v; }, { placeholder: 'First one found' }),
       i.heart_rate.enabled && toggle('Send to avatar', 'Writes the common heart rate parameters, if the avatar has them.',
         i.heart_rate.avatar_params, (n, v) => { n.heart_rate.avatar_params = v; }),
       ...(i.heart_rate.enabled ? hrParamRows(i.heart_rate.custom ?? []) : []),
@@ -356,8 +400,24 @@ function renderInteg() {
       i.leash.enabled && liveRow('Now', 'live-leash')),
   );
 
+  $('sleep-row').hidden = !i.sleep.enabled;
   $('adult').replaceChildren(...renderAdult(i, live));
   renderLive();
+}
+
+/** The Pulsoid token: saved sealed on this PC, never shown again. */
+function pulsoidRows(hr) {
+  const tokenInput = el('input', { type: 'password', placeholder: 'Pulsoid token', autocomplete: 'off' });
+  return [
+    el('div', { class: 'row' },
+      el('span', { class: 'dim' }, hr.pulsoid_token != null ? 'Token saved' : 'No token'),
+      el('span', { class: 'num' }, tokenInput,
+        el('button', { class: 'small', onclick: () => tokenInput.value.trim() && integCall('set_pulsoid_token', { token: tokenInput.value.trim() }) }, 'Save'),
+        hr.pulsoid_token != null && el('button', { class: 'small danger', onclick: () => integCall('set_pulsoid_token', { token: '' }) }, 'Forget'))),
+    el('div', { class: 'row' },
+      el('span', { class: 'hint' }, 'Make a token on Pulsoid (pulsoid.net/ui/keys) with the data:heart_rate:read scope. Pulsoid asks for a BRO plan or its trial for this. The token stays on this PC.'),
+      el('button', { class: 'small', onclick: () => invoke('open_pulsoid_keys').catch(showIntegError) }, 'Get a token')),
+  ];
 }
 
 const HR_SHOW = [
@@ -441,13 +501,6 @@ function renderPiShock(ps) {
 
 function renderAdult(i, live) {
   const a = i.adult;
-  if (!a.confirmed_at) {
-    return [el('div', { class: 'card stack' },
-      el('span', { class: 'dim' }, 'Shockers and toys. Only for adults, and only with your consent. Each one stays off until you turn it on, and you set the limits.'),
-      el('button', { onclick: async () => {
-        if (await ask('Shockers and toys. Each one stays off until you turn it on.', { title: 'Are you 18 or older?', ok: 'Yes, show 18+' })) integCall('confirm_adult', { confirmed: true });
-      } }, 'I am 18 or older'))];
-  }
 
   const os = a.openshock;
   const listed = new Set((live.shockers_found ?? []).map(([id]) => id));
@@ -487,10 +540,15 @@ function renderAdult(i, live) {
       a.lovense.enabled && textRow('Address', a.lovense.url, (n, v) => { n.adult.lovense.url = v || 'http://127.0.0.1:20010'; }),
       a.lovense.enabled && numberRow('Max level', a.lovense.max_level, 0, 100, (n, v) => { n.adult.lovense.max_level = v; }, '%'),
       a.lovense.enabled && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Toys'), el('span', { class: 'ellipsis' }, toysOf('lv:')))),
-    el('div', { class: 'row foot' }, el('span'),
-      el('button', { class: 'link', onclick: async () => {
-        if (await ask('Every 18+ integration turns off.', { title: 'Hide the 18+ integrations?', ok: 'Hide and turn off', danger: true })) integCall('confirm_adult', { confirmed: false });
-      } }, 'Hide 18+ and turn it off')),
+    card(
+      toggle('VRC Shock Button', 'Viewers on 18+ panels can press the button while the app runs and your avatar has it. The app keeps its own strength, length and cooldown.',
+        a.shock_button.enabled, (n, v) => { n.adult.shock_button.enabled = v; }),
+      a.shock_button.enabled && numberRow('Gap between presses', a.shock_button.cooldown_s, 3, 600, (n, v) => { n.adult.shock_button.cooldown_s = v; }, 's'),
+      a.shock_button.enabled && liveRow('App', 'live-shock-button')),
+    card(
+      toggle('Pregnancy-OSC', 'Show its status on 18+ panels while the app runs and your avatar has its parameters. Viewers cannot change it.',
+        a.pregnancy.enabled, (n, v) => { n.adult.pregnancy.enabled = v; }),
+      a.pregnancy.enabled && liveRow('Status', 'live-pregnancy')),
   ];
 }
 
@@ -498,11 +556,14 @@ function renderLive() {
   const live = status?.integrations;
   if (!live) return;
   const set = (id, text) => { const n = $(id); if (n) n.textContent = text; };
-  set('live-vrcosc', live.vrcosc ? 'Running' : 'Not running');
   set('live-track', live.track ? [live.track.title, live.track.artist].filter(Boolean).join(' - ') : 'Nothing');
   set('live-bpm', live.heart_rate ? `${live.heart_rate} bpm` : 'Not connected');
   set('live-asleep', live.asleep ? 'Asleep' : 'Awake');
   set('live-leash', live.leashed ? 'Pulling' : 'Slack');
+  set('live-shock-button', live.apps?.shock_button ? 'Running' : 'Not running');
+  const p = live.pregnancy;
+  set('live-pregnancy', p ? `${p.pregnant ? `Pregnant, ${p.progress}%` : 'Not pregnant'}, ${p.children} ${p.children === 1 ? 'child' : 'children'}`
+    : live.apps?.pregnancy ? 'Running, avatar has no parameters' : 'Not running');
 }
 
 function onStatusInteg() {
@@ -613,6 +674,357 @@ $('reply-form').addEventListener('submit', async (e) => {
   }
 });
 
+// --- console --------------------------------------------------------------
+// Asked from the bridge only while the page is open. Nothing here talks to the server.
+
+const CONSOLE_KEEP = 500;
+let consoleSince = 0;
+let consoleTimer = null;
+
+function stamp(ms) {
+  const d = new Date(ms);
+  const p = (n, w = 2) => String(n).padStart(w, '0');
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
+}
+
+async function pollConsole() {
+  let lines;
+  try { lines = await invoke('console', { since: consoleSince }); } catch { return; }
+  if (lines.length === 0) return;
+  const list = $('console');
+  const follow = $('console-follow').checked;
+  list.append(...lines.map((l) => el('li', { class: l.dir },
+    el('span', { class: 'dim' }, stamp(l.at)),
+    el('span', { class: 'dir' }, l.dir === 'out' ? '↑' : '↓'),
+    el('span', { class: 'grow' }, l.text))));
+  while (list.childElementCount > CONSOLE_KEEP) list.firstElementChild.remove();
+  consoleSince = lines[lines.length - 1].n;
+  $('console-empty').hidden = true;
+  if (follow) list.scrollTop = list.scrollHeight;
+}
+
+function consoleTab(open) {
+  if (open && !consoleTimer) {
+    pollConsole();
+    consoleTimer = setInterval(pollConsole, 700);
+  } else if (!open && consoleTimer) {
+    clearInterval(consoleTimer);
+    consoleTimer = null;
+  }
+}
+
+$('console-clear').addEventListener('click', async () => {
+  await invoke('clear_console');
+  $('console').replaceChildren();
+  $('console-empty').hidden = false;
+});
+
+// --- record ---------------------------------------------------------------
+// While recording, the bridge collects what the wearer changes from the Expression Menu (see
+// engine/record.rs). This page names them and adds them to a panel through the server.
+
+const KIND_NAMES = { toggle: 'Toggle', button: 'Button', radial: 'Radial', two_axis: 'Two-axis pad', radials: 'Two radials' };
+let recTargets = null; // { avatar, panels: [{ id, name, groups, used }], can_create } for recTargetsFor
+let recTargetsFor = null;
+let recEdits = {}; // per row key: { include, label, kind }
+let recAdded = null; // the server's answer after adding, until "Record again"
+let recSig = '';
+
+const recRowKey = (r) => r.params.join('+');
+const recAvatar = () => status?.record?.avatar_id || status?.avatar_id || null;
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+function recState(r) {
+  const e = recEdits[recRowKey(r)] ||= { include: r.include, label: r.label, kind: r.kind };
+  return e;
+}
+
+// The keys the server uses to spot a control that is already on a panel (record_key in editor.rs).
+function recKeys(r, kind, values) {
+  if (kind === 'two_axis') return [r.params.join('+')];
+  if (kind === 'radials') return [...r.params];
+  if (r.data_type === 'int') return values.map((v) => `${r.params[0]}=${v}`);
+  return [r.params[0]];
+}
+
+function recPanel() {
+  const v = $('rec-panel').value;
+  return recTargets?.panels.find((p) => String(p.id) === v) || null;
+}
+
+// The row as it would be added: values not on the panel yet, or null when all of it already is.
+function recPlan(r) {
+  const e = recState(r);
+  const used = new Set(recPanel()?.used ?? []);
+  const values = r.data_type === 'int' ? r.values.filter((v) => !used.has(`${r.params[0]}=${v}`)) : [];
+  const keys = recKeys(r, e.kind, r.data_type === 'int' ? r.values : []);
+  const already = keys.length > 0 && keys.every((k) => used.has(k));
+  return { e, values, already };
+}
+
+function recNote(r, kind, values, label) {
+  if (kind === 'radial') return 'Range 0–100 %';
+  if (kind === 'two_axis') return 'Puppet menu, spring back on';
+  if (kind === 'radials') return 'Two radials, one per axis';
+  if (r.data_type === 'int') {
+    if (!values.length) return 'Only 0 was seen';
+    const what = kind === 'button' ? 'buttons' : 'toggles';
+    if (values.length === 1) return `Sets ${values[0]}, off = 0`;
+    const run = values.every((v, i) => i === 0 || v === values[i - 1] + 1);
+    const list = run ? `${values[0]}–${values[values.length - 1]}` : values.join(', ');
+    return `${values.length} ${what}, one per value: ${label} ${list}`;
+  }
+  if (kind === 'button') return 'On while held';
+  return r.data_type === 'float' ? 'On = 1.0' : 'On = true';
+}
+
+function recControls(r) {
+  const { e, values } = recPlan(r);
+  const label = e.label.trim() || r.label;
+  const p = r.params;
+  if (e.kind === 'two_axis') return [{ label, kind: 'two_axis', axes: p, spring: true }];
+  if (e.kind === 'radials') return p.map((x, i) => ({ label: `${label} ${i ? 'Y' : 'X'}`, kind: 'radial', param: x }));
+  if (r.data_type === 'int') {
+    return values.map((v) => ({
+      label: values.length === 1 && r.values.length === 1 ? label : `${label} ${v}`,
+      kind: e.kind,
+      param: p[0],
+      default_value: { type: 'int', value: 0 },
+      set_value: { type: 'int', value: v },
+    }));
+  }
+  return [{ label, kind: e.kind, param: p[0] }];
+}
+
+async function loadRecTargets(force = false) {
+  const avatar = recAvatar();
+  if (!paired || !avatar) {
+    recTargets = null;
+    recTargetsFor = null;
+    renderRecord();
+    return;
+  }
+  if (!force && recTargetsFor === avatar && recTargets) return;
+  $('rec-target-error').hidden = true;
+  try {
+    recTargets = await invoke('record_targets', { avatar });
+    recTargetsFor = avatar;
+  } catch (err) {
+    recTargets = null;
+    recTargetsFor = null;
+    showError('rec-target-error', err);
+  }
+  fillRecTargets();
+  renderRecord(true);
+}
+
+function fillRecTargets() {
+  const ps = $('rec-panel');
+  const keep = ps.value;
+  const panels = recTargets?.panels ?? [];
+  ps.replaceChildren(...panels.map((p) => el('option', { value: String(p.id) }, p.name)));
+  if (!recTargets || recTargets.can_create) ps.append(el('option', { value: 'new' }, 'New panel…'));
+  if ([...ps.options].some((o) => o.value === keep)) ps.value = keep;
+  fillRecGroups();
+}
+
+function fillRecGroups() {
+  const gs = $('rec-group');
+  const keep = gs.value;
+  const groups = recPanel()?.groups ?? [];
+  gs.replaceChildren(el('option', { value: '' }, 'Default Group'),
+    ...groups.map((g) => el('option', { value: String(g.id) }, g.name)),
+    el('option', { value: 'new' }, 'New group…'));
+  if ([...gs.options].some((o) => o.value === keep)) gs.value = keep;
+  $('rec-new-panel').hidden = $('rec-panel').value !== 'new';
+  $('rec-new-group').hidden = gs.value !== 'new';
+}
+
+$('rec-panel').addEventListener('change', () => {
+  fillRecGroups();
+  renderRecord(true);
+});
+$('rec-group').addEventListener('change', fillRecGroups);
+$('rec-new-panel').addEventListener('input', () => renderRecord());
+
+function recPanelName() {
+  if ($('rec-panel').value === 'new') return $('rec-new-panel').value.trim() || 'new panel';
+  return recPanel()?.name || 'panel';
+}
+
+function recRow(r) {
+  const key = recRowKey(r);
+  const { e, values } = recPlan(r);
+  const name = r.params.join(', ');
+  const kinds = r.kinds.includes(e.kind) ? r.kinds : [e.kind, ...r.kinds];
+  const note = el('div', { class: 'hint' }, recNote(r, e.kind, r.data_type === 'int' ? values : [], e.label.trim() || r.label));
+  const row = el('div', { class: `rec-grid rec-row${e.include ? '' : ' off'}`, 'data-key': key });
+  const box = el('input', { type: 'checkbox', 'aria-label': `Add ${name}` });
+  box.checked = e.include;
+  box.addEventListener('change', () => {
+    e.include = box.checked;
+    row.classList.toggle('off', !e.include);
+    renderRecFoot();
+  });
+  const label = el('input', { type: 'text', maxlength: '64', 'aria-label': `Label for ${name}`, 'data-field': 'label' });
+  label.value = e.label;
+  label.addEventListener('input', () => {
+    e.label = label.value;
+    note.textContent = recNote(r, e.kind, r.data_type === 'int' ? values : [], e.label.trim() || r.label);
+  });
+  const kind = el('select', { 'aria-label': `Control type for ${name}` },
+    ...kinds.map((k) => el('option', { value: k }, KIND_NAMES[k] || k)));
+  kind.value = e.kind;
+  kind.addEventListener('change', () => {
+    e.kind = kind.value;
+    renderRecord(true);
+  });
+  row.append(
+    el('label', { class: 'rec-box' }, box),
+    el('div', { class: 'rec-param' }, el('div', { class: 'mono', title: name }, name), el('div', { class: 'hint' }, r.seen)),
+    label, kind, note);
+  return row;
+}
+
+function renderRecFoot() {
+  const rows = (status?.record?.rows ?? []).filter((r) => !recPlan(r).already);
+  const chosen = rows.filter((r) => recState(r).include);
+  const n = chosen.reduce((sum, r) => sum + recControls(r).length, 0);
+  $('rec-selected').textContent = `${chosen.length} of ${rows.length} selected`;
+  $('rec-add').textContent = `Add ${plural(n, 'control', 'controls')} to ${recPanelName()}`;
+  $('rec-add').disabled = n === 0 || !recTargets;
+}
+
+function renderRecord(force = false) {
+  if (!status) return;
+  const rec = status.record ?? { phase: 'idle', rows: [], left_out: [] };
+  const phase = recAdded && rec.phase === 'idle' ? 'added' : rec.phase;
+  $('rec-dot').hidden = rec.phase !== 'recording';
+
+  const av = status.avatar_name || (status.avatar_id ? 'Unnamed avatar' : null);
+  const recAv = recTargets?.avatar;
+  $('rec-avatar').value = recAv || av ? `${recAv || av}${rec.avatar_id && rec.avatar_id !== status.avatar_id ? '' : ' (wearing now)'}` : 'No avatar';
+
+  $('rec-idle').hidden = phase !== 'idle';
+  $('rec-start').disabled = !status.avatar_id;
+  $('rec-need-avatar').hidden = !!status.avatar_id;
+  $('rec-status').hidden = phase === 'idle';
+  $('rec-status').classList.toggle('live', phase === 'recording');
+  $('rec-st-recording').hidden = phase !== 'recording';
+  $('rec-st-stopped').hidden = phase !== 'stopped';
+  $('rec-st-added').hidden = phase !== 'added';
+  if (phase === 'stopped') $('rec-took').textContent = `Recorded ${plural(rec.seconds, 'second', 'seconds')}`;
+  if (phase === 'added') {
+    const n = recAdded.added ?? 0;
+    $('rec-added-t').textContent = `${plural(n, 'control', 'controls')} added to ${recAdded.panel}`;
+    const skipped = recAdded.skipped ?? [];
+    $('rec-skipped').hidden = !skipped.length;
+    $('rec-skipped').replaceChildren(...skipped.map((s) => el('li', {}, `${s.label}: ${s.why}`)));
+  }
+  tickRecord();
+
+  const listed = phase === 'recording' || phase === 'stopped';
+  $('rec-list').hidden = !listed;
+  $('rec-foot').hidden = phase !== 'stopped';
+  const rows = listed ? rec.rows : [];
+  const shown = rows.filter((r) => !recPlan(r).already);
+  const already = rows.filter((r) => recPlan(r).already);
+  $('rec-caught-n').textContent = phase === 'recording' ? `${shown.length} so far` : plural(shown.length, 'parameter you changed', 'parameters you changed');
+  $('rec-none').hidden = shown.length > 0;
+  $('rec-listening').hidden = phase !== 'recording';
+
+  // Rebuild the table only when what was caught changes, so typing in a label isn't interrupted.
+  const sig = JSON.stringify([phase, $('rec-panel').value, shown.map((r) => [r.params, r.seen, r.values])]);
+  if (force || sig !== recSig) {
+    recSig = sig;
+    const focus = document.activeElement?.closest?.('.rec-row')?.dataset.key;
+    const field = document.activeElement?.dataset?.field;
+    $('rec-rows').replaceChildren(...shown.map(recRow));
+    if (focus && field) $('rec-rows').querySelector(`.rec-row[data-key="${CSS.escape(focus)}"] [data-field="${field}"]`)?.focus();
+  }
+
+  const left = listed ? [...rec.left_out.map((l) => [l.names, l.reason])] : [];
+  if (already.length) left.push([already.map((r) => r.params.join('+')), `Already on ${recPanelName()}`]);
+  const count = left.reduce((n, [names]) => n + names.length, 0);
+  $('rec-left').hidden = count === 0;
+  $('rec-left-n').textContent = `· ${count}`;
+  $('rec-left-list').replaceChildren(...left.map(([names, reason]) => el('li', {},
+    el('span', { class: 'mono' }, names.join(', ')), `, ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`)));
+  renderRecFoot();
+}
+
+function tickRecord() {
+  const rec = status?.record;
+  if (rec?.phase !== 'recording') return;
+  const t = Math.max(0, Math.floor((Date.now() - rec.started_ms) / 1000));
+  $('rec-time').textContent = `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
+}
+setInterval(tickRecord, 1000);
+
+$('rec-start').addEventListener('click', () => {
+  $('rec-error').hidden = true;
+  recEdits = {};
+  recAdded = null;
+  invoke('record_start');
+  loadRecTargets();
+});
+$('rec-more').addEventListener('click', () => {
+  recAdded = null;
+  invoke('record_start');
+});
+$('rec-stop').addEventListener('click', () => {
+  invoke('record_stop');
+  loadRecTargets(true);
+});
+$('rec-discard').addEventListener('click', async () => {
+  if (!(await ask('Throw away what was recorded?', { title: 'Discard recording', ok: 'Discard', danger: true }))) return;
+  recEdits = {};
+  invoke('record_discard');
+});
+$('rec-again').addEventListener('click', () => {
+  recAdded = null;
+  recEdits = {};
+  renderRecord(true);
+});
+$('rec-open').addEventListener('click', () => {
+  if (recAdded?.panel_id) invoke('open_panel', { id: recAdded.panel_id }).catch((err) => showError('rec-error', err));
+});
+
+$('rec-add').addEventListener('click', async () => {
+  const rec = status?.record;
+  if (!rec || rec.phase !== 'stopped') return;
+  $('rec-error').hidden = true;
+  const controls = rec.rows.filter((r) => !recPlan(r).already && recState(r).include).flatMap(recControls);
+  const body = { avatar: rec.avatar_id || recAvatar(), controls };
+  const pv = $('rec-panel').value;
+  if (pv === 'new') {
+    const name = $('rec-new-panel').value.trim();
+    if (!name) return showError('rec-error', 'Name the new panel.');
+    body.new_panel = name;
+  } else body.panel_id = Number(pv);
+  const gv = $('rec-group').value;
+  if (gv === 'new') {
+    const name = $('rec-new-group').value.trim();
+    if (!name) return showError('rec-error', 'Name the new group.');
+    body.new_group = name;
+  } else if (gv) body.group_id = Number(gv);
+  $('rec-add').disabled = true;
+  try {
+    recAdded = await invoke('record_add', { body });
+    recEdits = {};
+    $('rec-new-panel').value = '';
+    $('rec-new-group').value = '';
+    await invoke('record_discard');
+    await loadRecTargets(true);
+    if (recAdded.panel_id) $('rec-panel').value = String(recAdded.panel_id);
+    fillRecGroups();
+  } catch (err) {
+    showError('rec-error', err);
+  } finally {
+    renderRecord(true);
+  }
+});
+
 // --- live updates ---------------------------------------------------------
 
 tauri.event.listen('status', (e) => {
@@ -622,10 +1034,6 @@ tauri.event.listen('status', (e) => {
 });
 tauri.event.listen('bridge-event', (e) => {
   if (e.payload.kind === 'ask') showTab('home');
-  if (e.payload.kind === 'chatbox_switched' && integ) {
-    integ.chatbox.enabled = e.payload.on;
-    renderInteg();
-  }
 });
 $('pair-again').addEventListener('click', () => {
   paired = false;

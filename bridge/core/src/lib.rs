@@ -3,6 +3,7 @@
 //! around [`runtime::start`]; nothing here needs a window or Windows itself, so a mobile shell can
 //! reuse it.
 
+pub mod console;
 pub mod engine;
 pub mod integrations;
 pub mod link;

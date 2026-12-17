@@ -5,7 +5,7 @@ use tokio::task::JoinHandle;
 
 use super::openshock::ShockCmd;
 use super::toys::ToyCmd;
-use super::{chatbox, heart_rate, lovense, music, openshock, pishock, toys, xsoverlay, Event, IntegrationSettings, ToySource};
+use super::{apps, heart_rate, lovense, music, openshock, pishock, procs, pulsoid, toys, xsoverlay, Event, HrSource, IntegrationSettings, ToySource};
 use crate::engine::UiEvent;
 
 /// A task that ends when its sender is dropped (so it can stop its devices first).
@@ -28,9 +28,9 @@ impl<K> Drop for Task<K> {
 
 pub struct Running {
     events: mpsc::UnboundedSender<Event>,
-    vrcosc: Option<Task<()>>,
-    music: Option<Task<bool>>,
-    heart: Option<Task<String>>,
+    apps: Option<Task<()>>,
+    music: Option<Task<(bool, bool)>>,
+    heart: Option<Task<(HrSource, String)>>,
     shock: Option<Feed<ShockCmd, (String, String)>>,
     pishock: Option<Feed<ShockCmd, (pishock::Account, std::collections::BTreeMap<String, String>)>>,
     intiface: Option<Feed<ToyCmd, String>>,
@@ -40,29 +40,28 @@ pub struct Running {
 
 impl Running {
     pub fn new(events: mpsc::UnboundedSender<Event>) -> Self {
-        Self { events, vrcosc: None, music: None, heart: None, shock: None, pishock: None, intiface: None, lovense: None, xs: None }
+        Self { events, apps: None, music: None, heart: None, shock: None, pishock: None, intiface: None, lovense: None, xs: None }
     }
 
     /// Start what was turned on, stop what was turned off, restart what changed.
     pub fn update(&mut self, s: &IntegrationSettings) {
         let ev = self.events.clone();
-        // Watched while the wearer wants to give way, even with the chatbox off: the engine turns it back
-        // on when VRCOSC closes, if it was the one that turned it off.
-        let want_vrcosc = s.chatbox.defer_to_vrcosc;
-        sync(&mut self.vrcosc, want_vrcosc.then_some(()), |_| {
+        let want_apps = s.shock_button_on() || s.pregnancy_on();
+        let apps_were_on = self.apps.is_some();
+        sync(&mut self.apps, want_apps.then_some(()), |_| {
             #[cfg(windows)]
-            let h = tokio::spawn(chatbox::watch(chatbox::System, ev.clone()));
+            let h = tokio::spawn(apps::watch(procs::System, ev.clone()));
             #[cfg(not(windows))]
             let h = tokio::spawn(async {});
             h
         });
-        if !want_vrcosc {
-            let _ = self.events.send(Event::Vrcosc(false));
+        if apps_were_on && self.apps.is_none() {
+            let _ = self.events.send(Event::Apps(apps::OtherApps::default()));
         }
 
         let ev = self.events.clone();
         let music_was_on = self.music.is_some();
-        sync(&mut self.music, s.music.enabled.then_some(s.music.allow_browsers), |allow| {
+        sync(&mut self.music, s.music.enabled.then_some((s.music.allow_browsers, s.music.allow_spotify)), |allow| {
             #[cfg(windows)]
             let h = tokio::spawn(music::watch(music::System::default(), allow, ev.clone()));
             #[cfg(not(windows))]
@@ -78,8 +77,16 @@ impl Running {
 
         let ev = self.events.clone();
         let heart_was_on = self.heart.is_some();
-        sync(&mut self.heart, s.heart_rate.enabled.then(|| s.heart_rate.device.clone()), |device| {
-            tokio::spawn(heart_rate::watch(device, ev.clone()))
+        let hr = &s.heart_rate;
+        let want = hr.enabled.then(|| match hr.source {
+            HrSource::Bluetooth => (HrSource::Bluetooth, hr.device.clone()),
+            HrSource::Pulsoid => (HrSource::Pulsoid, hr.pulsoid_token.clone().unwrap_or_default()),
+        });
+        // Pulsoid with no token: nothing to connect to.
+        let want = want.filter(|(src, key)| *src == HrSource::Bluetooth || !key.is_empty());
+        sync(&mut self.heart, want, |(source, key)| match source {
+            HrSource::Bluetooth => tokio::spawn(heart_rate::watch(key, ev.clone())),
+            HrSource::Pulsoid => tokio::spawn(pulsoid::watch(key, ev.clone())),
         });
         if heart_was_on && self.heart.is_none() {
             let _ = self.events.send(Event::HeartRate(None));

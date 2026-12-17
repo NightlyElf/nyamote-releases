@@ -85,7 +85,8 @@ pub const DEFAULT_BLOCKLIST: &[&str] = &[
 ];
 
 /// Parameters owned by integrations. Visible to the wearer, but never part of a look or a random roll.
-pub const INTEGRATION_PREFIXES: &[&str] = &["Nyamote/", "ShockOsc/", "OpenShock/", "VRCOSC/"];
+/// `_ShockButton_` belongs to the VRC Shock Button app.
+pub const INTEGRATION_PREFIXES: &[&str] = &["Nyamote/", "ShockOsc/", "OpenShock/", "VRCOSC/", "_ShockButton_"];
 
 /// Heart rate parameters in common use, written by the bridge's heart rate integration.
 pub const INTEGRATION_PARAMS: &[&str] = &[
@@ -104,9 +105,18 @@ pub const INTEGRATION_PARAMS: &[&str] = &[
     "HeartBeatToggle",
 ];
 
+/// Parameters of the Pregnancy-OSC app and its avatar system. Nyamote only reads them.
+pub const PREGNANCY_PARAMS: &[&str] =
+    &["IsPregnant", "ChildCount", "Gestation", "GestationTime", "PregnancySave", "PregnancySaveCurrent"];
+
+/// The VRC Shock Button app's press parameter.
+pub const SHOCK_BUTTON_PRESS: &str = "_ShockButton_Pressed";
+
 /// Whether an integration owns this parameter.
 pub fn is_integration_param(name: &str) -> bool {
-    INTEGRATION_PREFIXES.iter().any(|p| name.starts_with(p)) || INTEGRATION_PARAMS.contains(&name)
+    INTEGRATION_PREFIXES.iter().any(|p| name.starts_with(p))
+        || INTEGRATION_PARAMS.contains(&name)
+        || PREGNANCY_PARAMS.contains(&name)
 }
 
 /// Parameters no control, look or viewer may set: those an integration or Nyamote owns, and the
@@ -235,6 +245,9 @@ mod tests {
         assert!(!allowed_in_looks(JACKAL_SCALE, &none) && !allowed_in_looks("JackalOSCFineTune", &none));
         assert!(is_reserved(PANEL_LOCK) && is_reserved("OpenShock/Arm") && is_reserved(HEIGHT_PARAM));
         assert!(!is_reserved("Hat_On"));
+        assert!(is_reserved(SHOCK_BUTTON_PRESS) && is_reserved("_ShockButton_Max_Value"));
+        assert!(!allowed_in_looks("IsPregnant", &none) && !allowed_in_looks("Gestation", &none));
+        assert!(allowed_in_looks("GestationOutfit", &none), "only exact pregnancy names");
     }
 
     #[test]

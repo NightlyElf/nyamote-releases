@@ -27,15 +27,15 @@
       <div class="sec">Pages</div>
       <button data-tab="home" class="on">Home</button>
       <button data-tab="viewers">Viewers <span id="viewer-count" class="count" hidden></span></button>
+      <button data-tab="record">Record <span id="rec-dot" class="rec-dot" title="Recording" hidden></span></button>
       <button data-tab="integrations">Integrations</button>
-      <button data-tab="themes">Themes</button>
+      <button data-tab="console">Console</button>
       <button data-tab="reports">Bug reports <span id="report-count" class="count" hidden></span></button>
-      <button data-tab="settings">Settings</button>
+      <button data-tab="settings">Settings <span id="update-dot" class="count" title="Update available" hidden>1</span></button>
     </nav>
 
     <div class="side-foot">
       <span id="side-user" class="who" hidden><b id="side-user-name">-</b></span>
-      <span class="dim small">v<span id="side-version">-</span></span>
     </div>
     <p class="copy dim">© 2026 Elfie. All rights reserved.</p>
   </aside>
@@ -74,6 +74,11 @@
           <button id="pair-again" class="link">Pair again</button>
         </div>
 
+        <div id="update" class="banner update" hidden>
+          <span class="grow"><b>Update available.</b> Nyamote bridge <span id="update-version">-</span> is out; you have <span id="update-current">-</span>.</span>
+          <button id="update-open" class="small primary">Download</button>
+        </div>
+
         <div id="asks"></div>
 
         <div class="grid">
@@ -82,6 +87,8 @@
             <div class="row"><span class="dim">Server</span><span id="s-server">-</span></div>
             <div class="row"><span class="dim">VRChat</span><span id="s-vrchat">-</span></div>
             <div class="row"><span class="dim">Avatar</span><span id="s-avatar" class="ellipsis">-</span></div>
+            <div class="row"><span class="dim">Avatar ID</span><span id="s-avatar-id" class="ellipsis mono">-</span></div>
+            <div class="row" id="sleep-row" hidden><span class="dim">Sleep</span><span id="s-sleep">-</span></div>
             <div class="row"><span class="dim">Viewers</span><span id="s-viewers">0</span></div>
             <div class="row" id="lock-row" hidden><span class="dim">Panel lock</span><span class="warn">On in game</span></div>
           </div>
@@ -89,9 +96,10 @@
           <div class="card rows">
             <div class="card-h">Safety</div>
             <label class="row switch">
-              <span>Safety mode<span class="hint">Locks every control marked 18+.</span></span>
+              <span>Safety mode<span class="hint">Stops toys, shockers and the Shock Button.</span></span>
               <input id="safe" type="checkbox"><span class="knob"></span>
             </label>
+            <div id="safety-locks" class="rows"></div>
           </div>
         </div>
 
@@ -118,6 +126,94 @@
         </div>
       </section>
 
+      <section id="tab-record" class="view" hidden>
+        <header class="page-h">
+          <h1>Record</h1>
+          <p>Use your Expression Menu in VRChat and Nyamote turns what you touch into panel controls.</p>
+        </header>
+
+        <section class="card rec-target" aria-label="Where the controls go">
+          <label>Avatar
+            <input id="rec-avatar" type="text" readonly value="-">
+          </label>
+          <label>Add to panel
+            <select id="rec-panel"></select>
+            <input id="rec-new-panel" type="text" maxlength="64" placeholder="New panel name" hidden>
+          </label>
+          <label>Group
+            <select id="rec-group"></select>
+            <input id="rec-new-group" type="text" maxlength="64" placeholder="New group name" hidden>
+          </label>
+          <p id="rec-target-error" class="error rec-wide" hidden></p>
+        </section>
+
+        <section id="rec-idle" class="card rec-idle">
+          <svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="20" fill="none" stroke="var(--line)" stroke-width="2"></circle><circle cx="22" cy="22" r="9" fill="var(--rec)"></circle></svg>
+          <div class="rec-title">Ready to record</div>
+          <ol>
+            <li>Press <b>Start recording</b>.</li>
+            <li>In VRChat, open your Expression Menu and use each toggle, radial and puppet you want people to control.</li>
+            <li>Press <b>Stop</b>, check the list and add them to your panel.</li>
+          </ol>
+          <button id="rec-start" class="primary rec-go"><span class="rec-btn-dot"></span>Start recording</button>
+          <p id="rec-need-avatar" class="hint" hidden>Put on an avatar in VRChat first.</p>
+          <p class="hint">Nyamote only listens while recording. Nothing is sent to your avatar, and sharing pauses until you stop.</p>
+        </section>
+
+        <section id="rec-status" class="card rec-status" aria-live="polite" hidden>
+          <div id="rec-st-recording" class="rec-st">
+            <span class="rec-pulse"></span>
+            <div class="grow">
+              <div class="rec-st-t">Recording <span id="rec-time" class="mono dim">00:00</span></div>
+              <div class="hint">Use your Expression Menu now. Each parameter you change shows up below.</div>
+            </div>
+            <button id="rec-stop" class="rec-stop"><span class="rec-stop-sq"></span>Stop</button>
+          </div>
+          <div id="rec-st-stopped" class="rec-st" hidden>
+            <svg class="rec-check" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="none" stroke="var(--ok)" stroke-width="1.8"></circle><path d="M5.5 9.2l2.3 2.3 4.7-4.8" fill="none" stroke="var(--ok)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+            <div class="grow">
+              <div id="rec-took" class="rec-st-t">Recorded</div>
+              <div class="hint">Check the names and types, untick anything you don't want, then add them.</div>
+            </div>
+            <button id="rec-more">Record more</button>
+            <button id="rec-discard" class="link dim">Discard</button>
+          </div>
+          <div id="rec-st-added" class="rec-st" hidden>
+            <svg class="rec-check" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="none" stroke="var(--ok)" stroke-width="1.8"></circle><path d="M5.5 9.2l2.3 2.3 4.7-4.8" fill="none" stroke="var(--ok)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+            <div class="grow">
+              <div id="rec-added-t" class="rec-st-t">Added</div>
+              <div class="hint">They're live for your viewers now. Icons, safety locks and the rest are in the dashboard's editor.</div>
+              <ul id="rec-skipped" class="hint rec-skipped" hidden></ul>
+            </div>
+            <button id="rec-open" class="link">Open in dashboard</button>
+            <button id="rec-again">Record again</button>
+          </div>
+        </section>
+
+        <section id="rec-list" class="card" hidden>
+          <div class="card-h rec-caught"><span>Caught</span><span id="rec-caught-n" class="hint"></span></div>
+          <div class="rec-scroll">
+            <div class="rec-table">
+              <div class="rec-grid rec-head"><span>Add</span><span>Parameter, what we saw</span><span>Label on the panel</span><span>Control</span><span>Settings</span></div>
+              <div id="rec-rows"></div>
+              <p id="rec-none" class="empty" hidden>Nothing yet. Change something in your Expression Menu.</p>
+              <div id="rec-listening" class="rec-listening"><span></span>Listening for more…</div>
+            </div>
+          </div>
+        </section>
+
+        <details id="rec-left" class="card rec-left" hidden>
+          <summary>Left out automatically <span id="rec-left-n" class="dim"></span></summary>
+          <ul id="rec-left-list"></ul>
+        </details>
+
+        <p id="rec-error" class="error" hidden></p>
+        <div id="rec-foot" class="rec-foot" hidden>
+          <span id="rec-selected" class="dim"></span>
+          <button id="rec-add" class="primary">Add</button>
+        </div>
+      </section>
+
       <section id="tab-integrations" class="view" hidden>
         <header class="page-h">
           <h1>Integrations</h1>
@@ -129,14 +225,16 @@
         <div id="adult" class="integ"></div>
       </section>
 
-      <section id="tab-themes" class="view" hidden>
+      <section id="tab-console" class="view" hidden>
         <header class="page-h">
-          <h1>Themes</h1>
-          <p>Colours for this window. The dashboard keeps its own.</p>
+          <h1>Console</h1>
+          <p>Messages between this PC and the Nyamote server, newest at the bottom. Kept only while the bridge runs.</p>
         </header>
         <div class="card">
-          <div class="card-h">Pick a theme</div>
-          <div id="themes" class="themes"></div>
+          <div class="card-h row"><span>Traffic <span class="hint">↑ sent to the server · ↓ from the server</span></span>
+            <span class="num"><label class="check"><input id="console-follow" type="checkbox" checked> Follow</label><button id="console-clear" class="link">Clear</button></span></div>
+          <p id="console-empty" class="empty">Nothing yet.</p>
+          <ol id="console" class="console mono"></ol>
         </div>
       </section>
 
@@ -217,11 +315,19 @@
         <div class="card rows">
           <div class="card-h">Startup</div>
           <label class="row switch">
-            <span>Start with Windows<span class="hint">Starts in the tray.</span></span>
+            <span>Start with Windows<span class="hint">Opens Nyamote when you sign in.</span></span>
             <input id="autostart" type="checkbox"><span class="knob"></span>
           </label>
+          <label class="row switch">
+            <span>Start in tray<span class="hint">Starts hidden. Open it from the tray icon.</span></span>
+            <input id="start-in-tray" type="checkbox"><span class="knob"></span>
+          </label>
         </div>
-        <div class="row foot"><span class="dim">Version <span id="version">-</span></span><button id="quit" class="link">Quit Nyamote</button></div>
+        <div class="card">
+          <div class="card-h">Theme<span class="hint">Colours for this window. The dashboard keeps its own.</span></div>
+          <div id="themes" class="themes"></div>
+        </div>
+        <div class="row foot"><span class="dim">Version <span id="version">-</span><span id="version-update" class="warn" hidden> · update available</span></span><button id="quit" class="link">Quit Nyamote</button></div>
       </section>
     </main>
   </div>

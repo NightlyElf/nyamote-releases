@@ -34,6 +34,20 @@ pub async fn reply(server: &str, token: &str, id: i64, body: &str) -> Result<Val
     call(server, token, reqwest::Method::POST, &format!("/api/bridge/reports/{id}/messages"), Some(b)).await
 }
 
+/// Record: the wearer's panels and groups for an avatar (its VRChat id).
+pub async fn record_targets(server: &str, token: &str, avatar: &str) -> Result<Value> {
+    let enc: String = avatar
+        .bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || b == b'-' || b == b'_' { (b as char).to_string() } else { format!("%{b:02X}") })
+        .collect();
+    call(server, token, reqwest::Method::GET, &format!("/api/bridge/record?avatar={enc}"), None).await
+}
+
+/// Record: add the chosen controls to a panel. The server checks everything.
+pub async fn record_add(server: &str, token: &str, body: Value) -> Result<Value> {
+    call(server, token, reqwest::Method::POST, "/api/bridge/record", Some(body)).await
+}
+
 async fn call(server: &str, token: &str, method: reqwest::Method, path: &str, body: Option<Value>) -> Result<Value> {
     let client = reqwest::Client::builder().timeout(Duration::from_secs(15)).build()?;
     let mut req = client.request(method, format!("{}{path}", server.trim_end_matches('/'))).bearer_auth(token);

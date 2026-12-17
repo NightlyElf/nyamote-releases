@@ -11,11 +11,13 @@ use anyhow::{Context, Result};
 use nyamote_protocol::bridge::{BridgeMsg, StopReason, ViewerId};
 use nyamote_protocol::oscquery::AvatarDesc;
 use nyamote_protocol::osc::VRCHAT_IN_PORT;
+use nyamote_protocol::Value;
 use tokio::net::UdpSocket;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
-use crate::engine::{Action, Engine, Link, Status, UiEvent, Vrc};
+use crate::console::Console;
+use crate::engine::{Action, Engine, Link, OscOut, Status, UiEvent, Vrc};
 use crate::integrations::openshock::ShockCmd;
 use crate::integrations::running::Running;
 use crate::integrations::{Event, IntegrationSettings};
@@ -80,6 +82,8 @@ impl Default for Options {
 pub enum Command {
     SetSharing(bool),
     SetSafeMode(bool),
+    /// Turn safety trigger `n` (from 1) on or off.
+    SetSafety { n: u8, on: bool },
     AnswerAsk { viewer: ViewerId, admit: bool },
     Kick { viewer: ViewerId, block: bool },
     /// Apply one of the wearer's looks.
@@ -89,10 +93,18 @@ pub enum Command {
     /// Read the avatar again.
     Refetch,
     DismissNotices,
+    /// The Record page: start, stop (keep the list) or throw it away.
+    RecordStart,
+    RecordStop,
+    RecordDiscard,
     /// The wearer changed the Integrations page.
     SetIntegrations(Box<IntegrationSettings>),
     /// Tell the server sharing stopped, release everything, then end.
     Shutdown(oneshot::Sender<()>),
+}
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
 /// The ports in use, for the window's settings page.
@@ -109,6 +121,8 @@ pub struct Handle {
     status: watch::Receiver<Status>,
     events: broadcast::Sender<UiEvent>,
     pub ports: Ports,
+    /// What went between the bridge and the server, for the Console page.
+    pub console: Arc<Console>,
 }
 
 impl Handle {
@@ -156,6 +170,9 @@ pub async fn start(opts: Options) -> Result<Handle> {
             }
         }
         if opts.discover {
+            if let Err(e) = vrchat::browse_shock_button(d, found_tx.clone()) {
+                tracing::warn!("could not look for the Shock Button app over mDNS: {e}");
+            }
             if let Err(e) = vrchat::browse(d, found_tx) {
                 tracing::warn!("could not look for VRChat over mDNS: {e}");
             }
@@ -169,8 +186,10 @@ pub async fn start(opts: Options) -> Result<Handle> {
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     let (internal_tx, internal_rx) = mpsc::unbounded_channel();
     let (integ_tx, integ_rx) = mpsc::unbounded_channel();
+    let console = Arc::new(Console::default());
 
     let mut rt = Runtime {
+        console: console.clone(),
         engine,
         sock: Arc::new(sock),
         vrchat_osc: opts.vrchat_osc,
@@ -187,6 +206,7 @@ pub async fn start(opts: Options) -> Result<Handle> {
         events_tx: events_tx.clone(),
         mdns,
         running: Running::new(integ_tx),
+        shock_button_port: None,
     };
     rt.set_integrations(opts.integrations);
     rt.connect(opts.server_url, opts.token);
@@ -197,7 +217,7 @@ pub async fn start(opts: Options) -> Result<Handle> {
     }
     tokio::spawn(rt.run(cmd_rx, internal_rx, found_rx, safe_rx, integ_rx));
 
-    Ok(Handle { cmd: cmd_tx, status: status_rx, events: events_tx, ports: Ports { osc_in, oscquery: query.port(), service } })
+    Ok(Handle { cmd: cmd_tx, status: status_rx, events: events_tx, ports: Ports { osc_in, oscquery: query.port(), service }, console })
 }
 
 struct LinkTask {
@@ -219,6 +239,7 @@ struct Fetched {
 
 struct Runtime {
     engine: Engine,
+    console: Arc<Console>,
     sock: Arc<UdpSocket>,
     vrchat_osc: SocketAddr,
     fixed_query: Option<SocketAddr>,
@@ -236,6 +257,8 @@ struct Runtime {
     events_tx: broadcast::Sender<UiEvent>,
     mdns: Option<mdns_sd::ServiceDaemon>,
     running: Running,
+    /// The VRC Shock Button app's OSC port on this PC, from mDNS.
+    shock_button_port: Option<u16>,
 }
 
 async fn next_link_event(link: &mut Option<LinkTask>) -> Option<LinkEvent> {
@@ -329,6 +352,7 @@ impl Runtime {
             match a {
                 Action::Server(msg) => {
                     if let Some(tx) = &self.link_tx {
+                        self.console.sent(&msg);
                         let _ = tx.send(msg);
                     }
                 }
@@ -347,6 +371,7 @@ impl Runtime {
                     self.running.shock(ShockCmd { shocker, action, intensity, duration_ms });
                 }
                 Action::Toy { toy, function, level } => self.running.toy(&toy, function, level),
+                Action::PressShockButton => self.press_shock_button(),
             }
         }
         self.publish();
@@ -356,6 +381,7 @@ impl Runtime {
         let actions = match cmd {
             Command::SetSharing(on) => self.engine.set_sharing(on, StopReason::Wearer),
             Command::SetSafeMode(on) => self.engine.set_safe_mode(on),
+            Command::SetSafety { n, on } => self.engine.set_safety(n, on),
             Command::AnswerAsk { viewer, admit } => self.engine.answer_ask(viewer, admit),
             Command::Kick { viewer, block } => self.engine.kick(viewer, block),
             Command::UseLook(look) => self.engine.use_look(look),
@@ -372,6 +398,9 @@ impl Runtime {
                 self.engine.dismiss_notices();
                 Vec::new()
             }
+            Command::RecordStart => self.engine.start_recording(unix_ms()),
+            Command::RecordStop => self.engine.stop_recording(unix_ms()),
+            Command::RecordDiscard => self.engine.discard_recording(),
             Command::SetIntegrations(s) => {
                 self.set_integrations(*s);
                 Vec::new()
@@ -417,7 +446,10 @@ impl Runtime {
                 self.link_tx = Some(tx);
                 self.engine.on_connected()
             }
-            LinkEvent::Msg(msg) => self.engine.on_server(msg, Instant::now()),
+            LinkEvent::Msg(msg) => {
+                self.console.received(&msg);
+                self.engine.on_server(msg, Instant::now())
+            }
             LinkEvent::Disconnected { .. } => {
                 self.link_tx = None;
                 self.engine.on_disconnected(Link::Connecting)
@@ -463,8 +495,34 @@ impl Runtime {
         self.apply(actions);
     }
 
+    /// `_ShockButton_Pressed` true, then false: to VRChat (the avatar's button) and, when mDNS found
+    /// it, straight to the Shock Button app on this PC. The app keeps its own strength and cooldown.
+    fn press_shock_button(&self) {
+        let mut to = vec![self.vrchat_osc];
+        if let Some(port) = self.shock_button_port {
+            to.push(SocketAddr::from(([127, 0, 0, 1], port)));
+        }
+        let press = |on| {
+            vrchat::encode(&OscOut::Param { name: nyamote_protocol::rules::SHOCK_BUTTON_PRESS.into(), value: Value::Bool(on) })
+        };
+        for addr in &to {
+            let _ = self.sock.try_send_to(&press(true), *addr);
+        }
+        let sock = self.sock.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            for addr in &to {
+                let _ = sock.try_send_to(&press(false), *addr);
+            }
+        });
+    }
+
     fn found(&mut self, f: Found) {
         match f {
+            Found::ShockButton(port) => {
+                tracing::info!("Shock Button app: {port:?}");
+                self.shock_button_port = port;
+            }
             Found::Up { name, addr } => {
                 tracing::info!("found {name} at {addr}");
                 if self.fixed_query.is_none() && self.query != Some(addr) {
@@ -570,8 +628,11 @@ async fn fetch(query: Option<SocketAddr>, requested: Option<String>, osc_dir: Op
         let file = tokio::task::spawn_blocking(move || vrchat::read_avatar_file(&dir, &id)).await.ok().flatten();
         if let Some((user, file_desc)) = file {
             vrc_user = Some(user);
-            if desc.is_none() {
-                desc = Some(file_desc);
+            match desc.as_mut() {
+                None => desc = Some(file_desc),
+                // OSCQuery has no avatar name; the config file does.
+                Some(d) if d.name.as_deref().map_or(true, |n| n.trim().is_empty()) => d.name = file_desc.name,
+                Some(_) => {}
             }
         }
     }

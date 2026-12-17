@@ -10,8 +10,34 @@ use tokio::sync::mpsc;
 use super::Event;
 
 const POLL: Duration = Duration::from_secs(3);
-/// Covers larger than this are left out rather than sent over the link.
+/// Covers larger than this are shrunk (see [`fit_cover`]) before they are sent over the link.
 pub const MAX_COVER_BYTES: usize = 48 * 1024;
+/// Covers read from Windows larger than this are not read at all.
+pub const MAX_COVER_READ: usize = 8 * 1024 * 1024;
+/// The side of a shrunk cover in pixels; the panel shows it at 48 to 96.
+const COVER_SIDE: u32 = 192;
+
+/// A cover small enough to send: kept as is when it is a small JPEG or PNG, otherwise decoded,
+/// shrunk to [`COVER_SIDE`] and saved as JPEG. None if it is not an image.
+pub fn fit_cover(bytes: Vec<u8>, kind: &str) -> Option<(Vec<u8>, String)> {
+    if bytes.is_empty() {
+        return None;
+    }
+    if bytes.len() <= MAX_COVER_BYTES && (kind == "image/jpeg" || kind == "image/png") {
+        return Some((bytes, kind.to_string()));
+    }
+    let img = image::load_from_memory(&bytes).ok()?;
+    let img = img.thumbnail(COVER_SIDE, COVER_SIDE).to_rgb8();
+    for quality in [85, 70, 50] {
+        let mut out = Vec::new();
+        let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality);
+        img.write_with_encoder(enc).ok()?;
+        if out.len() <= MAX_COVER_BYTES {
+            return Some((out, "image/jpeg".into()));
+        }
+    }
+    None
+}
 
 /// One media session as Windows reports it.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -37,9 +63,15 @@ pub fn is_browser(app: &str) -> bool {
         .any(|b| a.contains(b))
 }
 
-/// The track to show: the first playing session that is allowed and has a title.
-pub fn pick(sessions: Vec<Session>, allow_browsers: bool) -> Option<Track> {
-    let s = sessions.into_iter().find(|s| s.playing && !s.title.trim().is_empty() && (allow_browsers || !is_browser(&s.app)))?;
+pub fn is_spotify(app: &str) -> bool {
+    app.to_lowercase().contains("spotify")
+}
+
+/// The track to show: the first playing session that is allowed and has a title. `allow` is
+/// (browsers, Spotify).
+pub fn pick(sessions: Vec<Session>, (allow_browsers, allow_spotify): (bool, bool)) -> Option<Track> {
+    let allowed = |s: &Session| (allow_browsers || !is_browser(&s.app)) && (allow_spotify || !is_spotify(&s.app));
+    let s = sessions.into_iter().find(|s| s.playing && !s.title.trim().is_empty() && allowed(s))?;
     let cover = s.cover.filter(|(b, _)| !b.is_empty() && b.len() <= MAX_COVER_BYTES).map(|(bytes, kind)| {
         let kind = if kind.starts_with("image/") { kind } else { "image/png".into() };
         format!("data:{kind};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
@@ -49,7 +81,7 @@ pub fn pick(sessions: Vec<Session>, allow_browsers: bool) -> Option<Track> {
 }
 
 /// Polls the source and sends [`Event::Track`] on change, until the receiver is dropped.
-pub async fn watch<S: Source>(source: S, allow_browsers: bool, tx: mpsc::UnboundedSender<Event>) {
+pub async fn watch<S: Source>(source: S, allow: (bool, bool), tx: mpsc::UnboundedSender<Event>) {
     let source = std::sync::Arc::new(std::sync::Mutex::new(source));
     let mut last: Option<Option<Track>> = None;
     let mut tick = tokio::time::interval(POLL);
@@ -59,7 +91,7 @@ pub async fn watch<S: Source>(source: S, allow_browsers: bool, tx: mpsc::Unbound
         let Ok(sessions) = tokio::task::spawn_blocking(move || src.lock().map(|mut s| s.sessions()).unwrap_or_default()).await else {
             return;
         };
-        let now = pick(sessions, allow_browsers);
+        let now = pick(sessions, allow);
         if last.as_ref() != Some(&now) {
             if tx.send(Event::Track(now.clone())).is_err() {
                 return;
@@ -85,7 +117,7 @@ mod win {
     };
     use windows::Storage::Streams::DataReader;
 
-    use super::{Session, Source, MAX_COVER_BYTES};
+    use super::{Session, Source, MAX_COVER_READ};
 
     /// Windows' media sessions.
     #[derive(Default)]
@@ -129,7 +161,7 @@ mod win {
     fn cover(r: &windows::Storage::Streams::IRandomAccessStreamReference) -> Result<Option<(Vec<u8>, String)>> {
         let stream = r.OpenReadAsync()?.join()?;
         let size = stream.Size()? as usize;
-        if size == 0 || size > MAX_COVER_BYTES {
+        if size == 0 || size > MAX_COVER_READ {
             return Ok(None);
         }
         let kind = stream.ContentType()?.to_string();
@@ -137,7 +169,7 @@ mod win {
         reader.LoadAsync(size as u32)?.join()?;
         let mut bytes = vec![0u8; size];
         reader.ReadBytes(&mut bytes)?;
-        Ok(Some((bytes, kind)))
+        Ok(super::fit_cover(bytes, &kind))
     }
 }
 
@@ -152,19 +184,36 @@ mod tests {
     #[test]
     fn skips_browsers_and_paused() {
         let list = vec![s("MSEdge", true, "Video"), s("Spotify.exe", false, "Paused"), s("Spotify.exe", true, "Song")];
-        assert_eq!(pick(list.clone(), false).unwrap().title, "Song");
-        assert_eq!(pick(list, true).unwrap().title, "Video");
-        assert_eq!(pick(vec![s("308046B0AF4A39CB", true, "Fox")], false), None);
-        assert_eq!(pick(vec![s("app", true, "  ")], true), None);
+        assert_eq!(pick(list.clone(), (false, true)).unwrap().title, "Song");
+        assert_eq!(pick(list.clone(), (true, true)).unwrap().title, "Video");
+        assert_eq!(pick(list, (false, false)), None, "Spotify off");
+        assert_eq!(pick(vec![s("308046B0AF4A39CB", true, "Fox")], (false, true)), None);
+        assert_eq!(pick(vec![s("app", true, "  ")], (true, true)), None);
+    }
+
+    #[test]
+    fn big_covers_are_shrunk_to_jpeg() {
+        let img = image::RgbImage::from_fn(1200, 1200, |x, y| image::Rgb([(x * 7 % 256) as u8, (y * 13 % 256) as u8, ((x ^ y) % 256) as u8]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgb8(img).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        assert!(png.len() > MAX_COVER_BYTES);
+        let (bytes, kind) = fit_cover(png, "image/png").unwrap();
+        assert_eq!(kind, "image/jpeg");
+        assert!(bytes.len() <= MAX_COVER_BYTES);
+        let back = image::load_from_memory(&bytes).unwrap();
+        assert_eq!((back.width(), back.height()), (COVER_SIDE, COVER_SIDE));
+        // Small JPEGs pass unchanged; anything that is not an image is dropped.
+        assert_eq!(fit_cover(vec![1, 2, 3], "image/jpeg").unwrap().0, vec![1, 2, 3]);
+        assert_eq!(fit_cover(vec![1, 2, 3], "text/html"), None);
     }
 
     #[test]
     fn cover_is_capped() {
         let mut a = s("app", true, "Song");
         a.cover = Some((vec![1, 2, 3], "image/jpeg".into()));
-        assert_eq!(pick(vec![a.clone()], false).unwrap().cover.unwrap(), "data:image/jpeg;base64,AQID");
+        assert_eq!(pick(vec![a.clone()], (false, true)).unwrap().cover.unwrap(), "data:image/jpeg;base64,AQID");
         a.cover = Some((vec![0; MAX_COVER_BYTES + 1], "image/jpeg".into()));
-        assert_eq!(pick(vec![a], false).unwrap().cover, None);
+        assert_eq!(pick(vec![a], (false, true)).unwrap().cover, None);
     }
 
     struct Fake(Vec<Vec<Session>>);
@@ -182,7 +231,7 @@ mod tests {
     async fn sends_changes_only() {
         let fake = Fake(vec![vec![s("a", true, "One")], vec![s("a", true, "One")], vec![], vec![]]);
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let task = tokio::spawn(watch(fake, false, tx));
+        let task = tokio::spawn(watch(fake, (false, true), tx));
         let Some(Event::Track(Some(t))) = rx.recv().await else { panic!() };
         assert_eq!(t.title, "One");
         assert_eq!(rx.recv().await, Some(Event::Track(None)));

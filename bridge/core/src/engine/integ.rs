@@ -3,10 +3,11 @@
 
 use std::time::{Duration, Instant};
 
-use nyamote_protocol::bridge::{BridgeMsg, IntegrationState, NoticeLevel, ShockAction, StopReason, Toy, Track};
+use nyamote_protocol::bridge::{BridgeMsg, IntegrationState, NoticeLevel, Pregnancy, ShockAction, StopReason, Toy, Track};
 use serde::Serialize;
 
-use super::{Action, Engine, OscOut, UiEvent};
+use super::{Action, Engine, OscOut};
+use crate::integrations::apps::OtherApps;
 use crate::integrations::{heart_rate, pishock, Event, IntegrationSettings, SleepAction, ToySource};
 
 /// Integration state the window shows.
@@ -14,13 +15,16 @@ use crate::integrations::{heart_rate, pishock, Event, IntegrationSettings, Sleep
 pub struct LiveIntegrations {
     pub heart_rate: Option<u16>,
     pub track: Option<Track>,
-    pub vrcosc: bool,
     pub asleep: bool,
     /// The leash is walking the wearer now.
     pub leashed: bool,
     pub toys: Vec<Toy>,
     /// Shockers on the wearer's OpenShock account: (id, name).
     pub shockers_found: Vec<(String, String)>,
+    /// The VRC Shock Button and Pregnancy-OSC run (watched only while their switches are on).
+    pub apps: OtherApps,
+    /// Pregnancy-OSC status as the panel shows it.
+    pub pregnancy: Option<Pregnancy>,
 }
 
 /// Integration state kept by the engine.
@@ -34,10 +38,10 @@ pub(super) struct Integ {
     pub stopped_by_sleep: bool,
     /// The last heart beat toggle written to the avatar.
     pub beat: bool,
-    /// The chatbox was turned off because VRCOSC started; it comes back on when VRCOSC closes.
-    pub chatbox_off_for_vrcosc: bool,
     /// When each shocker last acted, for the wearer's cooldown.
     pub last_shock: std::collections::HashMap<String, Instant>,
+    /// When a viewer last pressed the Shock Button.
+    pub last_button: Option<Instant>,
 }
 
 impl Engine {
@@ -50,10 +54,6 @@ impl Engine {
         let mut out = Vec::new();
         self.integ.settings = settings;
         let s = &self.integ.settings;
-        // The wearer turned the chatbox back on (or stopped giving way): their choice stands.
-        if s.chatbox.enabled || !s.chatbox.defer_to_vrcosc {
-            self.integ.chatbox_off_for_vrcosc = false;
-        }
         let (toys_on, lovense_on) = (s.toys_on(), s.lovense_on());
         let keep = |id: &str| match ToySource::of(id) {
             Some((ToySource::Intiface, _)) => toys_on,
@@ -81,7 +81,7 @@ impl Engine {
         if !s.sleep.enabled {
             self.status.integrations.asleep = false;
         }
-        self.push_integrations(&mut out);
+        self.push_apps(&mut out);
         out.extend(self.drive_leash());
         out
     }
@@ -91,9 +91,10 @@ impl Engine {
         IntegrationState {
             heart_rate: s.heart_rate.enabled,
             music: s.music.enabled,
-            chatbox: s.chatbox.enabled,
             shockers: self.listed_shockers(),
             toys: self.status.integrations.toys.clone(),
+            shock_button: self.shock_button_ready(),
+            pregnancy: self.pregnancy_ready(),
         }
     }
 
@@ -121,30 +122,6 @@ impl Engine {
             .into_iter()
             .filter(|s| s.id.starts_with(pishock::PREFIX) || found.iter().any(|(id, _)| *id == s.id))
             .collect()
-    }
-
-    /// Chatbox lines pass only with the chatbox integration on. VRCOSC is handled by switching that
-    /// off when it starts (see [`Event::Vrcosc`]), so a wearer who turns it back on is obeyed.
-    pub(super) fn chatbox_allowed(&self) -> bool {
-        self.integ.settings.chatbox.enabled
-    }
-
-    fn on_vrcosc(&mut self, on: bool, out: &mut Vec<Action>) {
-        let was = std::mem::replace(&mut self.status.integrations.vrcosc, on);
-        let (enabled, defer) = (self.integ.settings.chatbox.enabled, self.integ.settings.chatbox.defer_to_vrcosc);
-        if on && !was && enabled && defer {
-            self.integ.settings.chatbox.enabled = false;
-            self.integ.chatbox_off_for_vrcosc = true;
-            self.push_integrations(out);
-            out.push(Action::Ui(UiEvent::ChatboxSwitched { on: false }));
-            self.notice(out, NoticeLevel::Info, "Chatbox turned off".into(),
-                "VRCOSC is running, so Nyamote leaves the chatbox to it. Turn it back on in Integrations if you want both.".into());
-        } else if !on && was && std::mem::take(&mut self.integ.chatbox_off_for_vrcosc) && !enabled {
-            self.integ.settings.chatbox.enabled = true;
-            self.push_integrations(out);
-            out.push(Action::Ui(UiEvent::ChatboxSwitched { on: true }));
-            self.notice(out, NoticeLevel::Info, "Chatbox back on".into(), "VRCOSC closed.".into());
-        }
     }
 
     pub fn on_integration(&mut self, ev: Event, _now: Instant) -> Vec<Action> {
@@ -187,7 +164,7 @@ impl Engine {
                 self.status.integrations.track = track.clone();
                 self.server(&mut out, BridgeMsg::NowPlaying { track });
             }
-            Event::Vrcosc(on) => self.on_vrcosc(on, &mut out),
+            Event::Apps(apps) => self.on_apps(apps, &mut out),
             Event::Toys { source, toys } => {
                 let on = match source {
                     ToySource::Intiface => self.integ.settings.toys_on(),
@@ -294,8 +271,8 @@ impl Engine {
     }
 
     /// Devices obey viewers only while sharing, with the panel lock and safety mode off.
-    fn devices_allowed(&self) -> bool {
-        self.connected && self.sharing && !self.panel_lock && !self.safe_mode && self.integ.settings.adult.confirmed()
+    pub(super) fn devices_allowed(&self) -> bool {
+        self.connected && self.sharing && !self.panel_lock && !self.safe_mode
     }
 
     /// Every toy back to zero (sharing stopped, safety mode, panel lock, disconnect, closing).
@@ -328,7 +305,6 @@ mod tests {
 
     fn adult() -> IntegrationSettings {
         let mut s = IntegrationSettings::default();
-        s.adult.confirmed_at = Some("2026-12-15T20:00:00Z".into());
         s.adult.openshock.enabled = true;
         s.adult.openshock.token = Some("tok".into());
         s.adult.openshock.shockers.insert(
@@ -356,21 +332,10 @@ mod tests {
     #[test]
     fn everything_starts_off() {
         let s = IntegrationSettings::default();
-        assert!(!s.chatbox.enabled && !s.music.enabled && !s.heart_rate.enabled && !s.sleep.enabled);
+        assert!(!s.music.enabled && !s.heart_rate.enabled && !s.sleep.enabled);
         assert!(!s.openshock_on() && !s.toys_on() && !s.lovense_on());
         let mut e = ready();
         assert!(e.set_integrations(s).is_empty(), "the server already assumes everything is off");
-    }
-
-    #[test]
-    fn adult_integrations_need_the_age_confirmation() {
-        let mut s = adult();
-        s.adult.confirmed_at = None;
-        assert!(!s.openshock_on() && !s.toys_on());
-        assert!(s.exposed_shockers().is_empty());
-        let mut e = ready();
-        e.set_integrations(s);
-        assert!(shock(&mut e, ShockAction::Vibrate, 10, 500).is_empty());
     }
 
     #[test]
@@ -519,7 +484,7 @@ mod tests {
         d.params.iter_mut().for_each(|p| p.access = Access::ReadWrite);
         e.on_avatar(d);
         e.on_connected();
-        e.on_server(ServerMsg::Config { blocklist: vec![] }, Instant::now());
+        e.on_server(ServerMsg::Config { blocklist: vec![], safety_names: vec![] }, Instant::now());
         let mut s = IntegrationSettings::default();
         s.heart_rate.enabled = true;
         let p = |name: &str, show| HrParam { name: name.into(), show };
@@ -542,7 +507,7 @@ mod tests {
         d.params.iter_mut().for_each(|p| p.access = Access::ReadWrite);
         e.on_avatar(d);
         e.on_connected();
-        e.on_server(ServerMsg::Config { blocklist: vec![] }, Instant::now());
+        e.on_server(ServerMsg::Config { blocklist: vec![], safety_names: vec![] }, Instant::now());
         let mut s = IntegrationSettings::default();
         assert!(e.on_integration(Event::HeartRate(Some(80)), Instant::now()).is_empty(), "off");
         s.heart_rate.enabled = true;
@@ -595,46 +560,6 @@ mod tests {
         s.music.enabled = true;
         e.set_integrations(s);
         assert_eq!(e.on_integration(Event::Track(t.clone()), Instant::now()), [Action::Server(BridgeMsg::NowPlaying { track: t })]);
-    }
-
-    #[test]
-    fn chatbox_needs_the_integration_and_gives_way_to_vrcosc_once() {
-        let mut e = ready();
-        let t0 = Instant::now();
-        let line = |e: &mut Engine, secs| e.on_server(ServerMsg::Chatbox { text: "hi".into(), id: None }, t0 + Duration::from_secs(secs));
-        assert!(line(&mut e, 0).is_empty(), "off by default");
-        let mut s = IntegrationSettings::default();
-        assert!(s.chatbox.defer_to_vrcosc, "giving way is the default");
-        s.chatbox.enabled = true;
-        e.set_integrations(s.clone());
-        assert_eq!(line(&mut e, 10).len(), 1);
-
-        // VRCOSC starts: the chatbox turns off, the window and the server hear about it.
-        let out = e.on_integration(Event::Vrcosc(true), t0);
-        assert!(out.contains(&Action::Ui(UiEvent::ChatboxSwitched { on: false })), "{out:?}");
-        assert!(out.iter().any(|a| matches!(a, Action::Server(BridgeMsg::Integrations(i)) if !i.chatbox)), "{out:?}");
-        assert!(!e.integrations().chatbox.enabled);
-        assert!(line(&mut e, 20).is_empty());
-        assert!(e.on_integration(Event::Vrcosc(true), t0).is_empty(), "only when it starts");
-
-        // VRCOSC closes: back on, because Nyamote turned it off.
-        let out = e.on_integration(Event::Vrcosc(false), t0);
-        assert!(out.contains(&Action::Ui(UiEvent::ChatboxSwitched { on: true })), "{out:?}");
-        assert_eq!(line(&mut e, 30).len(), 1);
-
-        // Turned off again, then the wearer turns it back on while VRCOSC runs: it stays on.
-        e.on_integration(Event::Vrcosc(true), t0);
-        e.set_integrations(s.clone());
-        assert_eq!(line(&mut e, 40).len(), 1, "the wearer's choice stands");
-        assert!(e.on_integration(Event::Vrcosc(false), t0).is_empty());
-        assert!(e.on_integration(Event::Vrcosc(true), t0).iter().any(|a| matches!(a, Action::Ui(_))), "a new VRCOSC start acts again");
-
-        // Without giving way, VRCOSC changes nothing.
-        let mut e = ready();
-        s.chatbox.defer_to_vrcosc = false;
-        e.set_integrations(s);
-        assert!(e.on_integration(Event::Vrcosc(true), t0).is_empty());
-        assert_eq!(line(&mut e, 50).len(), 1);
     }
 
     #[test]

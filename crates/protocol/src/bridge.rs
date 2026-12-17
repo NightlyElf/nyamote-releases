@@ -47,6 +47,8 @@ pub enum BridgeMsg {
     Integrations(IntegrationState),
     /// Heart rate in bpm, or `None` when the monitor went away.
     HeartRate { bpm: Option<u16> },
+    /// Pregnancy-OSC status, or `None` when the app or the parameters went away.
+    Pregnancy { status: Option<Pregnancy> },
     NowPlaying { track: Option<Track> },
     /// The wearer answered an "ask" request (from the bridge window or XSOverlay).
     AskReply { viewer: ViewerId, admit: bool },
@@ -54,10 +56,8 @@ pub enum BridgeMsg {
     Kick { viewer: ViewerId, block: bool },
     /// The wearer picked a look from the bridge or the wrist.
     UseLook { look: i64 },
-    /// Safety mode in the bridge: while on, every adult control is locked.
+    /// Safety mode in the bridge: while on, toys, shockers and the Shock Button are stopped.
     SafeMode { on: bool },
-    /// Whether the chatbox line with this `id` went to VRChat or was dropped (chatbox off, too soon).
-    ChatboxDone { id: u64, sent: bool },
     Pong { n: u64 },
 }
 
@@ -78,14 +78,28 @@ pub struct IntegrationState {
     pub heart_rate: bool,
     #[serde(default)]
     pub music: bool,
-    #[serde(default)]
-    pub chatbox: bool,
     /// Shockers the wearer exposed (OpenShock ids, or `ps:<n>` for PiShock), with their display names and limits.
     #[serde(default)]
     pub shockers: Vec<Shocker>,
     /// Toys from Bluetooth or Lovense Remote.
     #[serde(default)]
     pub toys: Vec<Toy>,
+    /// Viewers may press the VRC Shock Button: the wearer allows it, the app runs and the avatar
+    /// has the button. Older bridges leave it out.
+    #[serde(default)]
+    pub shock_button: bool,
+    /// The wearer shows Pregnancy-OSC status, the app runs and the avatar has its parameters.
+    #[serde(default)]
+    pub pregnancy: bool,
+}
+
+/// Pregnancy-OSC status, read from the avatar's parameters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pregnancy {
+    pub pregnant: bool,
+    /// 0–100.
+    pub progress: u8,
+    pub children: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,13 +158,31 @@ pub struct Track {
     pub cover: Option<String>,
 }
 
+/// A bridge release: its version and where to download it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BridgeRelease {
+    pub version: String,
+    pub url: String,
+}
+
 /// Server → bridge.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum ServerMsg {
-    Welcome { user: String, device: String },
-    /// The wearer's own extra blocklist patterns.
-    Config { blocklist: Vec<String> },
+    /// `latest`: the newest bridge release the server knows of, so an older bridge can say so.
+    Welcome {
+        user: String,
+        device: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        latest: Option<BridgeRelease>,
+    },
+    /// The wearer's own extra blocklist patterns, and the names of their safety triggers (index 0 is
+    /// `Nyamote/Safety/1`; empty means the four default ones). Older bridges ignore the names.
+    Config {
+        blocklist: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        safety_names: Vec<String>,
+    },
     /// Set one avatar parameter.
     Set { name: String, value: Value },
     /// Set several at once (a look or a random roll).
@@ -167,17 +199,12 @@ pub enum ServerMsg {
     Ask { viewer: ViewerId, name: String, panel: String },
     /// Who is on the wearer's panels now.
     Viewers { list: Vec<ViewerInfo> },
-    /// A chatbox line (the bridge rate-limits it to one every 2 s). Lines a viewer typed carry an
-    /// `id`, and the bridge answers them with [`BridgeMsg::ChatboxDone`].
-    Chatbox {
-        text: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<u64>,
-    },
     /// An ask ended without the bridge: answered on the dashboard, timed out, or the viewer left.
     /// The bridge drops its prompt. Added in protocol 1; older bridges ignore it.
     AskDone { viewer: ViewerId },
     Shock { shocker: String, action: ShockAction, intensity: u8, duration_ms: u16 },
+    /// Press the VRC Shock Button. The app picks the strength and length. Older bridges ignore it.
+    ShockButton,
     /// Toy function level 0..1. The bridge zeroes everything when sharing stops.
     ToyLevel { toy: String, function: u8, level: f32 },
     /// Stop sharing, as if the wearer pressed stop in the bridge (from the dashboard or the app).

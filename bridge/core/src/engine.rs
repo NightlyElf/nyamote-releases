@@ -3,21 +3,25 @@
 //! rule here can be tested on its own.
 
 use std::collections::{BTreeMap, HashSet};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use nyamote_protocol::bridge::{BridgeMsg, LookInfo, NoticeLevel, ServerMsg, ShockAction, StopReason, ViewerId, ViewerInfo};
+use nyamote_protocol::bridge::{BridgeMsg, BridgeRelease, LookInfo, NoticeLevel, ServerMsg, ShockAction, StopReason, ViewerId, ViewerInfo};
 use nyamote_protocol::oscquery::AvatarDesc;
 use nyamote_protocol::osc::is_avatar_id;
-use nyamote_protocol::rules::{is_blocked, is_reserved, PANEL_LOCK};
+use nyamote_protocol::rules::{glob_match, is_blocked, is_reserved, safety_index, safety_param, MAX_SAFETY_TRIGGERS, PANEL_LOCK};
 use nyamote_protocol::{ParamInfo, Value, PROTOCOL_VERSION};
 use serde::Serialize;
 
+mod apps;
 mod integ;
 mod leash;
+mod record;
+
+pub use record::{RecordPhase, RecordView};
 pub use integ::LiveIntegrations;
 
-/// Chatbox lines go out at most this often.
-pub const CHATBOX_GAP: Duration = Duration::from_secs(2);
+/// Safety triggers shown when the wearer named none on the dashboard.
+pub const DEFAULT_SAFETY_LOCKS: usize = 4;
 /// How many notices the status keeps.
 const MAX_NOTICES: usize = 8;
 
@@ -36,6 +40,8 @@ pub enum Action {
     Shock { shocker: String, action: ShockAction, intensity: u8, duration_ms: u16 },
     /// A toy function level 0..1, already capped.
     Toy { toy: String, function: u8, level: f32 },
+    /// Press the VRC Shock Button (already checked): `_ShockButton_Pressed` true, then false.
+    PressShockButton,
 }
 
 /// One OSC message for VRChat.
@@ -47,8 +53,6 @@ pub enum OscOut {
     AvatarChange(String),
     /// `/input/<axis>` with a float -1..1.
     Input { axis: &'static str, value: f32 },
-    /// `/chatbox/input`: text, send now, no sound.
-    Chatbox(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -56,9 +60,6 @@ pub enum OscOut {
 pub enum UiEvent {
     Notice { level: NoticeLevel, title: String, body: String },
     Ask { viewer: ViewerId, name: String, panel: String },
-    /// The engine turned the chatbox integration on or off itself (VRCOSC started or closed). The
-    /// window and the saved settings follow.
-    ChatboxSwitched { on: bool },
 }
 
 /// The server connection, as the wearer sees it.
@@ -103,12 +104,45 @@ pub struct Status {
     pub safe_mode: bool,
     /// `Nyamote/PanelLock` is on in game.
     pub panel_lock: bool,
+    /// The wearer's safety triggers (`Nyamote/Safety/<n>`, `n` from 1), named on the dashboard.
+    pub safety: Vec<SafetyLock>,
     pub viewers: Vec<ViewerInfo>,
     pub asks: Vec<AskInfo>,
     pub notices: Vec<NoticeInfo>,
     /// Looks for the avatar worn now, from the server.
     pub looks: Vec<LookInfo>,
     pub integrations: LiveIntegrations,
+    /// A newer bridge release, when the server knows of one.
+    pub update: Option<BridgeRelease>,
+    /// The Record page.
+    pub record: RecordView,
+}
+
+/// Where bridge releases are published. A download link anywhere else is ignored.
+pub const RELEASES_URL: &str = "https://github.com/NightlyElf/nyamote-releases/";
+
+/// `latest` is a newer version than `current`: dotted numbers, anything after `-` or `+` ignored.
+pub fn is_newer(latest: &str, current: &str) -> bool {
+    fn parts(v: &str) -> Option<Vec<u64>> {
+        let core = v.trim().trim_start_matches('v').split(['-', '+']).next()?;
+        core.split('.').map(|p| p.parse().ok()).collect()
+    }
+    match (parts(latest), parts(current)) {
+        (Some(mut a), Some(mut b)) => {
+            let n = a.len().max(b.len());
+            a.resize(n, 0);
+            b.resize(n, 0);
+            a > b
+        }
+        _ => false,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SafetyLock {
+    pub n: u8,
+    pub name: String,
+    pub on: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -146,11 +180,15 @@ pub struct Engine {
     pending: BTreeMap<String, Value>,
     /// The movement pad is holding an input away from zero.
     moving: bool,
-    last_chatbox: Option<Instant>,
+    /// Safety triggers that are on, bit `n - 1` for `Nyamote/Safety/<n>`.
+    safety: u32,
+    /// Their names from the server; empty means the default four.
+    safety_names: Vec<String>,
     /// Sharing was stopped because VRChat's own Safe Mode went on.
     stopped_by_vrc_safe_mode: bool,
     integ: integ::Integ,
     leash: leash::Leash,
+    rec: record::Recorder,
     status: Status,
 }
 
@@ -167,10 +205,12 @@ impl Engine {
             avatar: None,
             pending: BTreeMap::new(),
             moving: false,
-            last_chatbox: None,
+            safety: 0,
+            safety_names: Vec::new(),
             stopped_by_vrc_safe_mode: false,
             integ: integ::Integ::default(),
             leash: leash::Leash::default(),
+            rec: record::Recorder::default(),
             status: Status { sharing: true, safe_mode, ..Status::default() },
         }
     }
@@ -180,6 +220,13 @@ impl Engine {
         s.sharing = self.sharing;
         s.safe_mode = self.safe_mode;
         s.panel_lock = self.panel_lock;
+        s.record = self.rec.view();
+        s.safety = (1..=self.safety_count())
+            .map(|n| {
+                let name = self.safety_names.get(usize::from(n) - 1).map(|s| s.trim()).filter(|s| !s.is_empty());
+                SafetyLock { n, name: name.map_or_else(|| format!("Safety {n}"), str::to_owned), on: self.safety_on(n) }
+            })
+            .collect();
         match &self.avatar {
             Some(a) => {
                 s.avatar_id = Some(a.id.clone());
@@ -197,6 +244,47 @@ impl Engine {
 
     pub fn sharing(&self) -> bool {
         self.sharing
+    }
+
+    fn safety_count(&self) -> u8 {
+        let n = if self.safety_names.is_empty() { DEFAULT_SAFETY_LOCKS } else { self.safety_names.len() };
+        n.min(usize::from(MAX_SAFETY_TRIGGERS)) as u8
+    }
+
+    fn safety_on(&self, n: u8) -> bool {
+        self.safety & (1 << (n - 1)) != 0
+    }
+
+    fn set_safety_bit(&mut self, n: u8, on: bool) {
+        if on {
+            self.safety |= 1 << (n - 1);
+        } else {
+            self.safety &= !(1 << (n - 1));
+        }
+    }
+
+    /// A safety trigger from the window (or the dashboard): VRChat gets the avatar parameter, and the
+    /// server the value, so the trigger locks controls even if the avatar does not have it.
+    pub fn set_safety(&mut self, n: u8, on: bool) -> Vec<Action> {
+        let mut out = Vec::new();
+        if !(1..=MAX_SAFETY_TRIGGERS).contains(&n) {
+            return out;
+        }
+        self.set_safety_bit(n, on);
+        let (name, value) = (safety_param(n), Value::Bool(on));
+        if let Some(a) = self.avatar.as_mut() {
+            // VRChat's echo is then not a change.
+            a.values.insert(name.clone(), value);
+        }
+        self.pending.remove(&name);
+        out.push(Action::Osc(OscOut::Param { name: name.clone(), value }));
+        self.server(&mut out, BridgeMsg::Params { changes: BTreeMap::from([(name, value)]) });
+        out
+    }
+
+    /// The bridge's own safety state, for the server after a fresh snapshot.
+    fn safety_params(&self) -> BTreeMap<String, Value> {
+        (1..=self.safety_count()).map(|n| (safety_param(n), Value::Bool(self.safety_on(n)))).collect()
     }
 
     pub fn set_link(&mut self, link: Link, server_url: Option<String>) {
@@ -262,6 +350,7 @@ impl Engine {
         self.push_integrations(&mut out);
         let i = &self.status.integrations;
         out.push(Action::Server(BridgeMsg::HeartRate { bpm: i.heart_rate }));
+        out.push(Action::Server(BridgeMsg::Pregnancy { status: i.pregnancy }));
         out.push(Action::Server(BridgeMsg::NowPlaying { track: i.track.clone() }));
         out
     }
@@ -296,12 +385,18 @@ impl Engine {
             if p.name == PANEL_LOCK {
                 self.panel_lock = values.get(PANEL_LOCK).is_some_and(|v| v.as_f32() != 0.0);
             }
+            // An avatar with the trigger decides it; without it the bridge's own state stays.
+            if let (Some(n), Some(v)) = (safety_index(&p.name), values.get(&p.name)) {
+                let on = v.as_f32() != 0.0;
+                self.set_safety_bit(n, on);
+            }
             params.insert(p.name.clone(), p);
         }
         self.avatar = Some(Avatar { id, name: desc.name, params, values });
         self.pending.clear();
         let mut out = Vec::new();
         self.server(&mut out, self.snapshot());
+        self.push_apps(&mut out);
         out
     }
 
@@ -311,6 +406,7 @@ impl Engine {
         self.panel_lock = false;
         let mut out = self.drop_leash();
         self.server(&mut out, BridgeMsg::AvatarUnload);
+        self.push_apps(&mut out);
         out
     }
 
@@ -337,6 +433,8 @@ impl Engine {
             self.avatar = Some(Avatar { id: id.clone(), name: None, params: BTreeMap::new(), values: BTreeMap::new() });
             self.panel_lock = false;
             let mut out = self.drop_leash();
+            self.recording_avatar_changed(&mut out, &id);
+            self.push_apps(&mut out);
             out.push(Action::FetchAvatar { id: Some(id) });
             return out;
         }
@@ -352,6 +450,9 @@ impl Engine {
                 out.extend(self.stop_toys());
             }
         }
+        if let Some(n) = safety_index(name) {
+            self.set_safety_bit(n, value.as_f32() != 0.0);
+        }
         if self.integ.settings.sleep.enabled && name == self.integ.settings.sleep.param {
             out.extend(self.on_sleep(value.as_f32() != 0.0));
         }
@@ -360,7 +461,18 @@ impl Engine {
         if a.values.get(name) == Some(&value) {
             return out;
         }
-        a.values.insert(name.to_owned(), value);
+        let before = a.values.insert(name.to_owned(), value);
+        if self.rec.recording() {
+            let why_not = if self.extra_blocklist.iter().any(|p| glob_match(p, name)) {
+                Some("Blocked in your settings")
+            } else if self.suppressed.contains(name) {
+                Some("Changes too often")
+            } else {
+                None
+            };
+            self.rec.note(name, before, value, a.params.get(name), why_not);
+        }
+        self.on_app_param(name, &mut out);
         if !is_blocked(name, &self.extra_blocklist) && !self.suppressed.contains(name) {
             self.pending.insert(name.to_owned(), value);
         }
@@ -379,14 +491,20 @@ impl Engine {
     pub fn on_server(&mut self, msg: ServerMsg, now: Instant) -> Vec<Action> {
         let mut out = Vec::new();
         match msg {
-            ServerMsg::Welcome { user, device } => {
+            ServerMsg::Welcome { user, device, latest } => {
                 self.status.user = Some(user);
                 self.status.device = Some(device);
+                self.status.update =
+                    latest.filter(|r| r.url.starts_with(RELEASES_URL) && is_newer(&r.version, &self.app_version));
             }
-            ServerMsg::Config { blocklist } => {
+            ServerMsg::Config { blocklist, safety_names } => {
                 self.extra_blocklist = blocklist;
+                self.safety_names = safety_names.into_iter().take(usize::from(MAX_SAFETY_TRIGGERS)).collect();
                 self.pending.retain(|n, _| !is_blocked(n, &self.extra_blocklist));
                 self.server(&mut out, self.snapshot());
+                if self.avatar.is_some() {
+                    self.server(&mut out, BridgeMsg::Params { changes: self.safety_params() });
+                }
             }
             ServerMsg::Set { name, value } => self.apply_set(&mut out, name, value),
             ServerMsg::SetMany { changes } => {
@@ -429,22 +547,11 @@ impl Engine {
                 self.status.asks.retain(|a| !list.iter().any(|v| v.id == a.viewer));
                 self.status.viewers = list;
             }
-            ServerMsg::Chatbox { text, id } => {
-                let free = self.last_chatbox.is_none_or(|t| now.duration_since(t) >= CHATBOX_GAP);
-                let sent = self.sharing && free && self.chatbox_allowed() && !text.trim().is_empty();
-                if sent {
-                    self.last_chatbox = Some(now);
-                    out.push(Action::Osc(OscOut::Chatbox(text.chars().take(144).collect())));
-                }
-                // Lines a viewer typed get an answer, so they know whether it showed.
-                if let Some(id) = id {
-                    self.server(&mut out, BridgeMsg::ChatboxDone { id, sent });
-                }
-            }
             ServerMsg::AskDone { viewer } => self.status.asks.retain(|a| a.viewer != viewer),
             ServerMsg::Shock { shocker, action, intensity, duration_ms } => {
                 out.extend(self.on_shock(shocker, action, intensity, duration_ms, now));
             }
+            ServerMsg::ShockButton => out.extend(self.on_shock_button(now)),
             ServerMsg::StopSharing => out.extend(self.set_sharing(false, StopReason::Dashboard)),
             ServerMsg::ToyLevel { toy, function, level } => out.extend(self.on_toy_level(toy, function, level)),
             ServerMsg::Notice { level, title, body } => self.notice(&mut out, level, title, body),
@@ -460,6 +567,16 @@ impl Engine {
     }
 
     fn apply_set(&mut self, out: &mut Vec<Action>, name: String, value: Value) {
+        // Safety triggers come from the wearer's own dashboard, and work while sharing is stopped too.
+        if let Some(n) = safety_index(&name) {
+            let on = value.as_f32() != 0.0;
+            self.set_safety_bit(n, on);
+            if let Some(a) = self.avatar.as_mut() {
+                a.values.insert(name.clone(), Value::Bool(on));
+            }
+            out.push(Action::Osc(OscOut::Param { name, value: Value::Bool(on) }));
+            return;
+        }
         if !self.accepts_remote() || is_reserved(&name) || self.blocked(&name) {
             tracing::debug!(%name, "set refused");
             return;
@@ -532,7 +649,7 @@ impl Engine {
         out.push(Action::Ui(UiEvent::Notice { level, title, body }));
     }
 
-    /// Safety mode: the server locks every adult control while it is on.
+    /// Safety mode: the server stops toys, shockers and the Shock Button while it is on.
     pub fn set_safe_mode(&mut self, on: bool) -> Vec<Action> {
         if self.safe_mode == on {
             return Vec::new();
@@ -617,7 +734,7 @@ mod tests {
         let mut e = Engine::new("t", false);
         e.on_avatar(desc());
         e.on_connected();
-        e.on_server(ServerMsg::Config { blocklist: vec!["Secret".into()] }, Instant::now());
+        e.on_server(ServerMsg::Config { blocklist: vec!["Secret".into()], safety_names: vec![] }, Instant::now());
         e
     }
 
@@ -636,9 +753,12 @@ mod tests {
         let first = e.on_connected();
         assert!(matches!(&first[0], Action::Server(BridgeMsg::Hello { protocol: 1, .. })), "hello first");
         assert!(first.contains(&Action::Server(BridgeMsg::Integrations(Default::default()))), "{first:?}");
-        let after = e.on_server(ServerMsg::Config { blocklist: vec!["Secret".into()] }, Instant::now());
-        let [Action::Server(BridgeMsg::Avatar { id, params, .. })] = &after[..] else { panic!("{after:?}") };
+        let after = e.on_server(ServerMsg::Config { blocklist: vec!["Secret".into()], safety_names: vec![] }, Instant::now());
+        let [Action::Server(BridgeMsg::Avatar { id, params, .. }), Action::Server(BridgeMsg::Params { changes })] = &after[..] else {
+            panic!("{after:?}")
+        };
         assert_eq!(id, AV);
+        assert_eq!(changes.len(), DEFAULT_SAFETY_LOCKS, "the safety triggers follow the snapshot");
         let names: Vec<_> = params.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["Hat", PANEL_LOCK, "Outfit", "ReadOnly", "Tail"], "blocked ones removed");
         assert_eq!(e.status().param_count, 5);
@@ -719,7 +839,6 @@ mod tests {
         assert!(set(&mut e, "Hat", Value::Bool(true)).is_empty());
         assert!(osc(&e.on_server(ServerMsg::Height { meters: 2.0 }, Instant::now())).is_empty());
         assert!(osc(&e.on_server(ServerMsg::Move { vertical: 1.0, horizontal: 0.0, turn: 0.0 }, Instant::now())).is_empty());
-        assert!(osc(&e.on_server(ServerMsg::Chatbox { text: "hi".into(), id: None }, Instant::now())).is_empty());
         // Start again.
         let out = e.set_sharing(true, StopReason::Wearer);
         assert_eq!(out, [Action::Server(BridgeMsg::Sharing { on: true, reason: None })]);
@@ -765,34 +884,60 @@ mod tests {
     }
 
     #[test]
-    fn chatbox_is_rate_limited() {
-        let mut e = ready();
-        let mut s = crate::integrations::IntegrationSettings::default();
-        s.chatbox.enabled = true;
-        e.set_integrations(s);
-        let t = Instant::now();
-        let line = |e: &mut Engine, at| osc(&e.on_server(ServerMsg::Chatbox { text: "Mia turned on Ears".into(), id: None }, at));
-        assert_eq!(line(&mut e, t).len(), 1);
-        assert!(line(&mut e, t + Duration::from_millis(500)).is_empty());
-        assert_eq!(line(&mut e, t + Duration::from_secs(2)).len(), 1);
+    fn update_only_for_a_newer_release_from_the_releases_repo() {
+        assert!(is_newer("0.3.0", "0.2.9"));
+        assert!(is_newer("v1.0", "0.9.9"));
+        assert!(is_newer("0.2.1", "0.2"));
+        assert!(!is_newer("0.2.0", "0.2.0"));
+        assert!(!is_newer("0.2.0-beta", "0.2.0"));
+        assert!(!is_newer("0.1.9", "0.2.0"));
+        assert!(!is_newer("soon", "0.2.0"));
+
+        let welcome = |version: &str, url: &str| ServerMsg::Welcome {
+            user: "u".into(),
+            device: "d".into(),
+            latest: Some(BridgeRelease { version: version.into(), url: url.into() }),
+        };
+        let url = format!("{RELEASES_URL}releases/download/v0.3.0/Nyamote-Bridge_0.3.0_x64-setup.exe");
+        let mut e = Engine::new("0.2.0", false);
+        e.on_server(welcome("0.3.0", &url), Instant::now());
+        assert_eq!(e.status().update.map(|r| r.version), Some("0.3.0".into()));
+        // Not newer, or a link somewhere else: nothing shown.
+        e.on_server(welcome("0.2.0", &url), Instant::now());
+        assert_eq!(e.status().update, None);
+        e.on_server(welcome("9.0.0", "https://example.com/setup.exe"), Instant::now());
+        assert_eq!(e.status().update, None);
     }
 
     #[test]
-    fn viewer_chatbox_lines_are_answered() {
+    fn safety_locks_from_the_window_the_dashboard_and_the_avatar() {
         let mut e = ready();
-        let mut s = crate::integrations::IntegrationSettings::default();
-        s.chatbox.enabled = true;
-        e.set_integrations(s);
-        let t = Instant::now();
-        let done = |out: Vec<Action>| {
-            out.into_iter().find_map(|a| match a {
-                Action::Server(BridgeMsg::ChatboxDone { id, sent }) => Some((id, sent)),
-                _ => None,
-            })
-        };
-        assert_eq!(done(e.on_server(ServerMsg::Chatbox { text: "Mia: hi".into(), id: Some(4) }, t)), Some((4, true)));
-        assert_eq!(done(e.on_server(ServerMsg::Chatbox { text: "Mia: hi".into(), id: Some(5) }, t)), Some((5, false)));
-        assert_eq!(done(e.on_server(ServerMsg::Chatbox { text: "activity".into(), id: None }, t)), None);
+        let names = |e: &Engine| e.status().safety.iter().map(|l| (l.name.clone(), l.on)).collect::<Vec<_>>();
+        assert_eq!(names(&e).len(), DEFAULT_SAFETY_LOCKS);
+        assert_eq!(names(&e)[0], ("Safety 1".into(), false));
+
+        // From the window: VRChat and the server both hear it, even while sharing is stopped.
+        e.set_sharing(false, StopReason::Wearer);
+        let out = e.set_safety(2, true);
+        let on = Value::Bool(true);
+        assert!(out.contains(&Action::Osc(OscOut::Param { name: "Nyamote/Safety/2".into(), value: on })), "{out:?}");
+        assert!(out.contains(&Action::Server(BridgeMsg::Params { changes: BTreeMap::from([("Nyamote/Safety/2".into(), on)]) })));
+        assert!(names(&e)[1].1);
+        assert!(e.set_safety(0, true).is_empty() && e.set_safety(33, true).is_empty());
+
+        // From the dashboard (a server set): reaches VRChat although the name is reserved.
+        assert_eq!(set(&mut e, "Nyamote/Safety/3", Value::Bool(true)), [OscOut::Param { name: "Nyamote/Safety/3".into(), value: on }]);
+        assert!(names(&e)[2].1);
+
+        // From the avatar.
+        e.on_param("Nyamote/Safety/2", Value::Bool(false));
+        assert!(!names(&e)[1].1);
+
+        // Names from the server; the bridge's state goes to the server after the snapshot.
+        let out = e.on_server(ServerMsg::Config { blocklist: vec![], safety_names: vec!["Hands off".into(), "".into()] }, Instant::now());
+        assert_eq!(names(&e), [("Hands off".into(), false), ("Safety 2".into(), false)]);
+        let Some(Action::Server(BridgeMsg::Params { changes })) = out.last() else { panic!("{out:?}") };
+        assert_eq!(changes.len(), 2);
     }
 
     #[test]

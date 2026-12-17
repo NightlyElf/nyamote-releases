@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::bridge::{ShockAction, Track};
+use crate::bridge::{Pregnancy, ShockAction, Track};
 use crate::Value;
 
 pub type ControlId = i64;
@@ -44,8 +44,8 @@ pub enum ViewerMsg {
     /// One toy function, `level` 0–100 (percent, like radials). The server sends 0..1 to the bridge.
     /// Needs the panel's 18+ switch.
     ToyLevel { toy: String, function: u8, level: f32 },
-    /// A line for the wearer's VRChat chatbox, when the panel allows it. At most 144 characters.
-    Chatbox { text: String },
+    /// Press the wearer's VRC Shock Button. Needs the panel's 18+ switch.
+    ShockButton,
 }
 
 /// Server → viewer.
@@ -61,8 +61,6 @@ pub enum ViewOut {
     /// The browser key to keep and send as `k` next time, when the one sent was missing or not
     /// signed by this server. Added later; older clients ignore it.
     Key { key: String },
-    /// Whether the viewer's last chatbox line reached VRChat. Older clients ignore it.
-    ChatboxSent { sent: bool },
     /// The full panel; sent on join and when the avatar or layout changes.
     Panel(PanelView),
     /// Live values, as shown (radials in percent).
@@ -79,6 +77,10 @@ pub enum ViewOut {
     Locks { locked: Vec<ControlId> },
     Viewers { count: u32 },
     HeartRate { bpm: Option<u16> },
+    /// Pregnancy-OSC status; only on 18+ panels. Older clients ignore it.
+    Pregnancy { status: Option<Pregnancy> },
+    /// The Shock Button was pressed and sent to the wearer. Older clients ignore it.
+    ShockButtonPressed,
     NowPlaying { track: Option<Track> },
     /// Sharing stopped or the bridge went offline.
     Online { online: bool },
@@ -131,15 +133,18 @@ pub struct PanelView {
     pub heart_rate: bool,
     #[serde(default)]
     pub music: bool,
-    /// Viewers may send chatbox lines (`ViewerMsg::Chatbox`).
-    #[serde(default)]
-    pub chatbox: bool,
     /// Present only when the owner turned on 18+ for the panel (which needs an 18+ account).
     /// Viewer pages ask the viewer to confirm 18+ before showing them.
     #[serde(default)]
     pub shockers: Vec<crate::bridge::Shocker>,
     #[serde(default)]
     pub toys: Vec<crate::bridge::Toy>,
+    /// The VRC Shock Button can be pressed (18+ panels only).
+    #[serde(default)]
+    pub shock_button: bool,
+    /// A Pregnancy-OSC status card (18+ panels only).
+    #[serde(default)]
+    pub pregnancy: bool,
     /// Owner's theme name, used unless the viewer picked their own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
@@ -226,6 +231,9 @@ pub struct ControlView {
     /// Pads: return to the centre when let go.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub spring: bool,
+    /// The owner chose not to show the label; it stays the control's accessible name.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hide_label: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -256,13 +264,10 @@ mod tests {
             serde_json::from_str(r#"{"t":"set","control":4,"value":{"type":"float","value":35}}"#).unwrap();
         assert_eq!(m, ViewerMsg::Set { control: 4, value: Value::Float(35.0) });
         assert_eq!(serde_json::from_str::<ViewerMsg>(r#"{"t":"random"}"#).unwrap(), ViewerMsg::Random);
-        assert_eq!(
-            serde_json::from_str::<ViewerMsg>(r#"{"t":"chatbox","text":"hi"}"#).unwrap(),
-            ViewerMsg::Chatbox { text: "hi".into() }
-        );
-        // Panels from older servers have no chatbox field.
-        let old: PanelView = serde_json::from_str(r#"{"name":"P","online":false,"groups":[]}"#).unwrap();
-        assert!(!old.chatbox);
+        // The chatbox was removed: its message is no longer understood.
+        assert!(serde_json::from_str::<ViewerMsg>(r#"{"t":"chatbox","text":"hi"}"#).is_err());
+        let old: PanelView = serde_json::from_str(r#"{"name":"P","online":false,"groups":[],"chatbox":true}"#).unwrap();
+        assert!(!old.music);
         assert_eq!(
             serde_json::to_string(&ViewOut::NeedAuth { password: false, way: Way::CodeOrAsk }).unwrap(),
             r#"{"t":"need_auth","password":false,"way":"code_or_ask"}"#
@@ -293,6 +298,7 @@ mod tests {
                     lock_look: LockLook::Blur,
                     pad: None,
                     spring: false,
+                    hide_label: false,
                 }],
             }],
             looks: vec![LookView { id: 1, name: "Cozy".into() }],
@@ -302,9 +308,10 @@ mod tests {
             movement: false,
             heart_rate: true,
             music: false,
-            chatbox: true,
             shockers: vec![],
             toys: vec![],
+            shock_button: false,
+            pregnancy: false,
             theme: Some("nyamote".into()),
         });
         let json = serde_json::to_string(&p).unwrap();

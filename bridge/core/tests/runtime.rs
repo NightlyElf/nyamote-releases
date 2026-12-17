@@ -125,8 +125,8 @@ async fn bridge_end_to_end() {
     // Connect: hello, then the snapshot after config, without blocked parameters.
     let mut ws = accept(&server).await.unwrap();
     expect(&mut ws, |m| matches!(m, BridgeMsg::Hello { protocol: 1, .. }).then_some(())).await;
-    send(&mut ws, ServerMsg::Welcome { user: "elfie".into(), device: "Desk".into() }).await;
-    send(&mut ws, ServerMsg::Config { blocklist: vec![] }).await;
+    send(&mut ws, ServerMsg::Welcome { user: "elfie".into(), device: "Desk".into(), latest: None }).await;
+    send(&mut ws, ServerMsg::Config { blocklist: vec![], safety_names: vec![] }).await;
     let params = expect(&mut ws, |m| match m {
         BridgeMsg::Avatar { id, params, .. } if id == AV1 => Some(params),
         _ => None,
@@ -148,8 +148,9 @@ async fn bridge_end_to_end() {
     osc_to(&vrc, bridge_osc, "/avatar/parameters/Tail", OscType::Float(0.5)).await;
     osc_to(&vrc, bridge_osc, "/avatar/parameters/Tail", OscType::Float(0.7)).await;
     osc_to(&vrc, bridge_osc, "/avatar/parameters/FT/v2/JawOpen", OscType::Float(0.9)).await;
+    // (The safety locks' values come first, after the config.)
     let changes = expect(&mut ws, |m| match m {
-        BridgeMsg::Params { changes } => Some(changes),
+        BridgeMsg::Params { changes } if changes.contains_key("Tail") => Some(changes),
         _ => None,
     })
     .await;

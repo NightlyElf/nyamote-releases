@@ -16,7 +16,7 @@ pub fn notification(ev: &UiEvent) -> Option<Vec<u8>> {
         UiEvent::Ask { name, panel, .. } => {
             (format!("{name} wants to join"), format!("Panel {panel}. Answer in the Nyamote window."), 8.0)
         }
-        UiEvent::Notice { level: NoticeLevel::Info, .. } | UiEvent::ChatboxSwitched { .. } => return None,
+        UiEvent::Notice { level: NoticeLevel::Info, .. } => return None,
         UiEvent::Notice { title, body, .. } => (title.clone(), body.clone(), 5.0),
     };
     let msg = json!({

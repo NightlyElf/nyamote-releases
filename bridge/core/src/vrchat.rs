@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use nyamote_protocol::osc::{param_address, param_name, AVATAR_CHANGE, OSCQUERY_SERVICE, VRCHAT_SERVICE_PREFIX};
+use nyamote_protocol::osc::{param_address, param_name, AVATAR_CHANGE, OSCQUERY_SERVICE, OSC_SERVICE, VRCHAT_SERVICE_PREFIX};
 use nyamote_protocol::oscquery::{self, AvatarDesc};
 use nyamote_protocol::rules::EYE_HEIGHT_ADDRESS;
 use nyamote_protocol::Value;
@@ -66,7 +66,6 @@ pub fn encode(out: &OscOut) -> Vec<u8> {
         OscOut::Height(m) => (EYE_HEIGHT_ADDRESS.to_owned(), vec![OscType::Float(*m)]),
         OscOut::AvatarChange(id) => (AVATAR_CHANGE.to_owned(), vec![OscType::String(id.clone())]),
         OscOut::Input { axis, value } => (format!("/input/{axis}"), vec![OscType::Float(*value)]),
-        OscOut::Chatbox(text) => ("/chatbox/input".to_owned(), vec![OscType::String(text.clone()), OscType::Bool(true), OscType::Bool(false)]),
     };
     rosc::encoder::encode(&OscPacket::Message(OscMessage { addr, args })).unwrap_or_default()
 }
@@ -118,6 +117,32 @@ pub fn read_avatar_file(osc_dir: &Path, avatar_id: &str) -> Option<(String, Avat
 pub enum Found {
     Up { name: String, addr: SocketAddr },
     Gone { name: String },
+    /// The VRC Shock Button app's OSC port on this PC, or `None` when it went away.
+    ShockButton(Option<u16>),
+}
+
+/// Browse `_osc._udp` for the VRC Shock Button app, so presses can go to it straight.
+pub fn browse_shock_button(daemon: &mdns_sd::ServiceDaemon, tx: mpsc::UnboundedSender<Found>) -> Result<()> {
+    use crate::integrations::apps::is_shock_button_service;
+    let rx = daemon.browse(OSC_SERVICE).context("mDNS browse")?;
+    std::thread::Builder::new().name("nyamote-mdns-apps".into()).spawn(move || {
+        while let Ok(event) = rx.recv() {
+            let found = match event {
+                mdns_sd::ServiceEvent::ServiceResolved(info) if is_shock_button_service(&instance_name(info.get_fullname())) => {
+                    // Only the port is used: presses always go to 127.0.0.1, never to another machine.
+                    Found::ShockButton(Some(info.get_port()))
+                }
+                mdns_sd::ServiceEvent::ServiceRemoved(_, fullname) if is_shock_button_service(&instance_name(&fullname)) => {
+                    Found::ShockButton(None)
+                }
+                _ => continue,
+            };
+            if tx.send(found).is_err() {
+                break;
+            }
+        }
+    })?;
+    Ok(())
 }
 
 /// Browse `_oscjson._tcp` for `VRChat-Client-*` services and report them on `tx`.

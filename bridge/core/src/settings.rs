@@ -20,6 +20,8 @@ pub struct Settings {
     pub user: Option<String>,
     /// Safety mode survives restarts.
     pub safe_mode: bool,
+    /// Start hidden in the tray, apart from starting with Windows.
+    pub start_in_tray: bool,
     /// Integrations page. The OpenShock token inside is sealed too.
     pub integrations: crate::integrations::IntegrationSettings,
 }

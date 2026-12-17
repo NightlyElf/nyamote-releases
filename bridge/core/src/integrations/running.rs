@@ -47,7 +47,7 @@ impl Running {
     /// Start what was turned on, stop what was turned off, restart what changed.
     pub fn update(&mut self, s: &IntegrationSettings) {
         let ev = self.events.clone();
-        let want_apps = s.shock_button_on() || s.pregnancy_on();
+        let want_apps = s.shock_button_on() || s.pregnancy_on() || s.leash.enabled;
         let apps_were_on = self.apps.is_some();
         sync(&mut self.apps, want_apps.then_some(()), |_| {
             #[cfg(windows)]

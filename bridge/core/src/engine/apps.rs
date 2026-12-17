@@ -60,6 +60,7 @@ impl Engine {
     pub(super) fn on_apps(&mut self, apps: OtherApps, out: &mut Vec<Action>) {
         self.status.integrations.apps = apps;
         self.push_apps(out);
+        out.extend(self.drive_leash());
     }
 
     pub(super) fn on_app_param(&mut self, name: &str, out: &mut Vec<Action>) {
@@ -117,7 +118,7 @@ mod tests {
         let mut e = ready();
         e.set_integrations(adult(true, false));
         assert!(!e.integration_state().shock_button, "no app yet");
-        let out = e.on_integration(Event::Apps(OtherApps { shock_button: true, pregnancy: false }), Instant::now());
+        let out = e.on_integration(Event::Apps(OtherApps { shock_button: true, ..Default::default() }), Instant::now());
         assert!(sent_state(&out).is_none(), "the avatar has no button");
         let out = e.on_avatar(desc_with(&[(SHOCK_BUTTON_PRESS, ParamKind::Bool)]));
         assert!(sent_state(&out).is_some_and(|s| s.shock_button));
@@ -129,7 +130,7 @@ mod tests {
     fn presses_are_checked_and_spaced() {
         let mut e = ready();
         e.set_integrations(adult(true, false));
-        e.on_integration(Event::Apps(OtherApps { shock_button: true, pregnancy: false }), Instant::now());
+        e.on_integration(Event::Apps(OtherApps { shock_button: true, ..Default::default() }), Instant::now());
         e.on_avatar(desc_with(&[(SHOCK_BUTTON_PRESS, ParamKind::Bool)]));
         let t = Instant::now();
         let press = |e: &mut Engine, at| e.on_server(ServerMsg::ShockButton, at).contains(&Action::PressShockButton);
@@ -151,7 +152,7 @@ mod tests {
         let mut e = ready();
         e.set_integrations(adult(false, true));
         e.on_avatar(desc_with(&[(IS_PREGNANT, ParamKind::Bool), (CHILD_COUNT, ParamKind::Int), (GESTATION, ParamKind::Float)]));
-        let out = e.on_integration(Event::Apps(OtherApps { shock_button: false, pregnancy: true }), Instant::now());
+        let out = e.on_integration(Event::Apps(OtherApps { pregnancy: true, ..Default::default() }), Instant::now());
         assert_eq!(pregnancy(&out), Some(Some(Pregnancy { pregnant: false, progress: 0, children: 0 })));
         assert!(sent_state(&out).is_some_and(|s| s.pregnancy));
         e.on_param(IS_PREGNANT, Value::Bool(true));

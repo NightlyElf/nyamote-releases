@@ -1,24 +1,38 @@
-//! The leash: when someone grabs the avatar's leash in game, walk the wearer the way it is pulled.
+//! The leash, for avatars with the OSCLeash prefab: when someone grabs the leash in game, walk the wearer
+//! the way it is pulled.
 //!
-//! It reads only avatar parameters VRChat sends over local OSC and answers with the movement inputs.
-//! It is off until the wearer turns it on, and it lets go while sharing is stopped or Safe Mode is on.
+//! It reads only the prefab's avatar parameters, which VRChat sends over local OSC, and answers with the
+//! movement inputs. It is off until the wearer turns it on, lets go while sharing is stopped or Safe Mode
+//! is on, and gives way to the OSCLeash app while that runs, so the two never walk the wearer at once.
 
 use nyamote_protocol::Value;
 
 use super::{Action, Engine, OscOut};
 use crate::integrations::LeashSettings;
 
-/// Parameter suffixes after `<prefix>_`, in the order of [`Leash::values`].
+/// The prefab's physbone is named `Leash` and its direction contacts `Leash_X+` … `Leash_Z-`.
+const PREFIX: &str = "Leash";
+/// Parameter suffixes after `Leash_`, in the order of [`Leash::values`].
 const SUFFIXES: [&str; 8] = ["IsGrabbed", "Stretch", "X+", "X-", "Y+", "Y-", "Z+", "Z-"];
-/// A pull this weak in the ground plane has no clear direction (the leash points up or down).
+/// A pull this weak in the ground plane has no clear direction.
 const MIN_DIRECTION: f32 = 0.05;
+/// When the up and down contacts add up to this, the leash points too steeply up or down to walk.
+const TOO_STEEP: f32 = 0.5;
 
 /// What the leash parameters say now, and what was last sent.
 #[derive(Debug, Default)]
 pub(super) struct Leash {
     values: [f32; 8],
-    /// (vertical, horizontal) last sent to VRChat.
-    sent: (f32, f32),
+    /// Last sent to VRChat.
+    sent: Walk,
+}
+
+/// (vertical, horizontal) each -1..1, and whether to run.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub(super) struct Walk {
+    pub vertical: f32,
+    pub horizontal: f32,
+    pub run: bool,
 }
 
 impl Leash {
@@ -27,39 +41,40 @@ impl Leash {
     }
 }
 
-/// The walk the leash asks for: (vertical, horizontal), each -1..1.
-pub(super) fn pull(s: &LeashSettings, l: &Leash) -> (f32, f32) {
+/// The walk the leash asks for.
+pub(super) fn pull(s: &LeashSettings, l: &Leash) -> Walk {
+    let still = Walk::default();
     if l.get("IsGrabbed") == 0.0 {
-        return (0.0, 0.0);
+        return still;
     }
     let dead = f32::from(s.deadzone.min(90)) / 100.0;
     let stretch = l.get("Stretch").clamp(0.0, 1.0);
-    if stretch <= dead {
-        return (0.0, 0.0);
+    if stretch <= dead || l.get("Y+") + l.get("Y-") >= TOO_STEEP {
+        return still;
     }
     let speed = (stretch - dead) / (1.0 - dead) * f32::from(s.strength.clamp(1, 100)) / 100.0;
     let (x, z) = (l.get("X+") - l.get("X-"), l.get("Z+") - l.get("Z-"));
     let len = x.hypot(z);
     if !len.is_finite() || len < MIN_DIRECTION {
-        return (0.0, 0.0);
+        return still;
     }
     // Rounded so that tiny jitter does not resend the same walk.
     let round = |v: f32| (v * 100.0).round() / 100.0;
-    (round(z / len * speed), round(x / len * speed))
+    let run = s.run < 100 && stretch > f32::from(s.run.max(1)) / 100.0;
+    Walk { vertical: round(z / len * speed), horizontal: round(x / len * speed), run }
 }
 
 impl Engine {
     fn leash_free(&self) -> bool {
-        self.integ.settings.leash.enabled && self.sharing && !self.safe_mode
+        self.integ.settings.leash.enabled && self.sharing && !self.safe_mode && !self.status.integrations.apps.oscleash
     }
 
     /// A parameter from VRChat that may be one of the leash's.
     pub(super) fn on_leash_param(&mut self, name: &str, value: Value) -> Vec<Action> {
-        let s = &self.integ.settings.leash;
-        if !s.enabled {
+        if !self.integ.settings.leash.enabled {
             return Vec::new();
         }
-        let Some(suffix) = name.strip_prefix(s.prefix.as_str()).and_then(|r| r.strip_prefix('_')) else { return Vec::new() };
+        let Some(suffix) = name.strip_prefix(PREFIX).and_then(|r| r.strip_prefix('_')) else { return Vec::new() };
         let Some(i) = SUFFIXES.iter().position(|x| *x == suffix) else { return Vec::new() };
         let v = value.as_f32();
         self.leash.values[i] = if v.is_finite() { v } else { 0.0 };
@@ -68,16 +83,18 @@ impl Engine {
 
     /// Send the walk the leash asks for, if it changed.
     pub(super) fn drive_leash(&mut self) -> Vec<Action> {
-        let want = if self.leash_free() { pull(&self.integ.settings.leash, &self.leash) } else { (0.0, 0.0) };
-        self.status.integrations.leashed = want != (0.0, 0.0);
-        if want == self.leash.sent {
-            return Vec::new();
+        let want = if self.leash_free() { pull(&self.integ.settings.leash, &self.leash) } else { Walk::default() };
+        self.status.integrations.leashed = want != Walk::default();
+        let was = std::mem::replace(&mut self.leash.sent, want);
+        let mut out = Vec::new();
+        if (want.vertical, want.horizontal) != (was.vertical, was.horizontal) {
+            out.push(Action::Osc(OscOut::Input { axis: "Vertical", value: want.vertical }));
+            out.push(Action::Osc(OscOut::Input { axis: "Horizontal", value: want.horizontal }));
         }
-        self.leash.sent = want;
-        vec![
-            Action::Osc(OscOut::Input { axis: "Vertical", value: want.0 }),
-            Action::Osc(OscOut::Input { axis: "Horizontal", value: want.1 }),
-        ]
+        if want.run != was.run {
+            out.push(Action::Osc(OscOut::Button { name: "Run", down: want.run }));
+        }
+        out
     }
 
     /// Forget the leash (a new avatar, or none) and let go.
@@ -133,16 +150,66 @@ mod tests {
         on(&mut e);
         // Straight ahead, full stretch: the strength limit is the speed.
         assert_eq!(grab(&mut e, 1.0, 0.0, 1.0).last(), Some(&("Horizontal", 0.0)));
-        assert_eq!(e.leash.sent, (0.8, 0.0));
+        assert_eq!((e.leash.sent.vertical, e.leash.sent.horizontal), (0.8, 0.0));
         assert!(e.status().integrations.leashed);
         // Back and to the right, half way past the deadzone.
         grab(&mut e, 0.6, 0.5, -0.5);
-        let (v, h) = e.leash.sent;
+        let (v, h) = (e.leash.sent.vertical, e.leash.sent.horizontal);
         assert!((v + 0.28).abs() < 0.011 && (h - 0.28).abs() < 0.011, "{v} {h}");
         // Inside the deadzone: stand still.
         let out = grab(&mut e, 0.1, 0.5, -0.5);
         assert_eq!(out, [("Vertical", 0.0), ("Horizontal", 0.0)]);
         assert!(!e.status().integrations.leashed);
+    }
+
+    fn runs(out: &[Action]) -> Vec<bool> {
+        out.iter()
+            .filter_map(|a| if let Action::Osc(OscOut::Button { name: "Run", down }) = a { Some(*down) } else { None })
+            .collect()
+    }
+
+    #[test]
+    fn runs_when_pulled_hard() {
+        let mut e = ready();
+        on(&mut e);
+        e.on_param("Leash_IsGrabbed", Value::Bool(true));
+        e.on_param("Leash_Z+", Value::Float(1.0));
+        assert!(runs(&e.on_param("Leash_Stretch", Value::Float(0.5))).is_empty(), "walking");
+        assert_eq!(runs(&e.on_param("Leash_Stretch", Value::Float(0.9))), [true]);
+        assert!(runs(&e.on_param("Leash_Stretch", Value::Float(0.95))).is_empty(), "still running");
+        assert_eq!(runs(&e.on_param("Leash_IsGrabbed", Value::Bool(false))), [false]);
+        // 100 % never runs.
+        let mut s = e.integrations().clone();
+        s.leash.run = 100;
+        e.set_integrations(s);
+        e.on_param("Leash_IsGrabbed", Value::Bool(true));
+        assert!(runs(&e.on_param("Leash_Stretch", Value::Float(1.0))).is_empty());
+    }
+
+    #[test]
+    fn stands_still_when_pulled_straight_up_or_down() {
+        let mut e = ready();
+        on(&mut e);
+        grab(&mut e, 1.0, 0.0, 1.0);
+        let out = inputs(&e.on_param("Leash_Y+", Value::Float(0.6)));
+        assert_eq!(out, [("Vertical", 0.0), ("Horizontal", 0.0)]);
+        assert_eq!(inputs(&e.on_param("Leash_Y+", Value::Float(0.2))), [("Vertical", 0.8), ("Horizontal", 0.0)]);
+    }
+
+    #[test]
+    fn gives_way_to_the_oscleash_app() {
+        use crate::integrations::apps::OtherApps;
+        use crate::integrations::Event;
+        use std::time::Instant;
+        let mut e = ready();
+        on(&mut e);
+        grab(&mut e, 1.0, 0.0, 1.0);
+        let app = |on| Event::Apps(OtherApps { oscleash: on, ..Default::default() });
+        assert_eq!(inputs(&e.on_integration(app(true), Instant::now())), [("Vertical", 0.0), ("Horizontal", 0.0)]);
+        assert!(!e.status().integrations.leashed);
+        assert!(grab(&mut e, 1.0, 0.0, 1.0).is_empty(), "OSCLeash walks the wearer, not Nyamote");
+        // OSCLeash closes: the leash picks the pull up where it is.
+        assert_eq!(inputs(&e.on_integration(app(false), Instant::now())), [("Vertical", 0.8), ("Horizontal", 0.0)]);
     }
 
     #[test]

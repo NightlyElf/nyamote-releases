@@ -392,11 +392,11 @@ function renderInteg() {
       i.sleep.enabled && i.sleep.on_sleep === 'stop' && toggle('Share again on wake', '', i.sleep.resume_on_wake, (n, v) => { n.sleep.resume_on_wake = v; }),
       i.sleep.enabled && liveRow('Now', 'live-asleep')),
     card(
-      toggle('Leash', 'When someone grabs your avatar\'s leash in game, you walk the way it is pulled. Lets go while sharing is stopped or Safety mode is on.',
+      toggle('Leash (OSCLeash)', 'For avatars with the OSCLeash prefab: when someone grabs your leash in game, you walk the way it is pulled. No need to run the OSCLeash app; if it runs, Nyamote lets it walk you. Lets go while sharing is stopped or Safety mode is on.',
         i.leash.enabled, (n, v) => { n.leash.enabled = v; }),
-      i.leash.enabled && textRow('Parameter prefix', i.leash.prefix, (n, v) => { n.leash.prefix = v || 'Leash'; }, { placeholder: 'Leash' }),
       i.leash.enabled && numberRow('Top speed', i.leash.strength, 1, 100, (n, v) => { n.leash.strength = v; }, '%'),
       i.leash.enabled && numberRow('Slack', i.leash.deadzone, 0, 90, (n, v) => { n.leash.deadzone = v; }, '%'),
+      i.leash.enabled && numberRow('Run past', i.leash.run ?? 70, 1, 100, (n, v) => { n.leash.run = v; }, '%'),
       i.leash.enabled && liveRow('Now', 'live-leash')),
   );
 
@@ -559,7 +559,7 @@ function renderLive() {
   set('live-track', live.track ? [live.track.title, live.track.artist].filter(Boolean).join(' - ') : 'Nothing');
   set('live-bpm', live.heart_rate ? `${live.heart_rate} bpm` : 'Not connected');
   set('live-asleep', !live.oyasumi ? 'OyasumiVR not running' : live.asleep ? 'Asleep' : 'Awake');
-  set('live-leash', live.leashed ? 'Pulling' : 'Slack');
+  set('live-leash', live.apps?.oscleash ? 'OSCLeash app is running, it walks you' : live.leashed ? 'Pulling' : 'Slack');
   set('live-shock-button', live.apps?.shock_button ? 'Running' : 'Not running');
   const p = live.pregnancy;
   set('live-pregnancy', p ? `${p.pregnant ? `Pregnant, ${p.progress}%` : 'Not pregnant'}, ${p.children} ${p.children === 1 ? 'child' : 'children'}`

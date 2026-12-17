@@ -1,6 +1,6 @@
-//! Other OSC apps Nyamote works with when they run: the VRC Shock Button (viewers may press it) and
-//! Pregnancy-OSC (its status shows on the panel). Both are found by their process names; Nyamote never
-//! changes their settings.
+//! Other OSC apps Nyamote works with when they run: the VRC Shock Button (viewers may press it),
+//! Pregnancy-OSC (its status shows on the panel) and OSCLeash (Nyamote's leash gives way to it). All are
+//! found by their process names; Nyamote never changes their settings.
 
 use std::time::Duration;
 
@@ -16,6 +16,7 @@ const CHECK_EVERY: Duration = Duration::from_secs(10);
 pub struct OtherApps {
     pub shock_button: bool,
     pub pregnancy: bool,
+    pub oscleash: bool,
 }
 
 /// Lower case, without spaces, dashes or underscores, so "VRC Shock Button.exe" and
@@ -29,6 +30,8 @@ pub fn running(names: &[String]) -> OtherApps {
     OtherApps {
         shock_button: names.iter().any(|n| n.contains("shockbutton")),
         pregnancy: names.iter().any(|n| n.contains("pregnancyosc")),
+        // OSCLeash.exe, OSCLeash-pyinstaller.exe or OSCLeash-Nuitka.exe.
+        oscleash: names.iter().any(|n| n.starts_with("oscleash")),
     }
 }
 
@@ -83,7 +86,11 @@ mod tests {
     #[test]
     fn finds_the_apps() {
         let r = running(&["vrc shock button.exe".into(), "pregnancy-osc-0.3.0-windows.exe".into()]);
-        assert_eq!(r, OtherApps { shock_button: true, pregnancy: true });
+        assert_eq!(r, OtherApps { shock_button: true, pregnancy: true, oscleash: false });
+        for exe in ["OSCLeash.exe", "OSCLeash-pyinstaller.exe", "oscleash-nuitka.exe"] {
+            assert!(running(&[exe.into()]).oscleash, "{exe}");
+        }
+        assert!(!running(&["notoscleash.exe".into()]).oscleash);
         assert_eq!(running(&["vrchat.exe".into(), "shockosc.exe".into()]), OtherApps::default());
         assert!(is_shock_button_service("Shock Button") && is_shock_button_service("VRC-Shock-Button-1234"));
         assert!(!is_shock_button_service("VRChat-Client-ABC") && !is_shock_button_service("Nyamote-1"));
@@ -95,6 +102,6 @@ mod tests {
         let fake = Fake(vec![vec![], vec![], vec!["VRC Shock Button.exe".into()]]);
         tokio::spawn(watch(fake, tx));
         assert_eq!(rx.recv().await, Some(Event::Apps(OtherApps::default())));
-        assert_eq!(rx.recv().await, Some(Event::Apps(OtherApps { shock_button: true, pregnancy: false })));
+        assert_eq!(rx.recv().await, Some(Event::Apps(OtherApps { shock_button: true, ..Default::default() })));
     }
 }

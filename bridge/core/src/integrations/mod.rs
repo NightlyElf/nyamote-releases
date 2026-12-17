@@ -152,22 +152,23 @@ pub enum SleepAction {
     Nothing,
 }
 
-/// The leash: an avatar leash grabbed in game walks the wearer the way it is pulled.
+/// The leash, for avatars with the OSCLeash prefab: a leash grabbed in game walks the wearer the way it is
+/// pulled. It gives way to the OSCLeash app while that runs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LeashSettings {
     pub enabled: bool,
-    /// The parameters are `<prefix>_IsGrabbed`, `<prefix>_Stretch` and `<prefix>_X+` … `<prefix>_Z-`.
-    pub prefix: String,
     /// The fastest walk, 1–100 % of a full stick.
     pub strength: u8,
     /// Stretch below this (0–90 %) does not pull.
     pub deadzone: u8,
+    /// Stretch above this (1–100 %) runs; 100 never runs.
+    pub run: u8,
 }
 
 impl Default for LeashSettings {
     fn default() -> Self {
-        Self { enabled: false, prefix: "Leash".into(), strength: 50, deadzone: 15 }
+        Self { enabled: false, strength: 50, deadzone: 15, run: 70 }
     }
 }
 

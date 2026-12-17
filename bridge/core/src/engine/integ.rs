@@ -23,7 +23,7 @@ pub struct LiveIntegrations {
     pub toys: Vec<Toy>,
     /// Shockers on the wearer's OpenShock account: (id, name).
     pub shockers_found: Vec<(String, String)>,
-    /// The VRC Shock Button and Pregnancy-OSC run (watched only while their switches are on).
+    /// The VRC Shock Button, Pregnancy-OSC and OSCLeash run (watched only while their switches are on).
     pub apps: OtherApps,
     /// Pregnancy-OSC status as the panel shows it.
     pub pregnancy: Option<Pregnancy>,

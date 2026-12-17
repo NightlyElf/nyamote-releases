@@ -53,6 +53,8 @@ pub enum OscOut {
     AvatarChange(String),
     /// `/input/<axis>` with a float -1..1.
     Input { axis: &'static str, value: f32 },
+    /// `/input/<name>` with an int: 1 held down, 0 let go.
+    Button { name: &'static str, down: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

@@ -66,6 +66,7 @@ pub fn encode(out: &OscOut) -> Vec<u8> {
         OscOut::Height(m) => (EYE_HEIGHT_ADDRESS.to_owned(), vec![OscType::Float(*m)]),
         OscOut::AvatarChange(id) => (AVATAR_CHANGE.to_owned(), vec![OscType::String(id.clone())]),
         OscOut::Input { axis, value } => (format!("/input/{axis}"), vec![OscType::Float(*value)]),
+        OscOut::Button { name, down } => (format!("/input/{name}"), vec![OscType::Int(i32::from(*down))]),
     };
     rosc::encoder::encode(&OscPacket::Message(OscMessage { addr, args })).unwrap_or_default()
 }

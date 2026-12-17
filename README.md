@@ -12,7 +12,10 @@ The installer is not code-signed yet, so Windows SmartScreen may warn you. Choos
 
 - It talks to VRChat only through VRChat's local OSC and OSCQuery on your PC. It never calls the VRChat web API and never asks for your VRChat login.
 - It connects to the Nyamote server you paired it with, using a device token. The token is sealed with Windows data protection (DPAPI) for your Windows user.
-- Integrations (music, heart rate, toys, PiShock and OpenShock, and others) are off until you turn them on. PiShock and OpenShock keys stay on your PC and are never sent to the Nyamote server. The bridge uses them to call PiShock or OpenShock directly.
+- Integrations (music, heart rate, toys, PiShock and OpenShock, and others) are off until you turn them on. PiShock, OpenShock and Pulsoid keys stay on your PC and are never sent to the Nyamote server. The bridge uses them to call PiShock, OpenShock or Pulsoid directly.
+- Media Detection, while it is on, sends the playing track's title, artist and a small copy of its album art to your panels. It reads Windows' own media controls.
+- Record, when you press Add, sends the parameter names, types and labels you picked to the Nyamote server, so it can make the controls. The Record page also asks the server for your panels and groups. What you change while recording stays on your PC until you press Add.
+- The update notice only links to this repository's releases. The bridge never downloads or installs anything on its own.
 - Bug reports you file from the bridge send your title, your description, this PC's name, the bridge version and your system (for example `windows x86_64`).
 
 ## Source layout

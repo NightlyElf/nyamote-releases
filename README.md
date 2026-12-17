@@ -1,19 +1,23 @@
 # Nyamote Bridge
 
-The **Nyamote Bridge** is the small Windows app that links VRChat on your PC to your Nyamote panels. This repository holds its installers and its full source code, so you can check exactly what runs on your PC.
+The **Nyamote Bridge** is the small app for Windows and Linux that links VRChat on your PC to your Nyamote panels. This repository holds its installers and its full source code, so you can check exactly what runs on your PC.
 
 - Website and dashboard: https://nyamote.lewdreality.com
 - Install and pairing guide: https://nyamote.lewdreality.com/download
 - Downloads: [Releases](../../releases)
 
-The installer is not code-signed yet, so Windows SmartScreen may warn you. Choose "More info", then "Run anyway". It installs for your Windows user only. Each release lists a SHA-256 checksum for the installer, and its tag points at the source it was built from.
+**Windows:** the installer is not code-signed yet, so Windows SmartScreen may warn you. Choose "More info", then "Run anyway". It installs for your Windows user only.
+
+**Linux** (from 0.4.0, x86_64): download the `.AppImage`, make it executable (`chmod +x Nyamote-Bridge_*_amd64.AppImage`) and run it, or install the `.deb` (`sudo apt install ./Nyamote-Bridge_*_amd64.deb`). VRChat runs through Steam's Proton; the bridge finds its files inside the Proton prefix. OyasumiVR and XSOverlay are Windows apps, so those two integrations are hidden on Linux.
+
+Each release lists a SHA-256 checksum for every download, and its tag points at the source it was built from.
 
 ## What the bridge does, and doesn't do
 
 - It talks to VRChat only through VRChat's local OSC and OSCQuery on your PC. It never calls the VRChat web API and never asks for your VRChat login.
-- It connects to the Nyamote server you paired it with, using a device token. The token is sealed with Windows data protection (DPAPI) for your Windows user.
+- It connects to the Nyamote server you paired it with, using a device token. On Windows the token is sealed with Windows data protection (DPAPI) for your Windows user. Linux has no DPAPI, so there the settings file is readable only by your user (mode 0600).
 - Integrations (music, heart rate, toys, PiShock and OpenShock, and others) are off until you turn them on. PiShock, OpenShock and Pulsoid keys stay on your PC and are never sent to the Nyamote server. The bridge uses them to call PiShock, OpenShock or Pulsoid directly.
-- Media Detection, while it is on, sends the playing track's title, artist and a small copy of its album art to your panels. It reads Windows' own media controls.
+- Media Detection, while it is on, sends the playing track's title, artist and a small copy of its album art to your panels. It reads Windows' own media controls, or MPRIS on Linux.
 - Record, when you press Add, sends the parameter names, types and labels you picked to the Nyamote server, so it can make the controls. The Record page also asks the server for your panels and groups. What you change while recording stays on your PC until you press Add.
 - The update notice only links to this repository's releases. The bridge never downloads or installs anything on its own.
 - Bug reports you file from the bridge send your title, your description, this PC's name, the bridge version and your system (for example `windows x86_64`).
@@ -23,20 +27,20 @@ The installer is not code-signed yet, so Windows SmartScreen may warn you. Choos
 | Path | What |
 |---|---|
 | `bridge/core` | The bridge without a window: VRChat discovery, OSC and OSCQuery, pairing, the server link, integrations and bug reports |
-| `bridge/src-tauri` | The Windows app (Tauri 2): window, tray icon, start with Windows |
+| `bridge/src-tauri` | The desktop app (Tauri 2): window, tray icon, start with Windows or on sign-in |
 | `bridge/ui` | The window's HTML, CSS and JavaScript (no build step) |
 | `crates/protocol` | Messages and shared rules between the bridge and the server |
 
 ## Building it yourself
 
-You need Windows 10 or 11, [Rust](https://rustup.rs) (stable), the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) and the Tauri CLI (`cargo install tauri-cli --version "^2"`).
+You need Windows 10 or 11 or Linux, [Rust](https://rustup.rs) (stable), the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) and the Tauri CLI (`cargo install tauri-cli --version "^2"`).
 
 ```
 cd bridge/src-tauri
 cargo tauri build
 ```
 
-The installer is written to `target/release/bundle/nsis/`. Run the tests with `cargo test --workspace`.
+The installer is written to `target/release/bundle/nsis/`. On Linux build with `cargo tauri build --bundles deb,appimage`; the packages go to `target/release/bundle/deb/` and `appimage/`. Run the tests with `cargo test --workspace`.
 
 ## License
 

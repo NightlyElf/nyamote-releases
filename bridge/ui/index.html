@@ -266,6 +266,15 @@
             <p id="reports-error" class="error empty" hidden></p>
             <ul id="reports" class="list reports-list"></ul>
           </div>
+
+          <div class="card">
+            <div class="card-h">Blocked parameters</div>
+            <p class="hint">These kept changing all the time, so the server stopped them for your account. They don't reach
+              your panels or the editor. If one should work, ask the team to review it.</p>
+            <p id="blocked-empty" class="empty">Nothing is blocked.</p>
+            <p id="blocked-error" class="error empty" hidden></p>
+            <ul id="blocked" class="list reports-list"></ul>
+          </div>
         </div>
 
         <div id="report-view" class="reports" hidden>
@@ -321,6 +330,10 @@
           <label class="row switch">
             <span>Start in tray<span class="hint">Starts hidden. Open it from the tray icon.</span></span>
             <input id="start-in-tray" type="checkbox"><span class="knob"></span>
+          </label>
+          <label class="row switch">
+            <span>Quit when the window closes<span class="hint">Off: closing the window keeps Nyamote running in the tray.</span></span>
+            <input id="quit-on-close" type="checkbox"><span class="knob"></span>
           </label>
         </div>
         <div class="card">

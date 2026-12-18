@@ -67,15 +67,18 @@ pub async fn serve(name: String, port: u16, osc_port: u16) -> Result<SocketAddr>
     Ok(addr)
 }
 
-/// Announce both services over mDNS, at 127.0.0.1 only. VRChat runs on this PC, so it is all it needs.
+/// Announce both services over mDNS, at 127.0.0.1 and this PC's main network address, picked once at start.
 ///
-/// Never with every network adapter's address: virtual adapters (WSL, Hyper-V, VPNs) come and go, each
-/// change announced the bridge again, and VRChat showed its "Sending OSC data to" notice every time,
-/// sometimes at an adapter's address.
+/// mDNS sends an address only on the adapter it belongs to. With 127.0.0.1 alone (bridge 0.3.1 to 0.4.1) the
+/// announcement never reached VRChat, which then sent the bridge no parameters at all. Not every adapter's
+/// address either: virtual adapters (WSL, Hyper-V, VPNs) come and go, each change announced the bridge again,
+/// and VRChat showed its "Sending OSC data to" notice every time.
 pub fn advertise(daemon: &mdns_sd::ServiceDaemon, name: &str, query_port: u16, osc_port: u16) -> Result<()> {
     let host = format!("{}.local.", name.to_ascii_lowercase());
+    let mut addrs = vec![std::net::IpAddr::from([127, 0, 0, 1])];
+    addrs.extend(main_ipv4());
     for (ty, port) in [(OSCQUERY_SERVICE, query_port), (OSC_SERVICE, osc_port)] {
-        let info = mdns_sd::ServiceInfo::new(ty, name, &host, "127.0.0.1", port, None::<std::collections::HashMap<String, String>>)?;
+        let info = mdns_sd::ServiceInfo::new(ty, name, &host, &addrs[..], port, None::<std::collections::HashMap<String, String>>)?;
         daemon.register(info).context("mDNS register")?;
     }
     Ok(())
@@ -84,6 +87,15 @@ pub fn advertise(daemon: &mdns_sd::ServiceDaemon, name: &str, query_port: u16, o
 /// `Nyamote-1a2b`: unique enough for two bridges on one network.
 pub fn service_name() -> String {
     format!("Nyamote-{:04x}", rand::random::<u16>())
+}
+
+/// The IPv4 address of the adapter with the default route. Connecting a UDP socket only looks up the route:
+/// nothing is sent (192.0.2.1 is a documentation address that nobody answers). None when offline.
+pub fn main_ipv4() -> Option<std::net::IpAddr> {
+    let s = std::net::UdpSocket::bind(("0.0.0.0", 0)).ok()?;
+    s.connect(("192.0.2.1", 9)).ok()?;
+    let ip = s.local_addr().ok()?.ip();
+    (!ip.is_unspecified() && !ip.is_loopback()).then_some(ip)
 }
 
 #[cfg(test)]
@@ -114,9 +126,9 @@ mod tests {
         assert_eq!(get("/avatar").await["FULL_PATH"], "/avatar");
     }
 
-    /// Another app on this PC (VRChat) finds the bridge, and only ever at 127.0.0.1.
+    /// Another app on this PC (VRChat) finds the bridge, at 127.0.0.1 and the main address only.
     #[test]
-    fn announced_at_loopback_only() {
+    fn announced_at_loopback_and_main_address() {
         let ours = mdns_sd::ServiceDaemon::new().unwrap();
         let name = service_name();
         advertise(&ours, &name, 45123, 45124).unwrap();
@@ -135,7 +147,8 @@ mod tests {
         let info = found.expect("the bridge was not found over mDNS");
         assert_eq!(info.get_port(), 45123);
         let addrs: Vec<std::net::IpAddr> = info.get_addresses().iter().map(|a| a.to_ip_addr()).collect();
-        assert_eq!(addrs, vec![std::net::IpAddr::from([127, 0, 0, 1])]);
+        let allowed: Vec<std::net::IpAddr> = std::iter::once(std::net::IpAddr::from([127, 0, 0, 1])).chain(main_ipv4()).collect();
+        assert!(!addrs.is_empty() && addrs.iter().all(|a| allowed.contains(a)), "{addrs:?}");
         let _ = ours.shutdown();
         let _ = other.shutdown();
     }

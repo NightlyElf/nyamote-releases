@@ -184,6 +184,7 @@ async function refresh() {
   $('version').textContent = snap.version;
   $('autostart').checked = snap.autostart;
   $('start-in-tray').checked = snap.start_in_tray;
+  $('quit-on-close').checked = snap.quit_on_close;
   $('set-osc').textContent = String(snap.ports.osc_in);
   $('set-query').textContent = String(snap.ports.oscquery);
   $('set-service').textContent = snap.ports.service;
@@ -259,6 +260,10 @@ $('autostart').addEventListener('change', async (e) => {
 $('start-in-tray').addEventListener('change', async (e) => {
   try { e.target.checked = await invoke('set_start_in_tray', { on: e.target.checked }); }
   catch (err) { e.target.checked = !e.target.checked; ask(String(err), { title: 'Could not change start in tray', cancel: false }); }
+});
+$('quit-on-close').addEventListener('change', async (e) => {
+  try { e.target.checked = await invoke('set_quit_on_close', { on: e.target.checked }); }
+  catch (err) { e.target.checked = !e.target.checked; ask(String(err), { title: 'Could not change what closing does', cancel: false }); }
 });
 $('unpair').addEventListener('click', async () => {
   if (!(await ask('Your panels stay, but viewers cannot reach this PC until you pair again.', { title: 'Unpair this PC?', ok: 'Unpair', danger: true }))) return;
@@ -604,6 +609,7 @@ async function loadReports() {
   let list;
   try { list = await invoke('list_reports'); }
   catch (err) { showError('reports-error', err); return; }
+  loadBlocked();
   const unread = list.filter((r) => r.unread).length;
   $('report-count').hidden = unread === 0;
   $('report-count').textContent = String(unread);
@@ -613,6 +619,27 @@ async function loadReports() {
       el('span', { class: 'hint' }, `Updated ${when(r.updated_at)} · ${r.messages} ${r.messages === 1 ? 'reply' : 'replies'}`)),
     r.unread && el('span', { class: 'new' }, 'New'),
     statusPill(r.status))));
+}
+
+function renderBlocked(list) {
+  $('blocked-empty').hidden = list.length > 0;
+  $('blocked').replaceChildren(...list.map((p) => el('li', {},
+    el('span', { class: 'grow' }, el('b', {}, p.name), el('span', { class: 'hint' }, `Blocked ${when(p.created_at)}`)),
+    p.reviewed_at ? el('span', { class: 'hint' }, 'Reviewed: stays blocked')
+      : p.review_at ? el('span', { class: 'hint' }, 'Review asked')
+      : el('button', { class: 'small', onclick: () => askReview(p.name) }, 'Ask for review'))));
+}
+
+async function loadBlocked() {
+  showError('blocked-error', null);
+  try { renderBlocked(await invoke('list_blocked')); }
+  catch (err) { showError('blocked-error', err); }
+}
+
+async function askReview(name) {
+  showError('blocked-error', null);
+  try { renderBlocked(await invoke('ask_param_review', { name })); }
+  catch (err) { showError('blocked-error', err); }
 }
 
 function showReport(r) {

@@ -32,6 +32,7 @@ struct Snapshot {
     paired: bool,
     autostart: bool,
     start_in_tray: bool,
+    quit_on_close: bool,
     /// Without secrets: an OpenShock token shows only as present.
     integrations: IntegrationSettings,
 }
@@ -41,9 +42,9 @@ type CmdResult<T> = Result<T, String>;
 #[tauri::command]
 fn snapshot(app: AppHandle, state: State<'_, App>) -> Snapshot {
     // Lock once: two `lock()` calls in one expression keep the first guard alive and hang the window.
-    let (paired, start_in_tray, integrations) = {
+    let (paired, start_in_tray, quit_on_close, integrations) = {
         let s = state.settings.lock().unwrap();
-        (s.paired(), s.start_in_tray, s.integrations.redacted())
+        (s.paired(), s.start_in_tray, s.quit_on_close, s.integrations.redacted())
     };
     Snapshot {
         status: state.bridge.status(),
@@ -52,6 +53,7 @@ fn snapshot(app: AppHandle, state: State<'_, App>) -> Snapshot {
         paired,
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
         start_in_tray,
+        quit_on_close,
         integrations,
     }
 }
@@ -227,6 +229,14 @@ fn set_start_in_tray(state: State<'_, App>, on: bool) -> CmdResult<bool> {
 }
 
 #[tauri::command]
+fn set_quit_on_close(state: State<'_, App>, on: bool) -> CmdResult<bool> {
+    let mut s = state.settings.lock().unwrap();
+    s.quit_on_close = on;
+    s.save(&state.data_dir).map_err(|e| format!("Could not save settings: {e}"))?;
+    Ok(on)
+}
+
+#[tauri::command]
 fn answer_ask(state: State<'_, App>, viewer: u64, admit: bool) {
     state.bridge.send(Command::AnswerAsk { viewer, admit });
 }
@@ -293,6 +303,18 @@ async fn reply_report(state: State<'_, App>, id: i64, body: String) -> CmdResult
 }
 
 #[tauri::command]
+async fn list_blocked(state: State<'_, App>) -> CmdResult<serde_json::Value> {
+    let (url, token) = server_login(&state)?;
+    reports::blocked(&url, &token).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ask_param_review(state: State<'_, App>, name: String) -> CmdResult<serde_json::Value> {
+    let (url, token) = server_login(&state)?;
+    reports::ask_review(&url, &token, &name).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn record_start(state: State<'_, App>) {
     state.bridge.send(Command::RecordStart);
 }
@@ -333,6 +355,17 @@ fn open_panel(state: State<'_, App>, id: i64) -> CmdResult<()> {
 #[tauri::command]
 fn quit(app: AppHandle) {
     shutdown_and_exit(app);
+}
+
+/// The window opens at 1200 × 880 so every page fits without scrolling; on a smaller screen it is made to fit.
+fn fit_window(app: &AppHandle) {
+    let Some(w) = app.get_webview_window("main") else { return };
+    let Ok(Some(m)) = w.current_monitor() else { return };
+    let scale = m.scale_factor();
+    let screen = m.size().to_logical::<f64>(scale);
+    let (width, height) = (1200f64.min(screen.width * 0.92), 880f64.min(screen.height * 0.88));
+    let _ = w.set_size(tauri::LogicalSize::new(width, height));
+    let _ = w.center();
 }
 
 fn show_window(app: &AppHandle) {
@@ -462,6 +495,7 @@ fn main() {
             let start_in_tray = settings.start_in_tray;
             app.manage(App { data_dir, settings: Mutex::new(settings), bridge });
 
+            fit_window(app.handle());
             // Starting with Windows and starting in the tray are separate settings.
             if !start_in_tray {
                 show_window(app.handle());
@@ -469,10 +503,15 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Closing the window keeps the bridge running in the tray; Quit in the tray ends it.
+            // Closing the window keeps the bridge running in the tray (Quit in the tray ends it), unless the
+            // wearer chose to quit on close in Settings.
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
+                let app = window.app_handle();
+                if app.state::<App>().settings.lock().unwrap().quit_on_close {
+                    shutdown_and_exit(app.clone());
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -494,6 +533,7 @@ fn main() {
             dismiss_notices,
             set_autostart,
             set_start_in_tray,
+            set_quit_on_close,
             set_safety,
             console,
             clear_console,
@@ -508,6 +548,8 @@ fn main() {
             get_report,
             file_report,
             reply_report,
+            list_blocked,
+            ask_param_review,
             quit
         ])
         .build(tauri::generate_context!())

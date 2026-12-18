@@ -22,6 +22,8 @@ pub struct Settings {
     pub safe_mode: bool,
     /// Start hidden in the tray, apart from starting with Windows.
     pub start_in_tray: bool,
+    /// Closing the window quits the bridge. Off (the default): it keeps running in the tray.
+    pub quit_on_close: bool,
     /// Integrations page. The OpenShock token inside is sealed too.
     pub integrations: crate::integrations::IntegrationSettings,
 }

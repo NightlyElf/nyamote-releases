@@ -34,6 +34,16 @@ pub async fn reply(server: &str, token: &str, id: i64, body: &str) -> Result<Val
     call(server, token, reqwest::Method::POST, &format!("/api/bridge/reports/{id}/messages"), Some(b)).await
 }
 
+/// Parameters the server saved as never stopping for this account. The wearer can only read them.
+pub async fn blocked(server: &str, token: &str) -> Result<Value> {
+    call(server, token, reqwest::Method::GET, "/api/bridge/params/blocked", None).await
+}
+
+/// Ask staff to look again at one of them; returns the list.
+pub async fn ask_review(server: &str, token: &str, name: &str) -> Result<Value> {
+    call(server, token, reqwest::Method::POST, "/api/bridge/params/blocked/review", Some(json!({ "name": name }))).await
+}
+
 /// Record: the wearer's panels and groups for an avatar (its VRChat id).
 pub async fn record_targets(server: &str, token: &str, avatar: &str) -> Result<Value> {
     let enc: String = avatar

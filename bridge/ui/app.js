@@ -556,7 +556,7 @@ function renderAdult(i, live) {
       a.shock_button.enabled && numberRow('Gap between presses', a.shock_button.cooldown_s, 3, 600, (n, v) => { n.adult.shock_button.cooldown_s = v; }, 's'),
       a.shock_button.enabled && liveRow('App', 'live-shock-button')),
     card(
-      toggle('Pregnancy-OSC', 'Show its status on 18+ panels while the app runs and your avatar has its parameters. Viewers cannot change it.',
+      toggle('Pregnancy', 'Show pregnancy on 18+ panels, from Pregnancy-OSC (while the app runs) or an avatar with the VPS system. With VPS, your Nyamote cycle can also set Pregnancy/Fertile: turn that on with your cycle on the website. Viewers cannot change either.',
         a.pregnancy.enabled, (n, v) => { n.adult.pregnancy.enabled = v; }),
       a.pregnancy.enabled && liveRow('Status', 'live-pregnancy')),
   ];
@@ -572,8 +572,8 @@ function renderLive() {
   set('live-leash', live.apps?.oscleash ? 'OSCLeash app is running, it walks you' : live.leashed ? 'Pulling' : 'Slack');
   set('live-shock-button', live.apps?.shock_button ? 'Running' : 'Not running');
   const p = live.pregnancy;
-  set('live-pregnancy', p ? `${p.pregnant ? `Pregnant, ${p.progress}%` : 'Not pregnant'}, ${p.children} ${p.children === 1 ? 'child' : 'children'}`
-    : live.apps?.pregnancy ? 'Running, avatar has no parameters' : 'Not running');
+  set('live-pregnancy', p ? `${p.pregnant ? `Pregnant, ${p.progress}%` : 'Not pregnant'}${p.children ? `, ${p.children} ${p.children === 1 ? 'child' : 'children'}` : ''}`
+    : live.apps?.pregnancy ? 'Pregnancy-OSC running, avatar has no parameters' : 'No Pregnancy-OSC or VPS on this avatar');
 }
 
 function onStatusInteg() {

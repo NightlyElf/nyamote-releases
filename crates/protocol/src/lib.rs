@@ -4,6 +4,7 @@
 //! Parameter names never carry the `/avatar/parameters/` prefix; use [`osc::param_address`].
 
 pub mod bridge;
+pub mod cycle;
 pub mod osc;
 pub mod oscquery;
 pub mod rules;

@@ -1,13 +1,14 @@
-//! The VRC Shock Button and Pregnancy-OSC: when they show on the panel, and when a viewer's press may
-//! reach the button. Nyamote never sets their other parameters.
+//! The VRC Shock Button, Pregnancy-OSC and the VPS pregnancy system: when they show on the panel, when
+//! a viewer's press may reach the button, and the VPS fertile switch the wearer's cycle drives. Nyamote
+//! never sets their other parameters.
 
 use std::time::{Duration, Instant};
 
 use nyamote_protocol::bridge::{BridgeMsg, Pregnancy};
-use nyamote_protocol::rules::{PREGNANCY_PARAMS, SHOCK_BUTTON_PRESS};
-use nyamote_protocol::Value;
+use nyamote_protocol::rules::{PREGNANCY_PARAMS, SHOCK_BUTTON_PRESS, VPS_FERTILE, VPS_STAGE};
+use nyamote_protocol::{cycle, Value};
 
-use super::{Action, Engine};
+use super::{Action, Engine, OscOut};
 use crate::integrations::apps::OtherApps;
 use crate::integrations::{MAX_BUTTON_COOLDOWN_S, MIN_BUTTON_COOLDOWN_S};
 
@@ -30,9 +31,14 @@ impl Engine {
         self.integ.settings.shock_button_on() && self.status.integrations.apps.shock_button && self.avatar_has(SHOCK_BUTTON_PRESS)
     }
 
-    /// The wearer shows it, the app runs and the avatar has its parameters.
+    /// Pregnancy-OSC runs and the avatar has its parameters.
+    fn pregnancy_osc(&self) -> bool {
+        self.status.integrations.apps.pregnancy && self.avatar_has(IS_PREGNANT)
+    }
+
+    /// The wearer shows it, and the avatar has Pregnancy-OSC (with the app running) or VPS.
     pub(super) fn pregnancy_ready(&self) -> bool {
-        self.integ.settings.pregnancy_on() && self.status.integrations.apps.pregnancy && self.avatar_has(IS_PREGNANT)
+        self.integ.settings.pregnancy_on() && (self.pregnancy_osc() || self.avatar_has(VPS_STAGE))
     }
 
     fn pregnancy_status(&self) -> Option<Pregnancy> {
@@ -40,6 +46,11 @@ impl Engine {
             return None;
         }
         let num = |n| self.avatar_value(n).map(|v| v.as_f32()).filter(|v| v.is_finite()).unwrap_or(0.0);
+        if !self.pregnancy_osc() {
+            // VPS: the stage is the progress. It does not count children.
+            let stage = num(VPS_STAGE).clamp(0.0, 1.0);
+            return Some(Pregnancy { pregnant: stage >= 0.01, progress: (stage * 100.0).round() as u8, children: 0 });
+        }
         Some(Pregnancy {
             pregnant: num(IS_PREGNANT) != 0.0,
             progress: (num(GESTATION).clamp(0.0, 1.0) * 100.0).round() as u8,
@@ -67,6 +78,34 @@ impl Engine {
         if PREGNANCY_PARAMS.contains(&name) {
             self.push_apps(out);
         }
+    }
+
+    /// The wearer's cycle from the server.
+    pub(super) fn on_cycle(&mut self, start: i64, length: i64, fertile: bool) {
+        self.cycle = (start, length, fertile);
+        self.fertile_sent = None;
+    }
+
+    /// Every few seconds, with the wall clock: the VPS fertile switch follows the wearer's cycle. It
+    /// is sent when the wanted value changes and again after an avatar (re)load, which resets it.
+    pub fn on_clock(&mut self, unix: i64) -> Vec<Action> {
+        let mut out = Vec::new();
+        let (start, length, drive) = self.cycle;
+        if !drive || length <= 0 || !self.integ.settings.pregnancy_on() {
+            return out;
+        }
+        let Some(a) = self.avatar.as_mut() else { return out };
+        let Some(p) = a.params.get(VPS_FERTILE).filter(|p| p.access.writable()) else { return out };
+        let want = cycle::fertile_at(start, length, unix);
+        if self.fertile_sent.as_ref().is_some_and(|(id, on)| *id == a.id && *on == want) {
+            return out;
+        }
+        let value = Value::Bool(want).coerce(p.kind);
+        // VRChat's echo is then not a change.
+        a.values.insert(VPS_FERTILE.to_owned(), value);
+        self.fertile_sent = Some((a.id.clone(), want));
+        out.push(Action::Osc(OscOut::Param { name: VPS_FERTILE.to_owned(), value }));
+        out
     }
 
     /// A viewer pressed the Shock Button. Every rule is checked again here, on the wearer's PC.
@@ -164,10 +203,49 @@ mod tests {
     }
 
     #[test]
+    fn vps_pregnancy_needs_no_app() {
+        let mut e = ready();
+        e.set_integrations(adult(false, true));
+        let out = e.on_avatar(desc_with(&[(VPS_STAGE, ParamKind::Float), (VPS_FERTILE, ParamKind::Bool)]));
+        assert_eq!(pregnancy(&out), Some(Some(Pregnancy { pregnant: false, progress: 0, children: 0 })));
+        let out = e.on_param(VPS_STAGE, Value::Float(0.5));
+        assert_eq!(pregnancy(&out), Some(Some(Pregnancy { pregnant: true, progress: 50, children: 0 })));
+    }
+
+    fn fertile_sets(out: &[Action]) -> Vec<Value> {
+        out.iter()
+            .filter_map(|a| match a {
+                Action::Osc(OscOut::Param { name, value }) if name == VPS_FERTILE => Some(*value),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_cycle_drives_the_vps_fertile_switch() {
+        let day = 86_400;
+        let mut e = ready();
+        e.on_avatar(desc_with(&[(VPS_STAGE, ParamKind::Float), (VPS_FERTILE, ParamKind::Bool)]));
+        e.on_server(ServerMsg::Cycle { start: 0, length: 28 * day, fertile: true }, Instant::now());
+        assert!(fertile_sets(&e.on_clock(12 * day)).is_empty(), "18+ pregnancy is off");
+        e.set_integrations(adult(false, true));
+        assert_eq!(fertile_sets(&e.on_clock(12 * day)), vec![Value::Bool(true)]);
+        assert!(fertile_sets(&e.on_clock(12 * day + 5)).is_empty(), "sent once");
+        assert_eq!(fertile_sets(&e.on_clock(17 * day)), vec![Value::Bool(false)], "the window closed");
+        e.on_avatar(desc_with(&[(VPS_STAGE, ParamKind::Float), (VPS_FERTILE, ParamKind::Bool)]));
+        assert_eq!(fertile_sets(&e.on_clock(17 * day)), vec![Value::Bool(false)], "again after a reload");
+        e.on_server(ServerMsg::Cycle { start: 0, length: 28 * day, fertile: false }, Instant::now());
+        assert!(fertile_sets(&e.on_clock(12 * day)).is_empty(), "the wearer turned it off");
+        e.on_avatar(desc_with(&[(IS_PREGNANT, ParamKind::Bool)]));
+        e.on_server(ServerMsg::Cycle { start: 0, length: 28 * day, fertile: true }, Instant::now());
+        assert!(fertile_sets(&e.on_clock(12 * day)).is_empty(), "no VPS on this avatar");
+    }
+
+    #[test]
     fn app_parameters_are_never_set_by_viewers() {
         let mut e = ready();
-        e.on_avatar(desc_with(&[(SHOCK_BUTTON_PRESS, ParamKind::Bool), (IS_PREGNANT, ParamKind::Bool)]));
-        for name in [SHOCK_BUTTON_PRESS, IS_PREGNANT] {
+        e.on_avatar(desc_with(&[(SHOCK_BUTTON_PRESS, ParamKind::Bool), (IS_PREGNANT, ParamKind::Bool), (VPS_FERTILE, ParamKind::Bool)]));
+        for name in [SHOCK_BUTTON_PRESS, IS_PREGNANT, VPS_FERTILE] {
             let out = e.on_server(ServerMsg::Set { name: name.into(), value: Value::Bool(true) }, Instant::now());
             assert!(!out.iter().any(|a| matches!(a, Action::Osc(_))), "{name}");
         }

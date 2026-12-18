@@ -326,6 +326,8 @@ impl Runtime {
                     }
                 }
                 _ = probe.tick() => {
+                    let actions = self.engine.on_clock((unix_ms() / 1000) as i64);
+                    self.apply(actions);
                     if self.engine.status().vrchat == Vrc::NotFound && self.query.is_some() && !self.fetching {
                         self.start_fetch(None);
                     }

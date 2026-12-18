@@ -191,6 +191,10 @@ pub struct Engine {
     integ: integ::Integ,
     leash: leash::Leash,
     rec: record::Recorder,
+    /// The wearer's cycle from the server: start, length (0 = off), and whether it drives VPS.
+    cycle: (i64, i64, bool),
+    /// The VPS fertile value last sent, for which avatar.
+    fertile_sent: Option<(String, bool)>,
     status: Status,
 }
 
@@ -213,6 +217,8 @@ impl Engine {
             integ: integ::Integ::default(),
             leash: leash::Leash::default(),
             rec: record::Recorder::default(),
+            cycle: (0, 0, false),
+            fertile_sent: None,
             status: Status { sharing: true, safe_mode, ..Status::default() },
         }
     }
@@ -396,6 +402,7 @@ impl Engine {
         }
         self.avatar = Some(Avatar { id, name: desc.name, params, values });
         self.pending.clear();
+        self.fertile_sent = None;
         let mut out = Vec::new();
         self.server(&mut out, self.snapshot());
         self.push_apps(&mut out);
@@ -562,6 +569,7 @@ impl Engine {
             ServerMsg::Notice { level, title, body } => self.notice(&mut out, level, title, body),
             ServerMsg::Ping { n } => out.push(Action::Server(BridgeMsg::Pong { n })),
             ServerMsg::Looks { list } => self.status.looks = list,
+            ServerMsg::Cycle { start, length, fertile } => self.on_cycle(start, length, fertile),
         }
         out
     }

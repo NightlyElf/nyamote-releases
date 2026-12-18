@@ -55,6 +55,7 @@ impl Engine {
     pub fn set_integrations(&mut self, settings: IntegrationSettings) -> Vec<Action> {
         let mut out = Vec::new();
         self.integ.settings = settings;
+        self.fertile_sent = None;
         let s = &self.integ.settings;
         let (toys_on, lovense_on) = (s.toys_on(), s.lovense_on());
         let keep = |id: &str| match ToySource::of(id) {

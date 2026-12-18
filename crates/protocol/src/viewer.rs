@@ -44,6 +44,10 @@ pub enum ViewerMsg {
     /// One toy function, `level` 0–100 (percent, like radials). The server sends 0..1 to the bridge.
     /// Needs the panel's 18+ switch.
     ToyLevel { toy: String, function: u8, level: f32 },
+    /// Loop a pattern on one toy function: `steps` are levels 0–100, one every `step_ms`. The server
+    /// plays it until the viewer sends a level or another pattern for that function, stops all, or
+    /// leaves. Needs the panel's 18+ switch.
+    ToyPattern { toy: String, function: u8, steps: Vec<f32>, step_ms: u16 },
     /// Press the wearer's VRC Shock Button. Needs the panel's 18+ switch.
     ShockButton,
 }
@@ -145,12 +149,29 @@ pub struct PanelView {
     /// A Pregnancy-OSC status card (18+ panels only).
     #[serde(default)]
     pub pregnancy: bool,
+    /// The pregnancy card names the stage (first, second, third trimester, due).
+    #[serde(default)]
+    pub preg_stages: bool,
+    /// The wearer's cycle, run by Nyamote (18+ panels only); absent when not shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cycle: Option<CycleView>,
     /// The wearer is awake (`false`) or asleep (`true`), per OyasumiVR; absent when not shown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asleep: Option<bool>,
     /// Owner's theme name, used unless the viewer picked their own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
+}
+
+/// A menstrual cycle on a clock: the page works out the day and phase itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CycleView {
+    /// When day 1 of a cycle began, unix seconds.
+    pub start: i64,
+    /// One whole cycle, in seconds.
+    pub length: i64,
+    /// The server's clock when this was sent, so pages can correct their own.
+    pub now: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -315,6 +336,8 @@ mod tests {
             toys: vec![],
             shock_button: false,
             pregnancy: false,
+            preg_stages: true,
+            cycle: Some(CycleView { start: 10, length: 2_419_200, now: 20 }),
             asleep: Some(true),
             theme: Some("nyamote".into()),
         });

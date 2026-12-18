@@ -105,9 +105,23 @@ pub const INTEGRATION_PARAMS: &[&str] = &[
     "HeartBeatToggle",
 ];
 
-/// Parameters of the Pregnancy-OSC app and its avatar system. Nyamote only reads them.
-pub const PREGNANCY_PARAMS: &[&str] =
-    &["IsPregnant", "ChildCount", "Gestation", "GestationTime", "PregnancySave", "PregnancySaveCurrent"];
+/// Parameters of the Pregnancy-OSC app and of the VPS avatar system. Viewers never set them; the
+/// bridge writes only [`VPS_FERTILE`], from the wearer's cycle.
+pub const PREGNANCY_PARAMS: &[&str] = &[
+    "IsPregnant",
+    "ChildCount",
+    "Gestation",
+    "GestationTime",
+    "PregnancySave",
+    "PregnancySaveCurrent",
+    VPS_STAGE,
+    VPS_FERTILE,
+];
+
+/// The VPS pregnancy system: how far along, 0..1 (under 0.01 is not pregnant).
+pub const VPS_STAGE: &str = "Pregnancy/Stage";
+/// The VPS pregnancy system: a pregnancy can only begin while this is on.
+pub const VPS_FERTILE: &str = "Pregnancy/Fertile";
 
 /// The VRC Shock Button app's press parameter.
 pub const SHOCK_BUTTON_PRESS: &str = "_ShockButton_Pressed";

@@ -223,6 +223,10 @@ pub enum ServerMsg {
     /// [`BridgeMsg::UseLook`]. Sent after `config`, after every avatar change and whenever looks are
     /// edited. Added in protocol 1; older bridges ignore it.
     Looks { list: Vec<LookInfo> },
+    /// The wearer's cycle (see [`crate::cycle`]): when day 1 began (unix seconds) and its length in
+    /// seconds, 0 = off. With `fertile` the bridge sets the VPS `Pregnancy/Fertile` parameter from it.
+    /// Sent after `config` and whenever it changes. Older bridges ignore it.
+    Cycle { start: i64, length: i64, fertile: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

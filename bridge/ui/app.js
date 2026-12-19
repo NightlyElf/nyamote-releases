@@ -10,7 +10,7 @@ const LINUX = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.use
 if (LINUX) document.documentElement.classList.add('linux');
 
 const THEMES = [
-  ['nyamote', 'Nyamote', '#ed79b5'],
+  ['nyamote', 'Pink', '#ed79b5'],
   ['midnight', 'Midnight', '#6aa8ff'],
   ['violet', 'Violet', '#b39bff'],
   ['ember', 'Ember', '#ff8a4c'],
@@ -184,7 +184,7 @@ async function refresh() {
   $('version').textContent = snap.version;
   $('autostart').checked = snap.autostart;
   $('start-in-tray').checked = snap.start_in_tray;
-  $('quit-on-close').checked = snap.quit_on_close;
+  $('quit-on-close').checked = !snap.quit_on_close;
   $('set-osc').textContent = String(snap.ports.osc_in);
   $('set-query').textContent = String(snap.ports.oscquery);
   $('set-service').textContent = snap.ports.service;
@@ -262,7 +262,7 @@ $('start-in-tray').addEventListener('change', async (e) => {
   catch (err) { e.target.checked = !e.target.checked; ask(String(err), { title: 'Could not change start in tray', cancel: false }); }
 });
 $('quit-on-close').addEventListener('change', async (e) => {
-  try { e.target.checked = await invoke('set_quit_on_close', { on: e.target.checked }); }
+  try { e.target.checked = !(await invoke('set_quit_on_close', { on: !e.target.checked })); }
   catch (err) { e.target.checked = !e.target.checked; ask(String(err), { title: 'Could not change what closing does', cancel: false }); }
 });
 $('unpair').addEventListener('click', async () => {
@@ -372,42 +372,42 @@ function renderInteg() {
 
   $('integ').replaceChildren(
     card(
-      toggle('Media Detection', LINUX ? 'Shows the song from your media players (MPRIS) on your panels.' : 'Shows the song from Windows media controls on your panels.', i.music.enabled, (n, v) => { n.music.enabled = v; }),
-      i.music.enabled && toggle('Include Spotify', 'Off: songs playing in Spotify are never shared.',
+      toggle('Media Detection', LINUX ? 'Shows the song from your media players (MPRIS) on your panels.' : 'Shows the song from Windows media controls on your panels', i.music.enabled, (n, v) => { n.music.enabled = v; }),
+      i.music.enabled && toggle('Include Spotify', '',
         i.music.allow_spotify ?? true, (n, v) => { n.music.allow_spotify = v; }),
-      i.music.enabled && toggle('Include browsers', 'Off: tabs in Chrome, Edge or Firefox are never shared.',
+      i.music.enabled && toggle('Include Browsers', '',
         i.music.allow_browsers, (n, v) => { n.music.allow_browsers = v; }),
       i.music.enabled && liveRow('Playing', 'live-track')),
     card(
-      toggle('Heart rate', 'Reads a Bluetooth heart rate strap or watch, or your Pulsoid account, and shows it on your panels.', i.heart_rate.enabled, (n, v) => { n.heart_rate.enabled = v; }),
+      toggle('Heart Rate', 'Reads a Bluetooth heart rate strap or watch, or your Pulsoid account', i.heart_rate.enabled, (n, v) => { n.heart_rate.enabled = v; }),
       i.heart_rate.enabled && selectRow('Source', i.heart_rate.source ?? 'bluetooth',
         [['bluetooth', 'Bluetooth'], ['pulsoid', 'Pulsoid']], (n, v) => { n.heart_rate.source = v; }),
       ...(i.heart_rate.enabled && i.heart_rate.source === 'pulsoid' ? pulsoidRows(i.heart_rate) : []),
       i.heart_rate.enabled && i.heart_rate.source !== 'pulsoid' && textRow('Device name', i.heart_rate.device, (n, v) => { n.heart_rate.device = v; }, { placeholder: 'First one found' }),
-      i.heart_rate.enabled && toggle('Send to avatar', 'Writes the common heart rate parameters, if the avatar has them.',
+      i.heart_rate.enabled && toggle('Send to avatar', 'Writes the common heart rate parameters',
         i.heart_rate.avatar_params, (n, v) => { n.heart_rate.avatar_params = v; }),
       ...(i.heart_rate.enabled ? hrParamRows(i.heart_rate.custom ?? []) : []),
       i.heart_rate.enabled && liveRow('Heart rate', 'live-bpm')),
     card(
-      toggle('Start with SteamVR', 'Adds Nyamote to the SteamVR startup list.', i.steamvr.enabled, (n, v) => { n.steamvr.enabled = v; }),
+      toggle('Start with SteamVR', '', i.steamvr.enabled, (n, v) => { n.steamvr.enabled = v; }),
       !LINUX && toggle('XSOverlay', 'Shows join requests and warnings in XSOverlay.', i.xsoverlay.enabled, (n, v) => { n.xsoverlay.enabled = v; })),
     ...(LINUX ? [] : [card(
-      toggle('Sleep mode', 'Follows OyasumiVR\'s sleep mode on its own. Nothing to set up in OyasumiVR.', i.sleep.enabled, (n, v) => { n.sleep.enabled = v; }),
-      i.sleep.enabled && toggle('Show on my panel', 'Viewers see Awake or Asleep on your link.', i.sleep.show_on_panel, (n, v) => { n.sleep.show_on_panel = v; }),
+      toggle('Oyasumi Sleep', 'Follows OyasumiVR\'s sleep mode on its own', i.sleep.enabled, (n, v) => { n.sleep.enabled = v; }),
+      i.sleep.enabled && toggle('Show on my panel', 'Viewers see your Awake or Asleep status', i.sleep.show_on_panel, (n, v) => { n.sleep.show_on_panel = v; }),
       i.sleep.enabled && selectRow('When asleep', i.sleep.on_sleep,
-        [['stop', 'Stop sharing'], ['look', 'Use a look'], ['nothing', 'Do nothing']], (n, v) => { n.sleep.on_sleep = v; }),
-      i.sleep.enabled && i.sleep.on_sleep === 'look' && selectRow('Look', String(i.sleep.look ?? ''),
-        [['', 'Pick a look'], ...(status?.looks ?? []).map((l) => [String(l.id), `${l.name} (${l.panel})`])],
+        [['stop', 'Stop sharing'], ['look', 'Use a preset'], ['nothing', 'Do nothing']], (n, v) => { n.sleep.on_sleep = v; }),
+      i.sleep.enabled && i.sleep.on_sleep === 'look' && selectRow('Preset', String(i.sleep.look ?? ''),
+        [['', 'Pick a preset'], ...(status?.looks ?? []).map((l) => [String(l.id), `${l.name} (${l.panel})`])],
         (n, v) => { n.sleep.look = v ? Number(v) : null; }),
       i.sleep.enabled && i.sleep.on_sleep === 'stop' && toggle('Share again on wake', '', i.sleep.resume_on_wake, (n, v) => { n.sleep.resume_on_wake = v; }),
-      i.sleep.enabled && liveRow('Now', 'live-asleep'))]),
+      i.sleep.enabled && liveRow('Oyasumi\'s Status', 'live-asleep'))]),
     card(
-      toggle('Leash (OSCLeash)', 'For avatars with the OSCLeash prefab: when someone grabs your leash in game, you walk the way it is pulled. No need to run the OSCLeash app; if it runs, Nyamote lets it walk you. Lets go while sharing is stopped or Safety mode is on.',
+      toggle('OSCLeash', 'No need to run the OSCLeash app; if it runs, Nyamote lets it walk you :3',
         i.leash.enabled, (n, v) => { n.leash.enabled = v; }),
       i.leash.enabled && numberRow('Top speed', i.leash.strength, 1, 100, (n, v) => { n.leash.strength = v; }, '%'),
       i.leash.enabled && numberRow('Slack', i.leash.deadzone, 0, 90, (n, v) => { n.leash.deadzone = v; }, '%'),
       i.leash.enabled && numberRow('Run past', i.leash.run ?? 70, 1, 100, (n, v) => { n.leash.run = v; }, '%'),
-      i.leash.enabled && liveRow('Now', 'live-leash')),
+      i.leash.enabled && liveRow('Status', 'live-leash')),
   );
 
   $('sleep-row').hidden = !i.sleep.enabled;
@@ -530,7 +530,7 @@ function renderAdult(i, live) {
 
   return [
     card(
-      toggle('OpenShock', 'Your token stays on this PC. Viewers only see the shockers you show.', os.enabled, (n, v) => { n.adult.openshock.enabled = v; }),
+      toggle('OpenShock', 'Your token stays on this PC', os.enabled, (n, v) => { n.adult.openshock.enabled = v; }),
       os.enabled && el('div', { class: 'row' },
         el('span', { class: 'dim' }, os.token != null ? 'Token saved' : 'No token'),
         el('span', { class: 'num' }, tokenInput,
@@ -551,12 +551,12 @@ function renderAdult(i, live) {
       a.lovense.enabled && numberRow('Max level', a.lovense.max_level, 0, 100, (n, v) => { n.adult.lovense.max_level = v; }, '%'),
       a.lovense.enabled && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Toys'), el('span', { class: 'ellipsis' }, toysOf('lv:')))),
     card(
-      toggle('VRC Shock Button', 'Viewers on 18+ panels can press the button while the app runs and your avatar has it. The app keeps its own strength, length and cooldown.',
+      toggle('VRC Shock Button', 'Requires the VRC Shock Button asset and osc',
         a.shock_button.enabled, (n, v) => { n.adult.shock_button.enabled = v; }),
       a.shock_button.enabled && numberRow('Gap between presses', a.shock_button.cooldown_s, 3, 600, (n, v) => { n.adult.shock_button.cooldown_s = v; }, 's'),
-      a.shock_button.enabled && liveRow('App', 'live-shock-button')),
+      a.shock_button.enabled && liveRow('Status', 'live-shock-button')),
     card(
-      toggle('Pregnancy', 'Show pregnancy on 18+ panels, from Pregnancy-OSC (while the app runs) or an avatar with the VPS system. With VPS, your Nyamote cycle can also set Pregnancy/Fertile: turn that on with your cycle on the website. Viewers cannot change either.',
+      toggle('Pregnancy', 'Requires Pregnancy-OSC or an avatar with the VPS system. With VPS, your Nyamote cycle can also set Pregnancy/Fertile',
         a.pregnancy.enabled, (n, v) => { n.adult.pregnancy.enabled = v; }),
       a.pregnancy.enabled && liveRow('Status', 'live-pregnancy')),
   ];

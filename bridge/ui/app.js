@@ -61,7 +61,7 @@ for (const [id, name, color] of THEMES) {
   b.firstChild.style.background = color;
   $('themes').append(b);
 }
-applyTheme(localStorage.getItem('theme') || 'nyamote');
+applyTheme(localStorage.getItem('theme') || 'violet');
 
 // --- render ---------------------------------------------------------------
 

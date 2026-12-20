@@ -103,6 +103,10 @@ pub fn describe_out(msg: &BridgeMsg) -> Vec<String> {
     }
 }
 
+fn estim_ch(c: u8) -> char {
+    if c == 0 { 'A' } else { 'B' }
+}
+
 pub fn describe_in(msg: &ServerMsg) -> Vec<String> {
     match msg {
         ServerMsg::Ping { .. } => vec![],
@@ -115,6 +119,9 @@ pub fn describe_in(msg: &ServerMsg) -> Vec<String> {
             vec![format!("Shocker {shocker}: {action:?} {intensity}% for {duration_ms} ms")]
         }
         ServerMsg::ToyLevel { toy, function, level } => vec![format!("Toy {toy} function {function}: {:.0}%", level * 100.0)],
+        ServerMsg::EstimStrength { channel, strength } => vec![format!("E-stim channel {}: strength {strength}", estim_ch(*channel))],
+        ServerMsg::EstimWave { channel, wave } => vec![format!("E-stim channel {}: waveform of {} ms", estim_ch(*channel), wave.len() * 25)],
+        ServerMsg::EstimStop { channel } => vec![channel.map_or_else(|| "E-stim: stop".into(), |c| format!("E-stim channel {}: stop", estim_ch(c)))],
         other => vec![tag(other)],
     }
 }

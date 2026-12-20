@@ -18,5 +18,6 @@ pub mod vrchat;
 pub mod vrclog;
 
 pub use engine::{Status, UiEvent};
+pub use nyamote_protocol::prefabs::CounterKind;
 pub use runtime::{start, Command, Handle, Options};
 pub use settings::Settings;

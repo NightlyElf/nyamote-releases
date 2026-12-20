@@ -3111,7 +3111,7 @@ dependencies = [
 
 [[package]]
 name = "nyamote-bridge"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "anyhow",
  "nyamote-bridge-core",
@@ -3201,6 +3201,7 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+ "url",
  "uuid",
 ]
 

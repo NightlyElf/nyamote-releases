@@ -3,11 +3,12 @@
 
 use std::time::{Duration, Instant};
 
-use nyamote_protocol::bridge::{BridgeMsg, IntegrationState, NoticeLevel, Pregnancy, ShockAction, StopReason, Toy, Track};
+use nyamote_protocol::bridge::{BridgeMsg, Estim, EstimChannel, EstimLive, EstimStep, IntegrationState, NoticeLevel, Pregnancy, ShockAction, StopReason, Toy, Track};
 use serde::Serialize;
 
 use super::{Action, Engine, OscOut};
 use crate::integrations::apps::OtherApps;
+use crate::integrations::coyote::{self, EstimCmd};
 use crate::integrations::{heart_rate, pishock, Event, IntegrationSettings, SleepAction, ToySource};
 
 /// Integration state the window shows.
@@ -27,6 +28,10 @@ pub struct LiveIntegrations {
     pub apps: OtherApps,
     /// Pregnancy-OSC status as the panel shows it.
     pub pregnancy: Option<Pregnancy>,
+    /// The Coyote e-stim box, while connected.
+    pub estim: Option<EstimLive>,
+    /// Switched-on counters (headpats, boops, thrusts).
+    pub counters: Vec<super::CounterLive>,
 }
 
 /// Integration state kept by the engine.
@@ -44,6 +49,8 @@ pub(super) struct Integ {
     pub last_shock: std::collections::HashMap<String, Instant>,
     /// When a viewer last pressed the Shock Button.
     pub last_button: Option<Instant>,
+    /// A viewer set an e-stim strength or waveform since the last stop.
+    pub estim_active: bool,
 }
 
 impl Engine {
@@ -69,6 +76,12 @@ impl Engine {
             out.push(Action::Toy { toy, function, level: 0.0 });
         }
         self.status.integrations.toys.retain(|t| keep(&t.id));
+        if !s.coyote_on() {
+            self.integ.estim_active = false;
+            if self.status.integrations.estim.take().is_some() {
+                self.server(&mut out, BridgeMsg::EstimStatus { status: None });
+            }
+        }
         // The server keeps the last value it heard, so a card that turns off is cleared there too.
         let (hr_off, music_off) = (!s.heart_rate.enabled, !s.music.enabled);
         if hr_off && self.status.integrations.heart_rate.take().is_some() {
@@ -86,6 +99,7 @@ impl Engine {
             self.status.integrations.oyasumi = false;
             self.integ.stopped_by_sleep = false;
         }
+        self.refresh_counters();
         self.push_apps(&mut out);
         out.extend(self.drive_leash());
         out
@@ -102,6 +116,8 @@ impl Engine {
             pregnancy: self.pregnancy_ready(),
             asleep: (s.sleep.enabled && s.sleep.show_on_panel && self.status.integrations.oyasumi)
                 .then_some(self.status.integrations.asleep),
+            estim: self.estim_listed(),
+            counters: self.counters_listed(),
         }
     }
 
@@ -208,9 +224,72 @@ impl Engine {
                     self.push_integrations(&mut out);
                 }
             }
+            Event::Estim(status) => {
+                if !self.integ.settings.coyote_on() || self.status.integrations.estim == status {
+                    return out;
+                }
+                if status.is_none() {
+                    self.integ.estim_active = false;
+                }
+                self.status.integrations.estim = status.clone();
+                self.server(&mut out, BridgeMsg::EstimStatus { status });
+                self.push_integrations(&mut out);
+            }
             Event::Problem { title, body } => self.notice(&mut out, NoticeLevel::Warn, title, body),
         }
         out
+    }
+
+    /// The Coyote as the panel sees it: only while connected, only channels with a max above 0.
+    fn estim_listed(&self) -> Option<Estim> {
+        let s = &self.integ.settings;
+        if !s.coyote_on() || self.status.integrations.estim.is_none() {
+            return None;
+        }
+        let c = &s.adult.coyote;
+        let channels = (0..coyote::CHANNELS)
+            .map(|i| EstimChannel {
+                label: if c.labels[i].trim().is_empty() { ["A", "B"][i].into() } else { c.labels[i].trim().chars().take(32).collect() },
+                max: c.max[i].min(nyamote_protocol::bridge::ESTIM_MAX_STRENGTH),
+            })
+            .collect();
+        Some(Estim { name: coyote::MODEL.into(), channels })
+    }
+
+    /// The wearer's max for a channel, or `None` when viewers may not drive it now.
+    fn estim_cap(&self, channel: u8) -> Option<u8> {
+        if !self.devices_allowed() || self.estim_listed().is_none() {
+            return None;
+        }
+        let max = *self.integ.settings.adult.coyote.max.get(usize::from(channel))?;
+        (max > 0).then_some(max)
+    }
+
+    pub(super) fn on_estim_strength(&mut self, channel: u8, strength: u8) -> Vec<Action> {
+        let Some(max) = self.estim_cap(channel) else { return Vec::new() };
+        let strength = strength.min(max);
+        self.integ.estim_active |= strength > 0;
+        vec![Action::Estim(EstimCmd::Strength { channel, strength })]
+    }
+
+    pub(super) fn on_estim_wave(&mut self, channel: u8, wave: Vec<EstimStep>) -> Vec<Action> {
+        if self.estim_cap(channel).is_none() {
+            return Vec::new();
+        }
+        let wave = coyote::clean_wave(wave);
+        self.integ.estim_active |= !wave.is_empty();
+        vec![Action::Estim(EstimCmd::Wave { channel, wave })]
+    }
+
+    /// Stop is always obeyed while the box is on, whatever else holds.
+    pub(super) fn on_estim_stop(&mut self, channel: Option<u8>) -> Vec<Action> {
+        if !self.integ.settings.coyote_on() {
+            return Vec::new();
+        }
+        if channel.is_none() {
+            self.integ.estim_active = false;
+        }
+        vec![Action::Estim(EstimCmd::Stop(channel))]
     }
 
     /// OyasumiVR's sleep mode turned on or off.
@@ -299,10 +378,14 @@ impl Engine {
 
     /// Every toy back to zero (sharing stopped, safety mode, panel lock, disconnect, closing).
     pub fn stop_toys(&mut self) -> Vec<Action> {
-        std::mem::take(&mut self.integ.toy_levels)
+        let mut out: Vec<Action> = std::mem::take(&mut self.integ.toy_levels)
             .into_keys()
             .map(|(toy, function)| Action::Toy { toy, function, level: 0.0 })
-            .collect()
+            .collect();
+        if std::mem::take(&mut self.integ.estim_active) && self.integ.settings.coyote_on() {
+            out.push(Action::Estim(EstimCmd::Stop(None)));
+        }
+        out
     }
 
     fn safe_mode_stop_pending(&self) -> bool {
@@ -582,6 +665,63 @@ mod tests {
         s.music.enabled = true;
         e.set_integrations(s);
         assert_eq!(e.on_integration(Event::Track(t.clone()), Instant::now()), [Action::Server(BridgeMsg::NowPlaying { track: t })]);
+    }
+
+    fn coyote_engine() -> Engine {
+        let mut e = ready();
+        let mut s = IntegrationSettings::default();
+        s.adult.coyote.enabled = true;
+        s.adult.coyote.max = [50, 0];
+        s.adult.coyote.labels = ["Thighs".into(), "".into()];
+        e.set_integrations(s);
+        e
+    }
+
+    #[test]
+    fn estim_shows_only_while_the_box_is_connected() {
+        let mut e = coyote_engine();
+        let est = |out: &[Action]| out.iter().find_map(|a| if let Action::Server(BridgeMsg::Integrations(i)) = a { Some(i.estim.clone()) } else { None });
+        assert!(e.on_server(ServerMsg::EstimStrength { channel: 0, strength: 10 }, Instant::now()).is_empty(), "no box yet");
+        let live = EstimLive { strength: vec![0, 0], playing: vec![false, false], battery: Some(80) };
+        let out = e.on_integration(Event::Estim(Some(live.clone())), Instant::now());
+        assert!(out.contains(&Action::Server(BridgeMsg::EstimStatus { status: Some(live.clone()) })), "{out:?}");
+        let estim = est(&out).flatten().expect("listed");
+        assert_eq!(estim.channels[0], EstimChannel { label: "Thighs".into(), max: 50 });
+        assert_eq!(estim.channels[1].label, "B");
+        assert!(e.on_integration(Event::Estim(Some(live)), Instant::now()).is_empty(), "no repeats");
+        let out = e.on_integration(Event::Estim(None), Instant::now());
+        assert_eq!(est(&out), Some(None));
+    }
+
+    #[test]
+    fn estim_is_capped_and_stops_with_sharing() {
+        let mut e = coyote_engine();
+        e.on_integration(Event::Estim(Some(EstimLive::default())), Instant::now());
+        let send = |e: &mut Engine, m| e.on_server(m, Instant::now());
+        assert_eq!(send(&mut e, ServerMsg::EstimStrength { channel: 0, strength: 200 }), [Action::Estim(EstimCmd::Strength { channel: 0, strength: 50 })]);
+        assert!(send(&mut e, ServerMsg::EstimStrength { channel: 1, strength: 5 }).is_empty(), "max 0 hides B");
+        assert!(send(&mut e, ServerMsg::EstimStrength { channel: 9, strength: 5 }).is_empty());
+        let out = send(&mut e, ServerMsg::EstimWave { channel: 0, wave: vec![EstimStep(5, 150)] });
+        assert_eq!(out, [Action::Estim(EstimCmd::Wave { channel: 0, wave: vec![EstimStep(10, 100)] })]);
+        let out = e.set_sharing(false, StopReason::Wearer);
+        assert!(out.contains(&Action::Estim(EstimCmd::Stop(None))), "{out:?}");
+        assert!(send(&mut e, ServerMsg::EstimStrength { channel: 0, strength: 10 }).is_empty(), "nothing while stopped");
+        assert_eq!(send(&mut e, ServerMsg::EstimStop { channel: Some(0) }), [Action::Estim(EstimCmd::Stop(Some(0)))], "stop always works");
+        e.set_sharing(true, StopReason::Wearer);
+        send(&mut e, ServerMsg::EstimStrength { channel: 0, strength: 10 });
+        assert!(e.set_safe_mode(true).contains(&Action::Estim(EstimCmd::Stop(None))));
+        e.set_safe_mode(false);
+        assert!(!e.set_safe_mode(true).contains(&Action::Estim(EstimCmd::Stop(None))), "nothing ran since");
+    }
+
+    #[test]
+    fn turning_the_box_off_clears_the_panel() {
+        let mut e = coyote_engine();
+        e.on_integration(Event::Estim(Some(EstimLive::default())), Instant::now());
+        let out = e.set_integrations(IntegrationSettings::default());
+        assert!(out.contains(&Action::Server(BridgeMsg::EstimStatus { status: None })), "{out:?}");
+        assert!(out.iter().any(|a| matches!(a, Action::Server(BridgeMsg::Integrations(i)) if i.estim.is_none())));
+        assert!(e.on_server(ServerMsg::EstimStop { channel: None }, Instant::now()).is_empty());
     }
 
     fn sleep(e: &mut Engine, state: Option<bool>) -> Vec<Action> {

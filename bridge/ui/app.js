@@ -103,12 +103,14 @@ function render() {
   if (s.link === 'connected') setPill('ok', 'Online');
   else if (s.link === 'connecting') setPill('warn', 'Connecting');
   else if (s.link === 'rejected') setPill('bad', 'Pair again');
+  else if (s.link === 'maintenance') setPill('warn', 'Maintenance');
   else setPill('bad', 'Not paired');
   const vrcFound = s.vrchat && s.vrchat.via !== 'not_found';
   setStat('st-vrchat', vrcFound ? 'ok' : 'bad', `VRChat: ${vrchatText(s.vrchat)}`);
   const recording = s.record?.phase === 'recording';
   setStat('st-share', !paired ? '' : s.sharing ? 'ok' : 'warn', `Sharing: ${!paired ? '-' : recording ? 'Paused while recording' : s.sharing ? 'On' : 'Off'}`);
   $('rejected').hidden = s.link !== 'rejected';
+  renderMaintenance(s);
   $('update').hidden = !s.update;
   $('update-dot').hidden = !s.update;
   $('version-update').hidden = !s.update;
@@ -122,12 +124,16 @@ function render() {
   $('share-title').textContent = s.sharing ? 'Stop sharing' : 'Start sharing';
   $('share-sub').textContent = s.sharing ? 'Viewers can change your avatar' : 'Nobody can change your avatar';
 
-  $('s-server').textContent = s.link === 'connected' ? 'Online' : s.link === 'connecting' ? 'Connecting' : s.link === 'rejected' ? 'Refused' : '-';
+  $('s-server').textContent = s.link === 'connected' ? 'Online' : s.link === 'connecting' ? 'Connecting' : s.link === 'rejected' ? 'Refused' : s.link === 'maintenance' ? 'Under maintenance' : '-';
   $('s-vrchat').textContent = vrchatText(s.vrchat);
   $('s-avatar').textContent = s.avatar_name || (s.avatar_id ? 'Unnamed avatar' : '-');
   $('s-avatar').title = s.avatar_id ? `${s.param_count} parameters` : '';
   $('s-avatar-id').textContent = s.avatar_id || '-';
   $('s-avatar-id').title = s.avatar_id || '';
+  const systems = (s.systems ?? []).join(', ');
+  $('systems-row').hidden = !systems;
+  $('s-systems').textContent = systems;
+  $('s-systems').title = systems;
   const sleepOn = !!integ?.sleep?.enabled;
   $('sleep-row').hidden = !sleepOn;
   $('s-sleep').textContent = !s.integrations?.oyasumi ? 'OyasumiVR not running' : s.integrations.asleep ? 'Asleep' : 'Awake';
@@ -408,6 +414,10 @@ function renderInteg() {
       i.leash.enabled && numberRow('Slack', i.leash.deadzone, 0, 90, (n, v) => { n.leash.deadzone = v; }, '%'),
       i.leash.enabled && numberRow('Run past', i.leash.run ?? 70, 1, 100, (n, v) => { n.leash.run = v; }, '%'),
       i.leash.enabled && liveRow('Status', 'live-leash')),
+    counterCard('headpat', 'Headpat counter', 'Counts headpats from a headpat sensor on your avatar. Panels with Counters on show the count.',
+      i.counters.headpat, (n) => n.counters.headpat),
+    counterCard('boop', 'Boop counter', 'Counts boops from a boop sensor on your avatar.',
+      i.counters.boop, (n) => n.counters.boop),
   );
 
   $('sleep-row').hidden = !i.sleep.enabled;
@@ -551,15 +561,41 @@ function renderAdult(i, live) {
       a.lovense.enabled && numberRow('Max level', a.lovense.max_level, 0, 100, (n, v) => { n.adult.lovense.max_level = v; }, '%'),
       a.lovense.enabled && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Toys'), el('span', { class: 'ellipsis' }, toysOf('lv:')))),
     card(
+      toggle('DG-LAB Coyote', 'Coyote 3.0 or 2.0 e-stim box over Bluetooth. Viewers set strength and play waveforms, never above your max. Max 0 hides a channel.',
+        a.coyote.enabled, (n, v) => { n.adult.coyote.enabled = v; }),
+      ...(a.coyote.enabled ? [0, 1].flatMap((c) => [
+        textRow(`Channel ${'AB'[c]} name`, a.coyote.labels[c], (n, v) => { n.adult.coyote.labels[c] = v.slice(0, 32) || 'AB'[c]; }),
+        numberRow(`Channel ${'AB'[c]} max`, a.coyote.max[c], 0, 200, (n, v) => { n.adult.coyote.max[c] = v; }, '/ 200'),
+      ]) : []),
+      a.coyote.enabled && liveRow('Status', 'live-coyote')),
+    card(
       toggle('VRC Shock Button', 'Requires the VRC Shock Button asset and osc',
         a.shock_button.enabled, (n, v) => { n.adult.shock_button.enabled = v; }),
       a.shock_button.enabled && numberRow('Gap between presses', a.shock_button.cooldown_s, 3, 600, (n, v) => { n.adult.shock_button.cooldown_s = v; }, 's'),
       a.shock_button.enabled && liveRow('Status', 'live-shock-button')),
+    counterCard('thrust', 'Thrust counter', 'Counts thrusts from SPS on your avatar, or follows a thrust counter prefab. Shown on panels with the Thrust counter widget on.',
+      a.thrust, (n) => n.adult.thrust),
     card(
       toggle('Pregnancy', 'Requires Pregnancy-OSC or an avatar with the VPS system. With VPS, your Nyamote cycle can also set Pregnancy/Fertile',
         a.pregnancy.enabled, (n, v) => { n.adult.pregnancy.enabled = v; }),
       a.pregnancy.enabled && liveRow('Status', 'live-pregnancy')),
   ];
+}
+
+/** A counter: on or off, the parameter it reads (empty: found by name), what it counted, and a reset. */
+function counterCard(kind, title, hint, cfg, at) {
+  return card(
+    toggle(title, hint, cfg.enabled, (n, v) => { at(n).enabled = v; }),
+    cfg.enabled && textRow('Parameter', cfg.param, (n, v) => { at(n).param = v.slice(0, 128); },
+      { placeholder: kind === 'thrust' ? 'Found on the avatar (or SPS)' : 'Found on the avatar' }),
+    cfg.enabled && liveRow('Counted', `live-counter-${kind}`),
+    cfg.enabled && el('div', { class: 'row' },
+      el('span', { class: 'hint' }, 'Reset sets this session and your total on Nyamote back to zero.'),
+      el('button', { class: 'small danger', onclick: async () => {
+        if (await ask('Your total on Nyamote goes back to zero too.', { title: `Reset the ${title.toLowerCase()}?`, ok: 'Reset', danger: true })) {
+          invoke('reset_counter', { kind }).catch(showIntegError);
+        }
+      } }, 'Reset')));
 }
 
 function renderLive() {
@@ -571,6 +607,11 @@ function renderLive() {
   set('live-asleep', !live.oyasumi ? 'OyasumiVR not running' : live.asleep ? 'Asleep' : 'Awake');
   set('live-leash', live.apps?.oscleash ? 'OSCLeash app is running, it walks you' : live.leashed ? 'Pulling' : 'Slack');
   set('live-shock-button', live.apps?.shock_button ? 'Running' : 'Not running');
+  const e = live.estim;
+  set('live-coyote', e ? `Connected, A ${e.strength[0] ?? 0} · B ${e.strength[1] ?? 0}${e.battery != null ? `, battery ${e.battery}%` : ''}` : 'Looking for the box (turn it on)');
+  for (const c of live.counters ?? []) {
+    set(`live-counter-${c.kind}`, c.source ? `${c.session} this session, from ${c.source}` : 'No sensor on this avatar');
+  }
   const p = live.pregnancy;
   set('live-pregnancy', p ? `${p.pregnant ? `Pregnant, ${p.progress}%` : 'Not pregnant'}${p.children ? `, ${p.children} ${p.children === 1 ? 'child' : 'children'}` : ''}`
     : live.apps?.pregnancy ? 'Pregnancy-OSC running, avatar has no parameters' : 'No Pregnancy-OSC or VPS on this avatar');
@@ -913,7 +954,10 @@ function recRow(r) {
   });
   row.append(
     el('label', { class: 'rec-box' }, box),
-    el('div', { class: 'rec-param' }, el('div', { class: 'mono', title: name }, name), el('div', { class: 'hint' }, r.seen)),
+    el('div', { class: 'rec-param' }, el('div', { class: 'mono', title: name }, name),
+      el('div', { class: 'hint' }, r.seen,
+        r.system && el('span', { class: 'badge' }, r.system),
+        r.adult && el('span', { class: 'badge adult', title: 'Looks NSFW: share it only on panels meant for NSFW' }, 'NSFW'))),
     label, kind, note);
   return row;
 }
@@ -1073,3 +1117,22 @@ $('pair-again').addEventListener('click', () => {
 });
 
 refresh().then(loadReports);
+
+// The server is under maintenance: why, the admin's words, and when it should be back.
+const MAINT_TITLES = { migration: 'The server is moving its data', restore: 'The server is restoring a backup' };
+function renderMaintenance(s) {
+  const n = s.link === 'maintenance' ? s.maintenance || {} : null;
+  $('maint').hidden = !n;
+  if (!n) return;
+  $('maint-title').textContent = MAINT_TITLES[n.reason] || 'The server is under maintenance';
+  $('maint-msg').textContent = n.message || '';
+  $('maint-msg').hidden = !n.message;
+  const bits = [];
+  if (n.since) bits.push(`Started ${clock(n.since)}`);
+  if (n.until) bits.push(n.until * 1000 > Date.now() ? `back around ${clock(n.until)}` : 'should be back any moment');
+  bits.push('Nyamote reconnects by itself; VRChat and your local settings keep working.');
+  $('maint-when').textContent = bits.join(' · ');
+}
+function clock(unix) {
+  return new Date(unix * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}

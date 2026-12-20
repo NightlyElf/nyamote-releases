@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::bridge::{Pregnancy, ShockAction, Track};
+use crate::bridge::{EstimLive, EstimStep, Pregnancy, ShockAction, Track};
 use crate::Value;
 
 pub type ControlId = i64;
@@ -50,6 +50,17 @@ pub enum ViewerMsg {
     ToyPattern { toy: String, function: u8, steps: Vec<f32>, step_ms: u16 },
     /// Press the wearer's VRC Shock Button. Needs the panel's 18+ switch.
     ShockButton,
+    /// E-stim strength for one channel, 0–200 (the box's own scale). The server caps it to the
+    /// channel's max. Needs the panel's 18+ switch.
+    EstimStrength { channel: u8, strength: u8 },
+    /// Loop a waveform on one channel: 25 ms steps of (pulse period 10–1000 ms, intensity 0–100), up
+    /// to 400. Empty stops the channel's output. Needs the panel's 18+ switch.
+    EstimWave { channel: u8, wave: Vec<EstimStep> },
+    /// Strength 0 and no waveform, on one channel or (`None`) every channel. Always allowed.
+    EstimStop {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        channel: Option<u8>,
+    },
 }
 
 /// Server → viewer.
@@ -85,10 +96,22 @@ pub enum ViewOut {
     Pregnancy { status: Option<Pregnancy> },
     /// The Shock Button was pressed and sent to the wearer. Older clients ignore it.
     ShockButtonPressed,
+    /// The e-stim box now (18+ panels only); `None` when it went away. Older clients ignore it.
+    Estim { status: Option<EstimLive> },
+    /// Headpat, boop and thrust counts. Older clients ignore it.
+    Counters { counts: Vec<CounterView> },
     NowPlaying { track: Option<Track> },
     /// Sharing stopped or the bridge went offline.
     Online { online: bool },
     Error { code: ErrorCode, message: String },
+}
+
+/// One counter as a viewer sees it: all time and since the bridge connected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CounterView {
+    pub kind: crate::prefabs::CounterKind,
+    pub total: u64,
+    pub session: u32,
 }
 
 /// How people get into a panel.
@@ -146,6 +169,9 @@ pub struct PanelView {
     /// The VRC Shock Button can be pressed (18+ panels only).
     #[serde(default)]
     pub shock_button: bool,
+    /// An e-stim box viewers may drive (18+ panels only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estim: Option<crate::bridge::Estim>,
     /// A Pregnancy-OSC status card (18+ panels only).
     #[serde(default)]
     pub pregnancy: bool,
@@ -158,6 +184,9 @@ pub struct PanelView {
     /// The wearer is awake (`false`) or asleep (`true`), per OyasumiVR; absent when not shown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asleep: Option<bool>,
+    /// Counters the panel shows (headpats, boops, and on 18+ panels thrusts); live counts come in `Counters`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub counters: Vec<crate::prefabs::CounterKind>,
     /// Owner's theme name, used unless the viewer picked their own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
@@ -270,6 +299,10 @@ pub struct LookView {
 pub struct LinkView {
     pub label: String,
     pub url: String,
+    /// The owner wants the site's icon shown before the label. The server fetches it once and serves its
+    /// own copy (`/api/link-icons/<host>`), so viewers' browsers never contact the site.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub icon: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -335,10 +368,12 @@ mod tests {
             shockers: vec![],
             toys: vec![],
             shock_button: false,
+            estim: None,
             pregnancy: false,
             preg_stages: true,
             cycle: Some(CycleView { start: 10, length: 2_419_200, now: 20 }),
             asleep: Some(true),
+            counters: vec![crate::prefabs::CounterKind::Headpat],
             theme: Some("nyamote".into()),
         });
         let json = serde_json::to_string(&p).unwrap();

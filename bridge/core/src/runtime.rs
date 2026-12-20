@@ -97,6 +97,8 @@ pub enum Command {
     RecordStart,
     RecordStop,
     RecordDiscard,
+    /// Set a counter back to zero, here and on the server.
+    ResetCounter(nyamote_protocol::prefabs::CounterKind),
     /// The wearer changed the Integrations page.
     SetIntegrations(Box<IntegrationSettings>),
     /// Tell the server sharing stopped, release everything, then end.
@@ -324,6 +326,9 @@ impl Runtime {
                     if let Some(a) = self.engine.flush() {
                         self.apply(vec![a]);
                     }
+                    if let Some(a) = self.engine.take_counts(Instant::now()) {
+                        self.apply(vec![a]);
+                    }
                 }
                 _ = probe.tick() => {
                     let actions = self.engine.on_clock((unix_ms() / 1000) as i64);
@@ -374,6 +379,7 @@ impl Runtime {
                 }
                 Action::Toy { toy, function, level } => self.running.toy(&toy, function, level),
                 Action::PressShockButton => self.press_shock_button(),
+                Action::Estim(cmd) => self.running.estim(cmd),
             }
         }
         self.publish();
@@ -403,6 +409,7 @@ impl Runtime {
             Command::RecordStart => self.engine.start_recording(unix_ms()),
             Command::RecordStop => self.engine.stop_recording(unix_ms()),
             Command::RecordDiscard => self.engine.discard_recording(),
+            Command::ResetCounter(kind) => self.engine.reset_counter(kind),
             Command::SetIntegrations(s) => {
                 self.set_integrations(*s);
                 Vec::new()
@@ -440,9 +447,16 @@ impl Runtime {
     fn link_event(&mut self, ev: LinkEvent) {
         let actions = match ev {
             LinkEvent::Connecting => {
-                let url = self.engine.status().server_url;
-                self.engine.set_link(Link::Connecting, url);
+                // Under maintenance, keep saying so while it checks again.
+                if self.engine.link() != Link::Maintenance {
+                    let url = self.engine.status().server_url;
+                    self.engine.set_link(Link::Connecting, url);
+                }
                 Vec::new()
+            }
+            LinkEvent::Maintenance(note) => {
+                self.link_tx = None;
+                self.engine.on_maintenance(note)
             }
             LinkEvent::Connected(tx) => {
                 self.link_tx = Some(tx);

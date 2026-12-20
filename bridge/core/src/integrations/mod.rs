@@ -11,6 +11,8 @@ use nyamote_protocol::bridge::{Shocker, Toy, Track, DEFAULT_COOLDOWN_MS, MAX_COO
 use serde::{Deserialize, Serialize};
 
 pub mod apps;
+pub mod coyote;
+pub mod coyote2;
 pub mod heart_rate;
 pub mod lovense;
 pub mod music;
@@ -34,7 +36,35 @@ pub struct IntegrationSettings {
     pub sleep: SleepSettings,
     pub leash: LeashSettings,
     pub xsoverlay: XsOverlaySettings,
+    pub counters: CounterSettings,
     pub adult: AdultSettings,
+}
+
+/// Headpat and boop counters, shown on panels that turn them on. The thrust counter is in `adult`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct CounterSettings {
+    pub headpat: CounterCfg,
+    pub boop: CounterCfg,
+}
+
+/// One counter: on or off, and the parameter it reads (empty: found on the avatar by name).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct CounterCfg {
+    pub enabled: bool,
+    pub param: String,
+}
+
+impl IntegrationSettings {
+    pub fn counter(&self, kind: nyamote_protocol::prefabs::CounterKind) -> &CounterCfg {
+        use nyamote_protocol::prefabs::CounterKind;
+        match kind {
+            CounterKind::Headpat => &self.counters.headpat,
+            CounterKind::Boop => &self.counters.boop,
+            CounterKind::Thrust => &self.adult.thrust,
+        }
+    }
 }
 
 /// Media detection: what plays on this PC, shown on the panels.
@@ -189,6 +219,27 @@ pub struct AdultSettings {
     pub lovense: LovenseSettings,
     pub shock_button: ShockButtonSettings,
     pub pregnancy: PregnancySettings,
+    pub coyote: CoyoteSettings,
+    /// Count thrusts (from SPS, or a thrust counter prefab).
+    pub thrust: CounterCfg,
+}
+
+/// A DG-LAB Coyote 3.0 e-stim box over Bluetooth. Viewers set strength and play waveforms, never above
+/// the wearer's max per channel.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CoyoteSettings {
+    pub enabled: bool,
+    /// The strongest strength viewers may set, per channel (A, B), 0–200. 0 hides the channel.
+    pub max: [u8; 2],
+    /// The wearer's names for the channels.
+    pub labels: [String; 2],
+}
+
+impl Default for CoyoteSettings {
+    fn default() -> Self {
+        Self { enabled: false, max: [40, 40], labels: ["A".into(), "B".into()] }
+    }
 }
 
 /// The VRC Shock Button app: viewers may press the button. The app picks the strength and length.
@@ -343,6 +394,10 @@ impl IntegrationSettings {
         self.adult.shock_button.enabled
     }
 
+    pub fn coyote_on(&self) -> bool {
+        self.adult.coyote.enabled
+    }
+
     pub fn pregnancy_on(&self) -> bool {
         self.adult.pregnancy.enabled
     }
@@ -436,6 +491,8 @@ pub enum Event {
     Toys { source: ToySource, toys: Vec<Toy> },
     /// The shockers on the wearer's OpenShock account (id, name).
     ShockersFound(Vec<(String, String)>),
+    /// The e-stim box now; `None` when it is not connected.
+    Estim(Option<nyamote_protocol::bridge::EstimLive>),
     /// Something the wearer should know (a device refused, a token is wrong).
     Problem { title: String, body: String },
 }

@@ -13,11 +13,13 @@ use nyamote_protocol::{ParamInfo, Value, PROTOCOL_VERSION};
 use serde::Serialize;
 
 mod apps;
+mod counters;
 mod integ;
 mod leash;
 mod record;
 
 pub use record::{RecordPhase, RecordView};
+pub use counters::CounterLive;
 pub use integ::LiveIntegrations;
 
 /// Safety triggers shown when the wearer named none on the dashboard.
@@ -42,6 +44,8 @@ pub enum Action {
     Toy { toy: String, function: u8, level: f32 },
     /// Press the VRC Shock Button (already checked): `_ShockButton_Pressed` true, then false.
     PressShockButton,
+    /// A command for the Coyote e-stim box, already checked and capped.
+    Estim(crate::integrations::coyote::EstimCmd),
 }
 
 /// One OSC message for VRChat.
@@ -75,6 +79,8 @@ pub enum Link {
     Connected,
     /// The server refused the token (device removed on the dashboard).
     Rejected,
+    /// The server is under maintenance; the bridge keeps checking.
+    Maintenance,
 }
 
 /// How VRChat was found.
@@ -102,6 +108,8 @@ pub struct Status {
     pub avatar_id: Option<String>,
     pub avatar_name: Option<String>,
     pub param_count: usize,
+    /// Prefabs and systems found on the avatar by their parameter names (SPS, GoGo Loco, ...).
+    pub systems: Vec<&'static str>,
     pub sharing: bool,
     pub safe_mode: bool,
     /// `Nyamote/PanelLock` is on in game.
@@ -118,6 +126,8 @@ pub struct Status {
     pub update: Option<BridgeRelease>,
     /// The Record page.
     pub record: RecordView,
+    /// Why the server is under maintenance and until when, while it is.
+    pub maintenance: Option<nyamote_protocol::bridge::MaintenanceNotice>,
 }
 
 /// Where bridge releases are published. A download link anywhere else is ignored.
@@ -191,6 +201,7 @@ pub struct Engine {
     integ: integ::Integ,
     leash: leash::Leash,
     rec: record::Recorder,
+    counters: counters::Counters,
     /// The wearer's cycle from the server: start, length (0 = off), and whether it drives VPS.
     cycle: (i64, i64, bool),
     /// The VPS fertile value last sent, for which avatar.
@@ -217,6 +228,7 @@ impl Engine {
             integ: integ::Integ::default(),
             leash: leash::Leash::default(),
             rec: record::Recorder::default(),
+            counters: counters::Counters::default(),
             cycle: (0, 0, false),
             fertile_sent: None,
             status: Status { sharing: true, safe_mode, ..Status::default() },
@@ -229,6 +241,7 @@ impl Engine {
         s.safe_mode = self.safe_mode;
         s.panel_lock = self.panel_lock;
         s.record = self.rec.view();
+        s.integrations.counters = self.counters_live();
         s.safety = (1..=self.safety_count())
             .map(|n| {
                 let name = self.safety_names.get(usize::from(n) - 1).map(|s| s.trim()).filter(|s| !s.is_empty());
@@ -240,11 +253,16 @@ impl Engine {
                 s.avatar_id = Some(a.id.clone());
                 s.avatar_name = a.name.clone();
                 s.param_count = a.params.keys().filter(|n| !self.blocked(n)).count();
+                s.systems = nyamote_protocol::prefabs::detect(a.params.keys().map(String::as_str))
+                    .iter()
+                    .map(|sys| sys.name)
+                    .collect();
             }
             None => {
                 s.avatar_id = None;
                 s.avatar_name = None;
                 s.param_count = 0;
+                s.systems.clear();
             }
         }
         s
@@ -298,6 +316,20 @@ impl Engine {
     pub fn set_link(&mut self, link: Link, server_url: Option<String>) {
         self.status.link = link;
         self.status.server_url = server_url;
+        if link != Link::Maintenance {
+            self.status.maintenance = None;
+        }
+    }
+
+    pub fn link(&self) -> Link {
+        self.status.link
+    }
+
+    /// The server turned the bridge away for maintenance.
+    pub fn on_maintenance(&mut self, note: nyamote_protocol::bridge::MaintenanceNotice) -> Vec<Action> {
+        let out = self.on_disconnected(Link::Maintenance);
+        self.status.maintenance = Some(note);
+        out
     }
 
     pub fn set_vrchat(&mut self, vrc: Vrc) {
@@ -345,6 +377,7 @@ impl Engine {
     pub fn on_connected(&mut self) -> Vec<Action> {
         self.connected = true;
         self.status.link = Link::Connected;
+        self.status.maintenance = None;
         let mut out = vec![Action::Server(self.hello())];
         // Hello carries both states; they are sent again for servers that read only these messages.
         if !self.sharing {
@@ -360,12 +393,18 @@ impl Engine {
         out.push(Action::Server(BridgeMsg::HeartRate { bpm: i.heart_rate }));
         out.push(Action::Server(BridgeMsg::Pregnancy { status: i.pregnancy }));
         out.push(Action::Server(BridgeMsg::NowPlaying { track: i.track.clone() }));
+        if i.estim.is_some() {
+            out.push(Action::Server(BridgeMsg::EstimStatus { status: i.estim.clone() }));
+        }
         out
     }
 
     pub fn on_disconnected(&mut self, link: Link) -> Vec<Action> {
         self.connected = false;
         self.status.link = link;
+        if link != Link::Maintenance {
+            self.status.maintenance = None;
+        }
         self.status.viewers.clear();
         self.status.asks.clear();
         self.status.looks.clear();
@@ -403,6 +442,7 @@ impl Engine {
         self.avatar = Some(Avatar { id, name: desc.name, params, values });
         self.pending.clear();
         self.fertile_sent = None;
+        self.refresh_counters();
         let mut out = Vec::new();
         self.server(&mut out, self.snapshot());
         self.push_apps(&mut out);
@@ -413,6 +453,7 @@ impl Engine {
         self.avatar = None;
         self.pending.clear();
         self.panel_lock = false;
+        self.refresh_counters();
         let mut out = self.drop_leash();
         self.server(&mut out, BridgeMsg::AvatarUnload);
         self.push_apps(&mut out);
@@ -441,6 +482,7 @@ impl Engine {
         if self.avatar.as_ref().map(|a| &a.id) != Some(&id) {
             self.avatar = Some(Avatar { id: id.clone(), name: None, params: BTreeMap::new(), values: BTreeMap::new() });
             self.panel_lock = false;
+            self.refresh_counters();
             let mut out = self.drop_leash();
             self.recording_avatar_changed(&mut out, &id);
             self.push_apps(&mut out);
@@ -479,6 +521,7 @@ impl Engine {
             self.rec.note(name, before, value, a.params.get(name), why_not);
         }
         self.on_app_param(name, &mut out);
+        self.count_param(name, before, value, Instant::now());
         if !is_blocked(name, &self.extra_blocklist) && !self.suppressed.contains(name) {
             self.pending.insert(name.to_owned(), value);
         }
@@ -566,6 +609,9 @@ impl Engine {
             ServerMsg::ShockButton => out.extend(self.on_shock_button(now)),
             ServerMsg::StopSharing => out.extend(self.set_sharing(false, StopReason::Dashboard)),
             ServerMsg::ToyLevel { toy, function, level } => out.extend(self.on_toy_level(toy, function, level)),
+            ServerMsg::EstimStrength { channel, strength } => out.extend(self.on_estim_strength(channel, strength)),
+            ServerMsg::EstimWave { channel, wave } => out.extend(self.on_estim_wave(channel, wave)),
+            ServerMsg::EstimStop { channel } => out.extend(self.on_estim_stop(channel)),
             ServerMsg::Notice { level, title, body } => self.notice(&mut out, level, title, body),
             ServerMsg::Ping { n } => out.push(Action::Server(BridgeMsg::Pong { n })),
             ServerMsg::Looks { list } => self.status.looks = list,

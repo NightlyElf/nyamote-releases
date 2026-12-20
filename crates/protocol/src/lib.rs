@@ -7,6 +7,7 @@ pub mod bridge;
 pub mod cycle;
 pub mod osc;
 pub mod oscquery;
+pub mod prefabs;
 pub mod rules;
 pub mod value;
 pub mod viewer;

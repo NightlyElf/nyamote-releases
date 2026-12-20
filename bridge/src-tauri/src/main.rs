@@ -330,6 +330,11 @@ fn record_discard(state: State<'_, App>) {
 }
 
 #[tauri::command]
+fn reset_counter(state: State<'_, App>, kind: nyamote_bridge::CounterKind) {
+    state.bridge.send(Command::ResetCounter(kind));
+}
+
+#[tauri::command]
 async fn record_targets(state: State<'_, App>, avatar: String) -> CmdResult<serde_json::Value> {
     let (url, token) = server_login(&state)?;
     reports::record_targets(&url, &token, &avatar).await.map_err(|e| e.to_string())
@@ -399,6 +404,7 @@ fn tray_tooltip(status: &Status) -> String {
         Link::Connecting => "connecting",
         Link::Connected => "online",
         Link::Rejected => "pair again",
+        Link::Maintenance => "server maintenance",
     };
     let sharing = if status.sharing { "sharing" } else { "stopped" };
     format!("Nyamote: {link}, {sharing}")
@@ -527,6 +533,7 @@ fn main() {
             record_start,
             record_stop,
             record_discard,
+            reset_counter,
             record_targets,
             record_add,
             open_panel,

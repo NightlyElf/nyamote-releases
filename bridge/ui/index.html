@@ -74,6 +74,15 @@
           <button id="pair-again" class="link">Pair again</button>
         </div>
 
+        <div id="maint" class="banner maint" role="status" hidden>
+          <span class="maint-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/></svg></span>
+          <span class="grow">
+            <b id="maint-title">The server is under maintenance</b>
+            <span id="maint-msg" class="maint-msg" hidden></span>
+            <span id="maint-when" class="maint-when"></span>
+          </span>
+        </div>
+
         <div id="update" class="banner update" hidden>
           <span class="grow"><b>Update available.</b> Nyamote bridge <span id="update-version">-</span> is out; you have <span id="update-current">-</span>.</span>
           <button id="update-open" class="small primary">Download</button>
@@ -88,6 +97,7 @@
             <div class="row"><span class="dim">VRChat</span><span id="s-vrchat">-</span></div>
             <div class="row"><span class="dim">Avatar</span><span id="s-avatar" class="ellipsis">-</span></div>
             <div class="row"><span class="dim">Avatar ID</span><span id="s-avatar-id" class="ellipsis mono">-</span></div>
+            <div class="row" id="systems-row" hidden><span class="dim">Systems</span><span id="s-systems" class="ellipsis">-</span></div>
             <div class="row" id="sleep-row" hidden><span class="dim">Sleep</span><span id="s-sleep">-</span></div>
             <div class="row"><span class="dim">Viewers</span><span id="s-viewers">0</span></div>
             <div class="row" id="lock-row" hidden><span class="dim">Panel lock</span><span class="warn">On in game</span></div>

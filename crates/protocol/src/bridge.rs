@@ -4,9 +4,24 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::prefabs::CounterKind;
 use crate::{ParamInfo, Value};
 
 pub type ViewerId = u64;
+
+/// The server is under maintenance: the body of the 503 a bridge gets when it connects, and of the
+/// public `/status`. Every field may be missing (older servers send plain text).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MaintenanceNotice {
+    /// "manual", "migration" or "restore".
+    pub reason: Option<String>,
+    /// A few words from the admin.
+    pub message: Option<String>,
+    /// When it started and when it should end (unix seconds).
+    pub since: Option<i64>,
+    pub until: Option<i64>,
+}
 
 /// Bridge → server.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -59,6 +74,21 @@ pub enum BridgeMsg {
     /// Safety mode in the bridge: while on, toys, shockers and the Shock Button are stopped.
     SafeMode { on: bool },
     Pong { n: u64 },
+    /// The e-stim box now: actual strength per channel, battery, what plays. `None` when it went
+    /// away. Sent when it changes. Older servers ignore it.
+    EstimStatus { status: Option<EstimLive> },
+    /// Headpats, boops and thrusts counted since the last message (only kinds above zero). Older
+    /// servers ignore it.
+    Counted { counts: Vec<Count> },
+    /// The wearer reset a counter to zero from the bridge window.
+    CounterReset { kind: CounterKind },
+}
+
+/// How many of one kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Count {
+    pub kind: CounterKind,
+    pub n: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,6 +125,53 @@ pub struct IntegrationState {
     /// leave it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asleep: Option<bool>,
+    /// A connected e-stim box (DG-LAB Coyote) the wearer lets viewers drive. Older bridges leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estim: Option<Estim>,
+    /// Counters running on the bridge (the wearer switched them on). Older bridges leave it out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub counters: Vec<CounterKind>,
+}
+
+/// One time slice of an e-stim waveform lasts this long.
+pub const ESTIM_STEP_MS: u16 = 25;
+/// The longest waveform: 400 slices, 10 seconds. It loops.
+pub const MAX_ESTIM_STEPS: usize = 400;
+/// The device's own strength scale: 0–200 per channel.
+pub const ESTIM_MAX_STRENGTH: u8 = 200;
+/// Waveform frequency, as the pulse period in ms (DG-LAB's 10–1000 scale).
+pub const ESTIM_FREQ: (u16, u16) = (10, 1000);
+
+/// An e-stim box with its channels, as the wearer allows them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Estim {
+    /// The model, e.g. "DG-LAB Coyote 3.0".
+    pub name: String,
+    pub channels: Vec<EstimChannel>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EstimChannel {
+    /// The wearer's name for it ("A", "Thighs" …).
+    pub label: String,
+    /// The strongest strength viewers may set, 0–200; 0 hides the channel.
+    pub max: u8,
+}
+
+/// One 25 ms slice of a waveform: pulse period in ms (10–1000) and pulse intensity 0–100.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EstimStep(pub u16, pub u8);
+
+/// What the e-stim box does now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct EstimLive {
+    /// Actual strength per channel, as the box reports it (0–200).
+    pub strength: Vec<u8>,
+    /// A waveform plays on the channel.
+    pub playing: Vec<bool>,
+    /// 0–100, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battery: Option<u8>,
 }
 
 /// Pregnancy-OSC status, read from the avatar's parameters.
@@ -148,7 +225,8 @@ fn default_duration_step_ms() -> u16 {
 pub struct Toy {
     pub id: String,
     pub name: String,
-    /// One slider per function, e.g. "Vibrate", "Rotate".
+    /// One slider per function, e.g. "Vibrate", "Rotate". "Stroke" (strokers) is the stroking
+    /// speed: the bridge moves the toy up and down, faster as the level rises.
     pub functions: Vec<String>,
 }
 
@@ -214,6 +292,15 @@ pub enum ServerMsg {
     ShockButton,
     /// Toy function level 0..1. The bridge zeroes everything when sharing stops.
     ToyLevel { toy: String, function: u8, level: f32 },
+    /// E-stim strength for one channel, 0–200, already capped to the channel's max. Older bridges ignore it.
+    EstimStrength { channel: u8, strength: u8 },
+    /// Loop this waveform on one channel (each step 25 ms); empty stops the channel's output.
+    EstimWave { channel: u8, wave: Vec<EstimStep> },
+    /// Strength 0 and no waveform, on one channel or (`None`) both.
+    EstimStop {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        channel: Option<u8>,
+    },
     /// Stop sharing, as if the wearer pressed stop in the bridge (from the dashboard or the app).
     /// The bridge answers with `sharing { on: false, reason: dashboard }`. Older bridges ignore it.
     StopSharing,

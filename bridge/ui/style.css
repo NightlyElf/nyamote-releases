@@ -135,6 +135,11 @@ button.small { padding: 4px 9px; font-size: 12px; }
 
 .banner { padding: 10px 14px; border: 1px solid var(--danger); border-radius: 8px; background: var(--s1); }
 .banner.update { display: flex; align-items: center; gap: 12px; border-color: var(--accent); }
+.banner.maint { display: flex; align-items: flex-start; gap: 12px; border-color: var(--warn); }
+.banner.maint .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.maint-icon { width: 32px; height: 32px; flex: none; border-radius: 8px; display: grid; place-items: center; color: var(--warn); background: var(--s2); }
+.maint-msg { color: var(--text); }
+.maint-when { color: var(--dim); font-size: 12px; }
 
 .switch { flex-direction: row; font-size: 14px; color: var(--text); cursor: pointer; position: relative; }
 .switch input { position: absolute; opacity: 0; pointer-events: none; }
@@ -278,3 +283,5 @@ button.danger.solid { background: var(--danger); border-color: var(--danger); co
 @media (max-width: 720px) { .rec-target { grid-template-columns: 1fr; } }
 .rec-target input[type="text"], .rec-target select { padding: 8px 10px; font-size: 13px; line-height: 1.4; }
 .tabs button.on .rec-dot { box-shadow: 0 0 0 2px var(--on-accent); }
+.badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 10px; line-height: 16px; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text); }
+.badge.adult { background: color-mix(in srgb, #e0587a 24%, transparent); }

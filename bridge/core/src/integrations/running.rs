@@ -3,9 +3,10 @@
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use super::coyote::EstimCmd;
 use super::openshock::ShockCmd;
 use super::toys::ToyCmd;
-use super::{apps, heart_rate, lovense, music, openshock, oyasumi, pishock, procs, pulsoid, toys, xsoverlay, Event, HrSource, IntegrationSettings, ToySource};
+use super::{apps, coyote, heart_rate, lovense, music, openshock, oyasumi, pishock, procs, pulsoid, toys, xsoverlay, Event, HrSource, IntegrationSettings, ToySource};
 use crate::engine::UiEvent;
 
 /// A task that ends when its sender is dropped (so it can stop its devices first).
@@ -36,12 +37,13 @@ pub struct Running {
     pishock: Option<Feed<ShockCmd, (pishock::Account, std::collections::BTreeMap<String, String>)>>,
     intiface: Option<Feed<ToyCmd, String>>,
     lovense: Option<Feed<ToyCmd, String>>,
+    coyote: Option<Feed<EstimCmd, ()>>,
     xs: Option<xsoverlay::Notifier>,
 }
 
 impl Running {
     pub fn new(events: mpsc::UnboundedSender<Event>) -> Self {
-        Self { events, apps: None, sleep: None, music: None, heart: None, shock: None, pishock: None, intiface: None, lovense: None, xs: None }
+        Self { events, apps: None, sleep: None, music: None, heart: None, shock: None, pishock: None, intiface: None, lovense: None, coyote: None, xs: None }
     }
 
     /// Start what was turned on, stop what was turned off, restart what changed.
@@ -141,6 +143,21 @@ impl Running {
             });
         }
 
+        let want = s.coyote_on().then_some(());
+        if self.coyote.as_ref().map(|f| &f.key) != want.as_ref() {
+            if self.coyote.take().is_some() {
+                let _ = self.events.send(Event::Estim(None));
+            }
+            self.coyote = want.map(|key| {
+                let (tx, rx) = mpsc::unbounded_channel();
+                tokio::spawn(coyote::run(rx, self.events.clone()));
+                Feed { key, tx }
+            });
+        }
+        if let Some(f) = &self.coyote {
+            let _ = f.tx.send(EstimCmd::Limits(s.adult.coyote.max));
+        }
+
         if s.xsoverlay.enabled != self.xs.is_some() {
             self.xs = if s.xsoverlay.enabled {
                 xsoverlay::Notifier::new().map_err(|e| tracing::warn!("XSOverlay: {e}")).ok()
@@ -165,6 +182,12 @@ impl Running {
         };
         if let Some(f) = feed {
             let _ = f.tx.send(ToyCmd { toy: id.to_string(), function, level });
+        }
+    }
+
+    pub fn estim(&self, cmd: EstimCmd) {
+        if let Some(f) = &self.coyote {
+            let _ = f.tx.send(cmd);
         }
     }
 

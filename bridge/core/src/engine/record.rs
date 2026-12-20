@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use nyamote_protocol::prefabs::{self, Role, PHYSBONE_SUFFIXES};
 use nyamote_protocol::rules::{glob_match, is_reserved, DEFAULT_BLOCKLIST};
 use nyamote_protocol::bridge::{NoticeLevel, StopReason};
 use nyamote_protocol::{ParamInfo, ParamKind, Value};
@@ -17,8 +18,6 @@ const MAX_VALUES: usize = 64;
 const MAX_LEFT_OUT: usize = 40;
 /// An int that went through more values than this is probably driven by the avatar, not a menu.
 const MAX_INT_VALUES: usize = 12;
-/// Physbone parameters, `<name>_<suffix>`: they move on their own.
-const PHYSBONE_SUFFIXES: &[&str] = &["_IsGrabbed", "_IsPosed", "_Angle", "_Stretch", "_Squish"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -59,6 +58,10 @@ pub struct Suggestion {
     pub values: Vec<i32>,
     /// Ticked to add, at first.
     pub include: bool,
+    /// The prefab or system the parameter belongs to, when known by its name (e.g. "OSCLeash").
+    pub system: Option<&'static str>,
+    /// The name or its system looks 18+.
+    pub adult: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -132,6 +135,13 @@ fn left_out_reason(name: &str, info: Option<&ParamInfo>) -> Option<&'static str>
     if is_reserved(name) {
         return Some("Belongs to Nyamote or an integration");
     }
+    match prefabs::system_of(name).map(|s| s.role) {
+        Some(Role::Internal) => return Some("Run by its own system (SPS, GoGo Loco, face tracking and others)"),
+        Some(Role::Counter(_)) if !PHYSBONE_SUFFIXES.iter().any(|s| name.ends_with(s)) => {
+            return Some("Sensors Nyamote can count (headpats, boops, thrusts)")
+        }
+        _ => {}
+    }
     if let Some(p) = DEFAULT_BLOCKLIST.iter().find(|p| glob_match(p, name)) {
         return Some(if p.contains('*') { "Face tracking, locomotion and other systems" } else { "Set by VRChat itself" });
     }
@@ -163,6 +173,8 @@ fn one(name: &str, s: &Seen) -> Suggestion {
         kinds: vec!["toggle", "button"],
         values: Vec::new(),
         include: true,
+        system: prefabs::system_of(name).map(|s| s.name),
+        adult: prefabs::is_adult(name),
     };
     match s.kind {
         ParamKind::Bool => {

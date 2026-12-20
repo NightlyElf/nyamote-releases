@@ -51,6 +51,11 @@ pub const DEFAULT_BLOCKLIST: &[&str] = &[
     "Go/*",
     // VRCFury Parameter Compressor internals.
     "VF*_Sync*",
+    // SPS (VRCFury) and legacy TPS contacts: sensors, and private. Nyamote's thrust counter reads them on
+    // the bridge; they never go to the server.
+    "OGB/*",
+    "VFH/Zone/*",
+    "TPS_Internal/*",
     // VRChat built-ins (read-only, or only meaningful to VRChat).
     "IsLocal",
     "Viseme",

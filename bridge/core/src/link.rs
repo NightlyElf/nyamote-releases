@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use nyamote_protocol::bridge::{BridgeMsg, ServerMsg};
+use nyamote_protocol::bridge::{BridgeMsg, MaintenanceNotice, ServerMsg};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::{HeaderValue, StatusCode};
@@ -16,6 +16,7 @@ use crate::pair::ws_url;
 const SILENCE: Duration = Duration::from_secs(70);
 const MIN_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
+const MAINT_RETRY: Duration = Duration::from_secs(10);
 
 #[derive(Debug)]
 pub enum LinkEvent {
@@ -24,6 +25,8 @@ pub enum LinkEvent {
     Connected(mpsc::UnboundedSender<BridgeMsg>),
     Msg(ServerMsg),
     Disconnected { error: String },
+    /// The server is under maintenance; the link keeps trying.
+    Maintenance(MaintenanceNotice),
     /// The token was refused (the device was removed). The link stops trying.
     Rejected,
 }
@@ -47,6 +50,14 @@ pub async fn run(server: String, token: String, events: mpsc::UnboundedSender<Li
                 let _ = events.send(LinkEvent::Rejected);
                 return;
             }
+            Err(Failure::Maintenance(note)) => {
+                tracing::info!("server link: under maintenance");
+                if events.send(LinkEvent::Maintenance(note)).is_err() {
+                    return;
+                }
+                // Check about every 20 s until it is back.
+                backoff = MAINT_RETRY;
+            }
             Err(Failure::Other(e)) => {
                 tracing::info!("server link: {e}");
                 if events.send(LinkEvent::Disconnected { error: e }).is_err() {
@@ -63,7 +74,13 @@ pub async fn run(server: String, token: String, events: mpsc::UnboundedSender<Li
 
 enum Failure {
     Rejected,
+    Maintenance(MaintenanceNotice),
     Other(String),
+}
+
+/// The notice in a 503's body; older servers send plain text, which gives an empty notice.
+fn maintenance_notice(body: Option<&[u8]>) -> MaintenanceNotice {
+    body.and_then(|b| serde_json::from_slice(b).ok()).unwrap_or_default()
 }
 
 /// One connection. `Ok` means it was up and then closed.
@@ -80,6 +97,9 @@ async fn session(
     let (ws, _) = match connect.await {
         Err(_) => return Err(Failure::Other("timed out".into())),
         Ok(Err(WsError::Http(res))) if res.status() == StatusCode::UNAUTHORIZED => return Err(Failure::Rejected),
+        Ok(Err(WsError::Http(res))) if res.status() == StatusCode::SERVICE_UNAVAILABLE => {
+            return Err(Failure::Maintenance(maintenance_notice(res.body().as_deref())))
+        }
         Ok(Err(e)) => return Err(Failure::Other(e.to_string())),
         Ok(Ok(c)) => c,
     };
@@ -120,4 +140,19 @@ async fn session(
     };
     let _ = sink.close().await;
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_maintenance_notice() {
+        let n = maintenance_notice(Some(br#"{"reason":"manual","message":"New disks","since":5,"until":99}"#));
+        assert_eq!(n.message.as_deref(), Some("New disks"));
+        assert_eq!(n.until, Some(99));
+        // Plain text from an older server, or no body.
+        assert_eq!(maintenance_notice(Some(b"Nyamote is under maintenance.")), MaintenanceNotice::default());
+        assert_eq!(maintenance_notice(None), MaintenanceNotice::default());
+    }
 }

@@ -93,6 +93,8 @@ pub enum Command {
     /// Read the avatar again.
     Refetch,
     DismissNotices,
+    /// The account's noisy parameter names, as the server listed them.
+    AccountBlocked(Vec<String>),
     /// The Record page: start, stop (keep the list) or throw it away.
     RecordStart,
     RecordStop,
@@ -404,6 +406,10 @@ impl Runtime {
             }
             Command::DismissNotices => {
                 self.engine.dismiss_notices();
+                Vec::new()
+            }
+            Command::AccountBlocked(names) => {
+                self.engine.set_account_blocked(names);
                 Vec::new()
             }
             Command::RecordStart => self.engine.start_recording(unix_ms()),

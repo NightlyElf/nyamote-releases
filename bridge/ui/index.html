@@ -12,32 +12,31 @@
   <aside class="side">
     <div class="brand"><img src="logo.svg" alt="" width="24" height="24"><span>Nyamote</span><span class="tag">Bridge</span></div>
 
-    <div class="sec">Status</div>
-    <div class="uptime"><span class="dim">Uptime</span><span id="uptime" class="mono">00:00:00</span></div>
-    <div id="pill" class="stat"><span class="dot"></span><span id="pill-text">Starting</span></div>
-    <div id="st-vrchat" class="stat"><span class="dot"></span><span id="st-vrchat-text">VRChat: -</span></div>
-    <div id="st-share" class="stat"><span class="dot"></span><span id="st-share-text">Sharing: -</span></div>
+    <div class="status-box" aria-label="Status">
+      <div id="pill" class="stat"><span class="dot"></span><span class="k">Server</span><span id="pill-text" class="v">Starting</span></div>
+      <div id="st-vrchat" class="stat"><span class="dot"></span><span class="k">VRChat</span><span id="st-vrchat-text" class="v">-</span></div>
+      <div id="st-share" class="stat"><span class="dot"></span><span class="k">Sharing</span><span id="st-share-text" class="v">-</span></div>
+    </div>
 
     <button id="share" class="share" hidden>
       <span id="share-title">Stop sharing</span>
       <span id="share-sub" class="sub">Viewers can change your avatar</span>
     </button>
 
-    <nav id="tabs" class="tabs" hidden>
-      <div class="sec">Pages</div>
+    <nav id="tabs" class="tabs" aria-label="Pages" hidden>
       <button data-tab="home" class="on">Home</button>
       <button data-tab="viewers">Viewers <span id="viewer-count" class="count" hidden></span></button>
       <button data-tab="record">Record <span id="rec-dot" class="rec-dot" title="Recording" hidden></span></button>
-      <button data-tab="integrations">Integrations</button>
-      <button data-tab="console">Console</button>
-      <button data-tab="reports">Bug reports <span id="report-count" class="count" hidden></span></button>
+      <button data-tab="integrations">Integrations <span id="integ-count" class="count warn" title="Need attention" hidden></span></button>
+      <button data-tab="help">Help <span id="report-count" class="count" title="New replies" hidden></span></button>
       <button data-tab="settings">Settings <span id="update-dot" class="count" title="Update available" hidden>1</span></button>
     </nav>
 
     <div class="side-foot">
-      <span id="side-user" class="who" hidden><b id="side-user-name">-</b></span>
+      <div class="who-row"><b id="side-user-name" class="who" hidden>-</b><span id="side-version" class="mono dim">-</span></div>
+      <button id="side-update" class="link side-update" hidden><span class="dot"></span><span id="side-update-text">Update available</span></button>
+      <p class="copy dim">© 2026 Elfie. All rights reserved.</p>
     </div>
-    <p class="copy dim">© 2026 Elfie. All rights reserved.</p>
   </aside>
 
   <div class="pane">
@@ -64,10 +63,14 @@
 
     <main id="main-view" hidden>
       <section id="tab-home" class="view">
-        <header class="page-h">
-          <h1>Home</h1>
-          <p>Your avatar, your viewers and what they can do right now.</p>
-        </header>
+        <section id="sharebar" class="card sharebar">
+          <span class="dot big"></span>
+          <div class="grow">
+            <div id="hb-title" class="hb-title">-</div>
+            <div id="hb-sub" class="dim">-</div>
+          </div>
+          <span class="mono dim">Up <span id="uptime">00:00:00</span></span>
+        </section>
 
         <div id="rejected" class="banner error" hidden>
           The server no longer knows this PC. It was probably removed on the dashboard.
@@ -83,45 +86,47 @@
           </span>
         </div>
 
-        <div id="update" class="banner update" hidden>
-          <span class="grow"><b>Update available.</b> Nyamote bridge <span id="update-version">-</span> is out; you have <span id="update-current">-</span>.</span>
-          <button id="update-open" class="small primary">Download</button>
-        </div>
+        <div id="asks" class="asks"></div>
 
-        <div id="asks"></div>
-
-        <div class="grid">
-          <div class="card rows">
-            <div class="card-h">Session</div>
-            <div class="row"><span class="dim">Server</span><span id="s-server">-</span></div>
-            <div class="row"><span class="dim">VRChat</span><span id="s-vrchat">-</span></div>
-            <div class="row"><span class="dim">Avatar</span><span id="s-avatar" class="ellipsis">-</span></div>
-            <div class="row"><span class="dim">Avatar ID</span><span id="s-avatar-id" class="ellipsis mono">-</span></div>
-            <div class="row" id="systems-row" hidden><span class="dim">Systems</span><span id="s-systems" class="ellipsis">-</span></div>
-            <div class="row" id="sleep-row" hidden><span class="dim">Sleep</span><span id="s-sleep">-</span></div>
-            <div class="row"><span class="dim">Viewers</span><span id="s-viewers">0</span></div>
+        <div class="grid2">
+          <section class="card pad">
+            <div class="ch"><span>Avatar</span><button id="refetch-home" class="link">Read again</button></div>
+            <div id="s-avatar" class="av-name">-</div>
+            <div class="av-id"><span id="s-avatar-id" class="mono dim ellipsis">-</span><button id="copy-id" class="link" hidden>Copy</button></div>
+            <div id="s-systems" class="chips"></div>
+            <div class="row"><span class="dim">Parameters</span><span id="s-params">-</span></div>
             <div class="row" id="lock-row" hidden><span class="dim">Panel lock</span><span class="warn">On in game</span></div>
-          </div>
+            <div class="row" id="sleep-row" hidden><span class="dim">Sleep</span><span id="s-sleep">-</span></div>
+            <div class="row"><span class="dim">Blocked parameters</span><button id="s-blocked" class="link">-</button></div>
+          </section>
 
-          <div class="card rows">
-            <div class="card-h">Safety</div>
-            <label class="row switch">
-              <span>Safety mode<span class="hint">Stops toys, shockers and the Shock Button.</span></span>
+          <section class="card pad">
+            <div class="ch"><span>Safety</span><span class="hint">Same as your Expression Menu</span></div>
+            <label class="row switch first">
+              <span><b>Safety mode</b><span class="hint">Stops toys, shockers and the Shock Button.</span></span>
               <input id="safe" type="checkbox"><span class="knob"></span>
             </label>
-            <div id="safety-locks" class="rows"></div>
-          </div>
+            <div id="safety-locks"></div>
+          </section>
+
+          <section class="card pad">
+            <div class="ch"><span>On your panels <span id="home-viewer-n" class="dim normal"></span></span><button id="all-viewers" class="link">All viewers</button></div>
+            <p id="home-viewers-empty" class="empty-s">Nobody is on your panels right now.</p>
+            <ul id="home-viewers" class="list plain"></ul>
+          </section>
+
+          <section class="card pad">
+            <div class="ch"><span>Presets</span><span id="looks-for" class="hint"></span></div>
+            <p id="looks-empty" class="empty-s">No presets for this avatar. Make them in the dashboard's editor.</p>
+            <div id="looks" class="presets"></div>
+          </section>
         </div>
 
-        <div id="looks-card" class="card" hidden>
-          <div class="card-h">Presets</div>
-          <ul id="looks" class="list"></ul>
-        </div>
-
-        <div id="notices-card" class="card" hidden>
-          <div class="card-h row"><span>Messages</span><button id="dismiss" class="link">Clear</button></div>
-          <ul id="notices" class="list"></ul>
-        </div>
+        <section id="notices-card" class="card pad">
+          <div class="ch"><span>Recent</span><span class="acts"><button id="dismiss" class="link">Clear</button><button id="open-console" class="link">Open console</button></span></div>
+          <p id="notices-empty" class="empty-s">Nothing yet.</p>
+          <ul id="notices" class="list plain"></ul>
+        </section>
       </section>
 
       <section id="tab-viewers" class="view" hidden>
@@ -129,11 +134,12 @@
           <h1>Viewers</h1>
           <p>People on your panels right now. Kick sends them out; Block keeps them out.</p>
         </header>
-        <div class="card">
-          <div class="card-h">On your panels</div>
-          <p id="viewers-empty" class="empty">Nobody is on your panels right now.</p>
-          <ul id="viewers" class="list"></ul>
-        </div>
+        <section class="card pad">
+          <div class="ch"><span>On your panels <span id="viewers-n" class="dim normal"></span></span></div>
+          <div id="viewers-head" class="vrow head"><span>Name</span><span>Panel</span><span>Joined</span><span></span></div>
+          <p id="viewers-empty" class="empty-s">Nobody is on your panels right now.</p>
+          <ul id="viewers" class="list plain"></ul>
+        </section>
       </section>
 
       <section id="tab-record" class="view" hidden>
@@ -224,132 +230,141 @@
         </div>
       </section>
 
-      <section id="tab-integrations" class="view" hidden>
+      <section id="tab-integrations" class="view wide" hidden>
         <header class="page-h">
           <h1>Integrations</h1>
-          <p>Various supported integrations. Everything here is off until you turn it on</p>
+          <p>Everything here is off until you turn it on. Pick one to set it up.</p>
         </header>
+        <div id="integ-filters" class="filters" role="group" aria-label="Show"></div>
         <p id="integ-error" class="error" hidden></p>
-        <div id="integ" class="integ"></div>
-        <h2 class="sec-h">NSFW</h2>
-        <div id="adult" class="integ"></div>
-      </section>
-
-      <section id="tab-console" class="view" hidden>
-        <header class="page-h">
-          <h1>Console</h1>
-          <p>Messages between this PC and the server, newest at the bottom.</p>
-        </header>
-        <div class="card">
-          <div class="card-h row"><span>Traffic <span class="hint">↑ sent to the server · ↓ from the server</span></span>
-            <span class="num"><label class="check"><input id="console-follow" type="checkbox" checked> Follow</label><button id="console-clear" class="link">Clear</button></span></div>
-          <p id="console-empty" class="empty">Nothing yet.</p>
-          <ol id="console" class="console mono"></ol>
+        <div class="integ-wrap">
+          <div class="integ-list">
+            <div id="integ-tiles" class="tiles"></div>
+            <h2 id="adult-h" class="sec-h">NSFW</h2>
+            <div id="adult-tiles" class="tiles"></div>
+            <p id="integ-none" class="empty-s" hidden>Nothing matches this filter.</p>
+          </div>
+          <aside id="integ-detail" class="integ-detail" aria-live="polite"></aside>
         </div>
       </section>
 
-      <section id="tab-reports" class="view" hidden>
+      <section id="tab-help" class="view wide" hidden>
         <header class="page-h">
-          <h1>Bug reports</h1>
-          <p>Tell the Nyamote team what went wrong, then follow the answer here.</p>
+          <h1>Help</h1>
+          <p>Tell the Nyamote team what went wrong, see what this PC and the server said to each other, and which parameters aren't shared.</p>
         </header>
 
-        <div id="report-list-view" class="reports">
-          <form id="report-form" class="card">
-            <div class="card-h">Report a problem</div>
-            <div class="stack">
-              <label>Title
-                <input id="report-title" type="text" maxlength="120" autocomplete="off" placeholder="The radial for Ears stops at 50" required>
-              </label>
-              <label>What happened
-                <textarea id="report-body" rows="5" maxlength="5000" placeholder="What you did, what you expected and what happened instead." required></textarea>
-              </label>
-              <p class="hint">Sent with it: your username, this PC's name, the bridge version and your system (for example windows x86_64). Never paste sensitive infos.</p>
-              <p id="report-error" class="error" hidden></p>
-              <button id="report-send" class="primary" type="submit">Send report</button>
-            </div>
-          </form>
+        <div class="grid2 top">
+          <div id="report-list-view" class="reports">
+            <form id="report-form" class="card">
+              <div class="card-h">Report a problem</div>
+              <div class="stack">
+                <label>Title
+                  <input id="report-title" type="text" maxlength="120" autocomplete="off" placeholder="The radial for Ears stops at 50" required>
+                </label>
+                <label>What happened
+                  <textarea id="report-body" rows="5" maxlength="5000" placeholder="What you did, what you expected and what happened instead." required></textarea>
+                </label>
+                <p class="hint">Sent with it: your username, this PC's name, the bridge version and your system (for example windows x86_64). Never paste sensitive info.</p>
+                <p id="report-error" class="error" hidden></p>
+                <button id="report-send" class="primary" type="submit">Send report</button>
+              </div>
+            </form>
 
-          <div class="card">
-            <div class="card-h row"><span>Your reports</span><button id="reports-reload" class="link">Refresh</button></div>
-            <p id="reports-empty" class="empty">You haven't filed any reports.</p>
-            <p id="reports-error" class="error empty" hidden></p>
-            <ul id="reports" class="list reports-list"></ul>
+            <div class="card">
+              <div class="card-h row"><span>Your reports</span><button id="reports-reload" class="link">Refresh</button></div>
+              <p id="reports-empty" class="empty">You haven't filed any reports.</p>
+              <p id="reports-error" class="error empty" hidden></p>
+              <ul id="reports" class="list reports-list"></ul>
+            </div>
           </div>
 
-          <div class="card">
-            <div class="card-h">Blocked parameters</div>
-            <p class="hint">These kept changing all the time, so the server stopped. If one has been wrongly flagged, ask the team to review it.</p>
-            <p id="blocked-empty" class="empty">Nothing is blocked.</p>
-            <p id="blocked-error" class="error empty" hidden></p>
-            <ul id="blocked" class="list reports-list"></ul>
+          <div id="report-view" class="reports" hidden>
+            <div><button id="report-back" class="link">← All reports</button></div>
+            <div class="card">
+              <div class="card-h row"><span id="rv-title" class="grow">-</span><span id="rv-status" class="status">-</span></div>
+              <div class="stack">
+                <p id="rv-meta" class="hint">-</p>
+                <p id="rv-body" class="msg-body"></p>
+              </div>
+            </div>
+            <ul id="rv-messages" class="thread"></ul>
+            <form id="reply-form" class="card">
+              <div class="stack">
+                <label>Reply
+                  <textarea id="reply-body" rows="3" maxlength="5000" placeholder="Add details or answer the team." required></textarea>
+                </label>
+                <p id="reply-error" class="error" hidden></p>
+                <button id="reply-send" class="primary" type="submit">Send reply</button>
+              </div>
+            </form>
+            <p id="rv-closed" class="hint" hidden>This report is closed. If the problem comes back, file a new one.</p>
+          </div>
+
+          <div class="card console-card">
+            <div class="card-h row"><span>Console <span class="hint inline">↑ sent · ↓ received</span></span>
+              <span class="num"><label class="check"><input id="console-follow" type="checkbox" checked> Follow</label><button id="console-clear" class="link">Clear</button></span></div>
+            <p id="console-empty" class="empty">Nothing yet.</p>
+            <ol id="console" class="console mono"></ol>
+            <p class="hint console-note">Messages between this PC and the server, newest at the bottom. The last 500 stay while the bridge runs; pings are left out.</p>
           </div>
         </div>
 
-        <div id="report-view" class="reports" hidden>
-          <div><button id="report-back" class="link">← All reports</button></div>
-          <div class="card">
-            <div class="card-h row"><span id="rv-title" class="grow">-</span><span id="rv-status" class="status">-</span></div>
-            <div class="stack">
-              <p id="rv-meta" class="hint">-</p>
-              <p id="rv-body" class="msg-body"></p>
-            </div>
-          </div>
-          <ul id="rv-messages" class="thread"></ul>
-          <form id="reply-form" class="card">
-            <div class="stack">
-              <label>Reply
-                <textarea id="reply-body" rows="3" maxlength="5000" placeholder="Add details or answer the team." required></textarea>
-              </label>
-              <p id="reply-error" class="error" hidden></p>
-              <button id="reply-send" class="primary" type="submit">Send reply</button>
-            </div>
-          </form>
-          <p id="rv-closed" class="hint" hidden>This report is closed. If the problem comes back, file a new one.</p>
-        </div>
+        <section id="blocked-card" class="card pad">
+          <div class="ch"><span>Blocked parameters <span id="blocked-n" class="dim normal"></span></span><button id="blocked-reload" class="link">Refresh</button></div>
+          <p class="hint">Parameters on the avatar you're wearing that are never sent to the server, and why. If the server stopped one by mistake, ask the team to review it.</p>
+          <p id="blocked-empty" class="empty-s">Nothing on this avatar is blocked.</p>
+          <p id="blocked-error" class="error" hidden></p>
+          <div id="blocked"></div>
+        </section>
       </section>
 
       <section id="tab-settings" class="view" hidden>
         <header class="page-h">
           <h1>Settings</h1>
-          <p>This PC, its connection and how it starts.</p>
+          <p>This PC, its connection, how it starts and how it looks.</p>
         </header>
-        <div class="grid">
+        <div id="update" class="banner update" hidden>
+          <span class="dot warn-dot"></span>
+          <span class="grow"><b>Nyamote bridge <span id="update-version">-</span> is out.</b> <span class="dim">You have <span id="update-current">-</span>.</span></span>
+          <button id="update-open" class="primary">Download</button>
+        </div>
+        <div class="grid2">
           <div class="card rows">
             <div class="card-h">Device</div>
             <div class="row"><span class="dim">Account</span><span id="set-user">-</span></div>
             <div class="row"><span class="dim">Device</span><span id="set-device">-</span></div>
             <div class="row"><span class="dim">Server</span><span id="set-server" class="ellipsis">-</span></div>
-            <div class="row"><button id="unpair" class="danger">Unpair this PC</button></div>
+            <div class="row"><span></span><button id="unpair" class="danger">Unpair this PC</button></div>
           </div>
           <div class="card rows">
             <div class="card-h">VRChat</div>
             <div class="row"><span class="dim">OSC in</span><span id="set-osc" class="mono">-</span></div>
             <div class="row"><span class="dim">OSCQuery</span><span id="set-query" class="mono">-</span></div>
             <div class="row"><span class="dim">Service</span><span id="set-service" class="mono">-</span></div>
-            <div class="row"><button id="refetch">Read avatar</button></div>
+            <div class="row"><span></span><button id="refetch">Read avatar</button></div>
+          </div>
+          <div class="card rows">
+            <div class="card-h">Startup</div>
+            <label class="row switch">
+              <span><span id="autostart-label">Start with Windows</span><span class="hint">Opens when you sign in.</span></span>
+              <input id="autostart" type="checkbox"><span class="knob"></span>
+            </label>
+            <label class="row switch">
+              <span>Start in tray<span class="hint">Starts hidden. Open it from the tray icon.</span></span>
+              <input id="start-in-tray" type="checkbox"><span class="knob"></span>
+            </label>
+            <label class="row switch">
+              <span>Keep in tray<span class="hint">Closing the window keeps Nyamote running in the tray.</span></span>
+              <input id="quit-on-close" type="checkbox"><span class="knob"></span>
+            </label>
+          </div>
+          <div class="card">
+            <div class="card-h">Look<span class="hint">Colours for this window. The dashboard keeps its own.</span></div>
+            <div id="themes" class="themes"></div>
           </div>
         </div>
-        <div class="card rows">
-          <div class="card-h">Startup</div>
-          <label class="row switch">
-            <span><span id="autostart-label">Start with Windows</span><span class="hint">Opens when windows starts.</span></span>
-            <input id="autostart" type="checkbox"><span class="knob"></span>
-          </label>
-          <label class="row switch">
-            <span>Start in tray<span class="hint">Starts hidden. Open it from the tray icon.</span></span>
-            <input id="start-in-tray" type="checkbox"><span class="knob"></span>
-          </label>
-          <label class="row switch">
-            <span>Keep in tray<span class="hint">Closing the window keeps Nyamote running in the tray.</span></span>
-            <input id="quit-on-close" type="checkbox"><span class="knob"></span>
-          </label>
-        </div>
-        <div class="card">
-          <div class="card-h">Theme<span class="hint">Colours for this window. The dashboard keeps its own.</span></div>
-          <div id="themes" class="themes"></div>
-        </div>
-        <div class="row foot"><span class="dim">Version <span id="version">-</span><span id="version-update" class="warn" hidden> · update available</span></span><button id="quit" class="link">Quit</button></div>
+        <div class="row foot"><span class="dim">Version <span id="version" class="mono">-</span><span id="version-update" class="warn" hidden> · update available</span> · <button id="open-source" class="link">View the source</button></span><button id="quit" class="link dim-link">Quit Nyamote</button></div>
       </section>
     </main>
   </div>

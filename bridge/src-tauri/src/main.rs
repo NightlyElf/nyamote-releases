@@ -122,6 +122,12 @@ fn open_update(state: State<'_, App>) -> CmdResult<()> {
     open_link(&update.url)
 }
 
+/// The public releases repo, which also holds the bridge's source.
+#[tauri::command]
+fn open_source() -> CmdResult<()> {
+    open_link(nyamote_bridge::engine::RELEASES_URL)
+}
+
 fn open_link(url: &str) -> CmdResult<()> {
     nyamote_bridge::platform::open_url(url).map_err(|e| format!("Could not open the browser: {e}"))
 }
@@ -305,7 +311,13 @@ async fn reply_report(state: State<'_, App>, id: i64, body: String) -> CmdResult
 #[tauri::command]
 async fn list_blocked(state: State<'_, App>) -> CmdResult<serde_json::Value> {
     let (url, token) = server_login(&state)?;
-    reports::blocked(&url, &token).await.map_err(|e| e.to_string())
+    let list = reports::blocked(&url, &token).await.map_err(|e| e.to_string())?;
+    // The window lists the ones on the avatar worn now, from the status.
+    let names = list.as_array().map_or_else(Vec::new, |a| {
+        a.iter().filter_map(|p| p.get("name")?.as_str().map(str::to_owned)).collect()
+    });
+    state.bridge.send(Command::AccountBlocked(names));
+    Ok(list)
 }
 
 #[tauri::command]
@@ -556,6 +568,7 @@ fn main() {
             file_report,
             reply_report,
             list_blocked,
+            open_source,
             ask_param_review,
             quit
         ])

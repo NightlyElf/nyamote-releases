@@ -8,7 +8,9 @@ use std::time::Instant;
 use nyamote_protocol::bridge::{BridgeMsg, BridgeRelease, LookInfo, NoticeLevel, ServerMsg, ShockAction, StopReason, ViewerId, ViewerInfo};
 use nyamote_protocol::oscquery::AvatarDesc;
 use nyamote_protocol::osc::is_avatar_id;
-use nyamote_protocol::rules::{glob_match, is_blocked, is_reserved, safety_index, safety_param, MAX_SAFETY_TRIGGERS, PANEL_LOCK};
+use nyamote_protocol::rules::{
+    glob_match, is_blocked, is_reserved, safety_index, safety_param, DEFAULT_BLOCKLIST, MAX_SAFETY_TRIGGERS, PANEL_LOCK,
+};
 use nyamote_protocol::{ParamInfo, Value, PROTOCOL_VERSION};
 use serde::Serialize;
 
@@ -128,6 +130,28 @@ pub struct Status {
     pub record: RecordView,
     /// Why the server is under maintenance and until when, while it is.
     pub maintenance: Option<nyamote_protocol::bridge::MaintenanceNotice>,
+    /// Parameters on the avatar worn now that are never sent to the server, by name.
+    pub blocked: Vec<BlockedParam>,
+}
+
+/// A parameter of the worn avatar that the bridge does not share, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BlockedParam {
+    pub name: String,
+    pub why: BlockedWhy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockedWhy {
+    /// The server stopped it (`Suppress`, or saved as noisy for this account).
+    Server,
+    /// The wearer's own blocklist.
+    Yours,
+    /// Face tracking, locomotion and other systems on the default blocklist.
+    System,
+    /// Set by VRChat itself.
+    Vrchat,
 }
 
 /// Where bridge releases are published. A download link anywhere else is ignored.
@@ -187,6 +211,8 @@ pub struct Engine {
     panel_lock: bool,
     extra_blocklist: Vec<String>,
     suppressed: HashSet<String>,
+    /// Names the server saved as noisy for this account, as last read on the Help page.
+    account_blocked: HashSet<String>,
     avatar: Option<Avatar>,
     /// Changes waiting for the next flush.
     pending: BTreeMap<String, Value>,
@@ -219,6 +245,7 @@ impl Engine {
             panel_lock: false,
             extra_blocklist: Vec::new(),
             suppressed: HashSet::new(),
+            account_blocked: HashSet::new(),
             avatar: None,
             pending: BTreeMap::new(),
             moving: false,
@@ -257,12 +284,18 @@ impl Engine {
                     .iter()
                     .map(|sys| sys.name)
                     .collect();
+                s.blocked = a
+                    .params
+                    .keys()
+                    .filter_map(|n| self.blocked_why(n).map(|why| BlockedParam { name: n.clone(), why }))
+                    .collect();
             }
             None => {
                 s.avatar_id = None;
                 s.avatar_name = None;
                 s.param_count = 0;
                 s.systems.clear();
+                s.blocked.clear();
             }
         }
         s
@@ -338,6 +371,25 @@ impl Engine {
 
     fn blocked(&self, name: &str) -> bool {
         is_blocked(name, &self.extra_blocklist)
+    }
+
+    /// Why a parameter is not shared, if it isn't. The server's reason wins, then the wearer's.
+    fn blocked_why(&self, name: &str) -> Option<BlockedWhy> {
+        if self.suppressed.contains(name) || self.account_blocked.contains(name) {
+            return Some(BlockedWhy::Server);
+        }
+        if self.extra_blocklist.iter().any(|p| glob_match(p, name)) {
+            return Some(BlockedWhy::Yours);
+        }
+        DEFAULT_BLOCKLIST
+            .iter()
+            .find(|p| glob_match(p, name))
+            .map(|p| if p.contains('*') { BlockedWhy::System } else { BlockedWhy::Vrchat })
+    }
+
+    /// The account's noisy list from the server, read when the wearer opens the Help page.
+    pub fn set_account_blocked(&mut self, names: Vec<String>) {
+        self.account_blocked = names.into_iter().collect();
     }
 
     fn server(&self, out: &mut Vec<Action>, msg: BridgeMsg) {
@@ -848,6 +900,26 @@ mod tests {
         e.on_server(ServerMsg::Suppress { names: vec!["Tail".into()] }, Instant::now());
         e.on_param("Tail", Value::Float(0.6));
         assert_eq!(e.flush(), None);
+    }
+
+    #[test]
+    fn blocked_lists_the_worn_avatars_unshared_params() {
+        let mut e = ready();
+        let why = |e: &Engine| e.status().blocked.into_iter().map(|b| (b.name, b.why)).collect::<Vec<_>>();
+        assert_eq!(
+            why(&e),
+            [
+                ("FT/v2/JawOpen".to_owned(), BlockedWhy::System),
+                ("IsLocal".to_owned(), BlockedWhy::Vrchat),
+                ("Secret".to_owned(), BlockedWhy::Yours),
+            ]
+        );
+        e.on_server(ServerMsg::Suppress { names: vec!["Tail".into()] }, Instant::now());
+        e.set_account_blocked(vec!["Hat".into(), "NotOnThisAvatar".into()]);
+        let names: Vec<_> = why(&e).into_iter().filter(|(_, w)| *w == BlockedWhy::Server).map(|(n, _)| n).collect();
+        assert_eq!(names, ["Hat", "Tail"], "only names on the worn avatar");
+        e.on_avatar_unloaded();
+        assert!(e.status().blocked.is_empty());
     }
 
     #[test]

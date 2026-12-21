@@ -3111,7 +3111,7 @@ dependencies = [
 
 [[package]]
 name = "nyamote-bridge"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "anyhow",
  "nyamote-bridge-core",

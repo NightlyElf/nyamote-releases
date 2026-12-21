@@ -37,14 +37,16 @@ function host(url) {
   try { return new URL(url).host; } catch { return url || '-'; }
 }
 
+
 // --- tabs -----------------------------------------------------------------
 
 function showTab(name) {
   for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('on', b.dataset.tab === name);
   for (const s of document.querySelectorAll('main > .view')) s.hidden = s.id !== `tab-${name}`;
-  if (name === 'reports') loadReports();
+  if (name === 'help') loadReports();
   if (name === 'record') loadRecTargets();
-  consoleTab(name === 'console');
+  if (name === 'integrations') renderInteg();
+  consoleTab(name === 'help');
 }
 for (const b of document.querySelectorAll('#tabs button')) b.addEventListener('click', () => showTab(b.dataset.tab));
 
@@ -69,12 +71,8 @@ function setStat(id, kind, text) {
   $(id).className = `stat ${kind}`;
   $(`${id}-text`).textContent = text;
 }
-function setPill(kind, text) {
-  $('pill').className = `stat ${kind}`;
-  $('pill-text').textContent = `Server: ${text}`;
-}
 
-// Time since this window started, shown in the sidebar.
+// Time since this window started, shown on Home.
 const started = Date.now();
 function tickUptime() {
   const t = Math.floor((Date.now() - started) / 1000);
@@ -90,6 +88,33 @@ function vrchatText(v) {
   return 'Online (files only)';
 }
 
+function hm(ms) {
+  return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+// The bridge does not say when a viewer joined or a notice came, so the window notes when it
+// first saw each one.
+const viewerSeen = new Map();
+const noticeSeen = new Map();
+function firstSeen(map, keys) {
+  const now = Date.now();
+  for (const k of keys) if (!map.has(k)) map.set(k, now);
+  for (const k of [...map.keys()]) if (!keys.includes(k)) map.delete(k);
+}
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+function kickButtons(v, block) {
+  return [
+    el('button', { class: 'small', onclick: () => invoke('kick', { viewer: v.id, block: false }) }, 'Kick'),
+    block && el('button', { class: 'small danger', onclick: async () => {
+      if (await ask(`${v.name} can't join your panels again until you unblock them on the dashboard.`, { title: `Block ${v.name}?`, ok: 'Block', danger: true })) {
+        invoke('kick', { viewer: v.id, block: true });
+      }
+    } }, 'Block'),
+  ];
+}
+
 function render() {
   if (!status) return;
   const s = status;
@@ -97,26 +122,30 @@ function render() {
   $('main-view').hidden = !paired;
   $('tabs').hidden = !paired;
   $('share').hidden = !paired;
-  $('side-user').hidden = !paired || !s.user;
+  $('side-user-name').hidden = !paired || !s.user;
   $('side-user-name').textContent = s.user || '-';
 
-  if (s.link === 'connected') setPill('ok', 'Online');
-  else if (s.link === 'connecting') setPill('warn', 'Connecting');
-  else if (s.link === 'rejected') setPill('bad', 'Pair again');
-  else if (s.link === 'maintenance') setPill('warn', 'Maintenance');
-  else setPill('bad', 'Not paired');
+  if (s.link === 'connected') setStat('pill', 'ok', 'Online');
+  else if (s.link === 'connecting') setStat('pill', 'warn', 'Connecting');
+  else if (s.link === 'rejected') setStat('pill', 'bad', 'Pair again');
+  else if (s.link === 'maintenance') setStat('pill', 'warn', 'Maintenance');
+  else setStat('pill', 'bad', 'Not paired');
   const vrcFound = s.vrchat && s.vrchat.via !== 'not_found';
-  setStat('st-vrchat', vrcFound ? 'ok' : 'bad', `VRChat: ${vrchatText(s.vrchat)}`);
+  setStat('st-vrchat', vrcFound ? 'ok' : 'bad', vrchatText(s.vrchat));
   const recording = s.record?.phase === 'recording';
-  setStat('st-share', !paired ? '' : s.sharing ? 'ok' : 'warn', `Sharing: ${!paired ? '-' : recording ? 'Paused while recording' : s.sharing ? 'On' : 'Off'}`);
+  setStat('st-share', !paired ? '' : recording ? 'warn' : s.sharing ? 'ok' : 'warn', !paired ? '-' : recording ? 'Paused' : s.sharing ? 'On' : 'Off');
   $('rejected').hidden = s.link !== 'rejected';
   renderMaintenance(s);
+
+  // update
   $('update').hidden = !s.update;
   $('update-dot').hidden = !s.update;
   $('version-update').hidden = !s.update;
+  $('side-update').hidden = !s.update;
   if (s.update) {
     $('update-version').textContent = s.update.version;
     $('update-current').textContent = $('version').textContent;
+    $('side-update-text').textContent = `Update ${s.update.version}`;
   }
 
   const share = $('share');
@@ -124,53 +153,72 @@ function render() {
   $('share-title').textContent = s.sharing ? 'Stop sharing' : 'Start sharing';
   $('share-sub').textContent = s.sharing ? 'Viewers can change your avatar' : 'Nobody can change your avatar';
 
-  $('s-server').textContent = s.link === 'connected' ? 'Online' : s.link === 'connecting' ? 'Connecting' : s.link === 'rejected' ? 'Refused' : s.link === 'maintenance' ? 'Under maintenance' : '-';
-  $('s-vrchat').textContent = vrchatText(s.vrchat);
-  $('s-avatar').textContent = s.avatar_name || (s.avatar_id ? 'Unnamed avatar' : '-');
-  $('s-avatar').title = s.avatar_id ? `${s.param_count} parameters` : '';
-  $('s-avatar-id').textContent = s.avatar_id || '-';
+  // share bar
+  const n = s.viewers.length;
+  $('sharebar').className = `card sharebar ${recording ? 'paused' : s.sharing ? 'on' : ''}`;
+  $('hb-title').textContent = recording ? 'Paused while recording' : s.sharing ? 'Sharing' : 'Not sharing';
+  $('hb-sub').textContent = recording ? 'Sharing comes back when you stop recording.'
+    : s.sharing ? (n ? `${plural(n, 'person is', 'people are')} on your panels.` : 'Viewers can change your avatar. Nobody is on your panels yet.')
+    : 'Nobody can change your avatar. Press Start sharing to let viewers in.';
+
+  // avatar
+  $('s-avatar').textContent = s.avatar_name || (s.avatar_id ? 'Unnamed avatar' : 'No avatar');
+  $('s-avatar-id').textContent = s.avatar_id || (vrcFound ? 'Waiting for VRChat' : 'VRChat is not running');
   $('s-avatar-id').title = s.avatar_id || '';
-  const systems = (s.systems ?? []).join(', ');
-  $('systems-row').hidden = !systems;
-  $('s-systems').textContent = systems;
-  $('s-systems').title = systems;
-  const sleepOn = !!integ?.sleep?.enabled;
+  $('copy-id').hidden = !s.avatar_id;
+  $('s-systems').replaceChildren(...(s.systems ?? []).map((n) => el('span', { class: 'chip' }, n)));
+  $('s-params').textContent = s.avatar_id ? String(s.param_count) : '-';
+  const sleepOn = !!integ?.sleep?.enabled && !LINUX;
   $('sleep-row').hidden = !sleepOn;
   $('s-sleep').textContent = !s.integrations?.oyasumi ? 'OyasumiVR not running' : s.integrations.asleep ? 'Asleep' : 'Awake';
   $('s-sleep').className = s.integrations?.asleep ? 'warn' : '';
+  const blocked = s.blocked ?? [];
+  $('s-blocked').textContent = s.avatar_id ? `${blocked.length}, see Help` : '-';
   renderSafety(s.safety ?? []);
-  $('s-viewers').textContent = String(s.viewers.length);
   $('lock-row').hidden = !s.panel_lock;
   $('safe').checked = s.safe_mode;
 
   // asks
-  const asks = $('asks');
-  asks.replaceChildren(...s.asks.map((a) => el('div', { class: 'card join' },
+  $('asks').replaceChildren(...s.asks.map((a) => el('div', { class: 'card join' },
     el('span', { class: 'grow' }, el('b', {}, a.name), ` wants to join ${a.panel}`),
     el('button', { class: 'small primary', onclick: () => invoke('answer_ask', { viewer: a.viewer, admit: true }) }, 'Let in'),
     el('button', { class: 'small', onclick: () => invoke('answer_ask', { viewer: a.viewer, admit: false }) }, 'No'))));
 
-  // notices
-  $('notices-card').hidden = s.notices.length === 0;
-  $('notices').replaceChildren(...s.notices.map((n) => el('li', { class: `notice-${n.level}` },
-    el('span', { class: 'grow' }, el('b', {}, n.title), n.body ? ` ${n.body}` : ''))));
+  // notices, newest first
+  const nkeys = s.notices.map((x) => `${x.level}|${x.title}|${x.body}`);
+  firstSeen(noticeSeen, nkeys);
+  $('notices-empty').hidden = s.notices.length > 0;
+  $('dismiss').hidden = s.notices.length === 0;
+  $('notices').replaceChildren(...s.notices.map((x, i) => el('li', { class: `notice-${x.level}` },
+    el('span', { class: 't mono dim' }, hm(noticeSeen.get(nkeys[i]))),
+    el('span', { class: 'grow' }, el('b', {}, x.title), x.body ? ` ${x.body}` : ''))).reverse());
 
-  // looks
-  $('looks-card').hidden = s.looks.length === 0 || s.link !== 'connected';
-  $('looks').replaceChildren(...s.looks.map((l) => el('li', {},
-    el('span', { class: 'grow' }, el('b', {}, l.name), el('span', { class: 'hint' }, l.panel)),
-    el('button', { class: 'small', onclick: () => invoke('use_look', { look: l.id }) }, 'Use'))));
+  // presets
+  const online = s.link === 'connected';
+  $('looks-for').textContent = online && s.looks.length ? `For ${s.avatar_name || 'this avatar'}` : '';
+  $('looks-empty').hidden = online && s.looks.length > 0;
+  $('looks-empty').textContent = online ? 'No presets for this avatar. Make them in the dashboard\'s editor.' : 'Presets show here while the server is online.';
+  $('looks').replaceChildren(...(online ? s.looks : []).map((l) => el('button', { title: `Use ${l.name}`, onclick: () => invoke('use_look', { look: l.id }) },
+    el('b', {}, l.name), el('span', { class: 'hint' }, l.panel))));
 
   // viewers
-  $('viewers-empty').hidden = s.viewers.length > 0;
-  $('viewers').hidden = s.viewers.length === 0;
-  $('viewers').replaceChildren(...s.viewers.map((v) => el('li', {},
+  firstSeen(viewerSeen, s.viewers.map((v) => v.id));
+  $('home-viewer-n').textContent = n ? `· ${n}` : '';
+  $('home-viewers-empty').hidden = n > 0;
+  $('home-viewers').replaceChildren(...s.viewers.slice(0, 5).map((v) => el('li', {},
     el('span', { class: 'grow' }, el('b', {}, v.name), el('span', { class: 'hint' }, v.panel)),
-    el('button', { class: 'small', onclick: () => invoke('kick', { viewer: v.id, block: false }) }, 'Kick'),
-    el('button', { class: 'small danger', onclick: () => invoke('kick', { viewer: v.id, block: true }) }, 'Block'))));
+    ...kickButtons(v, false))));
+  $('viewers-n').textContent = n ? `· ${n}` : '';
+  $('viewers-empty').hidden = n > 0;
+  $('viewers-head').hidden = n === 0;
+  $('viewers').replaceChildren(...s.viewers.map((v) => el('li', { class: 'vrow' },
+    el('b', { class: 'ellipsis' }, v.name),
+    el('span', { class: 'dim ellipsis' }, v.panel),
+    el('span', { class: 'dim mono' }, hm(viewerSeen.get(v.id))),
+    el('span', { class: 'acts' }, ...kickButtons(v, true)))));
   const count = $('viewer-count');
-  count.hidden = s.viewers.length === 0;
-  count.textContent = String(s.viewers.length);
+  count.hidden = n === 0;
+  count.textContent = String(n);
 
   // settings
   $('set-user').textContent = s.user || '-';
@@ -179,6 +227,7 @@ function render() {
 
   renderRecord();
   onStatusInteg();
+  renderBlocked();
 }
 
 async function refresh() {
@@ -188,6 +237,7 @@ async function refresh() {
   integ = snap.integrations;
   integKey = '';
   $('version').textContent = snap.version;
+  $('side-version').textContent = `v${snap.version}`;
   $('autostart').checked = snap.autostart;
   $('start-in-tray').checked = snap.start_in_tray;
   $('quit-on-close').checked = !snap.quit_on_close;
@@ -196,6 +246,7 @@ async function refresh() {
   $('set-service').textContent = snap.ports.service;
   if (!$('pair-server').value && snap.status.server_url) $('pair-server').value = host(snap.status.server_url);
   render();
+  renderInteg();
 }
 
 /** One switch per safety lock. Rebuilt only when the names change, so a click is not lost. */
@@ -257,6 +308,23 @@ $('safe').addEventListener('change', (e) => invoke('set_safe_mode', { on: e.targ
 $('update-open').addEventListener('click', () => invoke('open_update').catch((err) => ask(String(err), { title: 'Could not open the download', cancel: false })));
 $('dismiss').addEventListener('click', () => invoke('dismiss_notices'));
 $('refetch').addEventListener('click', () => invoke('refetch'));
+$('refetch-home').addEventListener('click', () => invoke('refetch'));
+$('copy-id').addEventListener('click', async () => {
+  if (!status?.avatar_id) return;
+  try {
+    await navigator.clipboard.writeText(status.avatar_id);
+    $('copy-id').textContent = 'Copied';
+    setTimeout(() => { $('copy-id').textContent = 'Copy'; }, 1500);
+  } catch { /* the id stays selectable */ }
+});
+$('s-blocked').addEventListener('click', () => {
+  showTab('help');
+  document.getElementById('blocked-card')?.scrollIntoView({ block: 'start' });
+});
+$('all-viewers').addEventListener('click', () => showTab('viewers'));
+$('open-console').addEventListener('click', () => showTab('help'));
+$('side-update').addEventListener('click', () => showTab('settings'));
+$('open-source').addEventListener('click', () => invoke('open_source').catch((err) => ask(String(err), { title: 'Could not open the source', cancel: false })));
 $('quit').addEventListener('click', () => invoke('quit'));
 if (LINUX) $('autostart-label').textContent = 'Start on sign-in';
 $('autostart').addEventListener('change', async (e) => {
@@ -370,60 +438,6 @@ function card(...rows) {
   return el('div', { class: 'card rows' }, ...rows.filter(Boolean));
 }
 
-function renderInteg() {
-  if (!integ) return;
-  const i = integ;
-  const live = status?.integrations ?? {};
-  integKey = JSON.stringify([live.shockers_found ?? [], (live.toys ?? []).map((t) => t.id)]);
-
-  $('integ').replaceChildren(
-    card(
-      toggle('Media Detection', LINUX ? 'Shows the song from your media players (MPRIS) on your panels.' : 'Shows the song from Windows media controls on your panels', i.music.enabled, (n, v) => { n.music.enabled = v; }),
-      i.music.enabled && toggle('Include Spotify', '',
-        i.music.allow_spotify ?? true, (n, v) => { n.music.allow_spotify = v; }),
-      i.music.enabled && toggle('Include Browsers', '',
-        i.music.allow_browsers, (n, v) => { n.music.allow_browsers = v; }),
-      i.music.enabled && liveRow('Playing', 'live-track')),
-    card(
-      toggle('Heart Rate', 'Reads a Bluetooth heart rate strap or watch, or your Pulsoid account', i.heart_rate.enabled, (n, v) => { n.heart_rate.enabled = v; }),
-      i.heart_rate.enabled && selectRow('Source', i.heart_rate.source ?? 'bluetooth',
-        [['bluetooth', 'Bluetooth'], ['pulsoid', 'Pulsoid']], (n, v) => { n.heart_rate.source = v; }),
-      ...(i.heart_rate.enabled && i.heart_rate.source === 'pulsoid' ? pulsoidRows(i.heart_rate) : []),
-      i.heart_rate.enabled && i.heart_rate.source !== 'pulsoid' && textRow('Device name', i.heart_rate.device, (n, v) => { n.heart_rate.device = v; }, { placeholder: 'First one found' }),
-      i.heart_rate.enabled && toggle('Send to avatar', 'Writes the common heart rate parameters',
-        i.heart_rate.avatar_params, (n, v) => { n.heart_rate.avatar_params = v; }),
-      ...(i.heart_rate.enabled ? hrParamRows(i.heart_rate.custom ?? []) : []),
-      i.heart_rate.enabled && liveRow('Heart rate', 'live-bpm')),
-    card(
-      toggle('Start with SteamVR', '', i.steamvr.enabled, (n, v) => { n.steamvr.enabled = v; }),
-      !LINUX && toggle('XSOverlay', 'Shows join requests and warnings in XSOverlay.', i.xsoverlay.enabled, (n, v) => { n.xsoverlay.enabled = v; })),
-    ...(LINUX ? [] : [card(
-      toggle('Oyasumi Sleep', 'Follows OyasumiVR\'s sleep mode on its own', i.sleep.enabled, (n, v) => { n.sleep.enabled = v; }),
-      i.sleep.enabled && toggle('Show on my panel', 'Viewers see your Awake or Asleep status', i.sleep.show_on_panel, (n, v) => { n.sleep.show_on_panel = v; }),
-      i.sleep.enabled && selectRow('When asleep', i.sleep.on_sleep,
-        [['stop', 'Stop sharing'], ['look', 'Use a preset'], ['nothing', 'Do nothing']], (n, v) => { n.sleep.on_sleep = v; }),
-      i.sleep.enabled && i.sleep.on_sleep === 'look' && selectRow('Preset', String(i.sleep.look ?? ''),
-        [['', 'Pick a preset'], ...(status?.looks ?? []).map((l) => [String(l.id), `${l.name} (${l.panel})`])],
-        (n, v) => { n.sleep.look = v ? Number(v) : null; }),
-      i.sleep.enabled && i.sleep.on_sleep === 'stop' && toggle('Share again on wake', '', i.sleep.resume_on_wake, (n, v) => { n.sleep.resume_on_wake = v; }),
-      i.sleep.enabled && liveRow('Oyasumi\'s Status', 'live-asleep'))]),
-    card(
-      toggle('OSCLeash', 'No need to run the OSCLeash app; if it runs, Nyamote lets it walk you :3',
-        i.leash.enabled, (n, v) => { n.leash.enabled = v; }),
-      i.leash.enabled && numberRow('Top speed', i.leash.strength, 1, 100, (n, v) => { n.leash.strength = v; }, '%'),
-      i.leash.enabled && numberRow('Slack', i.leash.deadzone, 0, 90, (n, v) => { n.leash.deadzone = v; }, '%'),
-      i.leash.enabled && numberRow('Run past', i.leash.run ?? 70, 1, 100, (n, v) => { n.leash.run = v; }, '%'),
-      i.leash.enabled && liveRow('Status', 'live-leash')),
-    counterCard('headpat', 'Headpat counter', 'Counts headpats from a headpat sensor on your avatar. Panels with Counters on show the count.',
-      i.counters.headpat, (n) => n.counters.headpat),
-    counterCard('boop', 'Boop counter', 'Counts boops from a boop sensor on your avatar.',
-      i.counters.boop, (n) => n.counters.boop),
-  );
-
-  $('sleep-row').hidden = !i.sleep.enabled;
-  $('adult').replaceChildren(...renderAdult(i, live));
-  renderLive();
-}
 
 /** The Pulsoid token: saved sealed on this PC, never shown again. */
 function pulsoidRows(hr) {
@@ -519,10 +533,187 @@ function renderPiShock(ps) {
   ];
 }
 
-function renderAdult(i, live) {
-  const a = i.adult;
+// Each integration: a tile in the list and, when picked, its settings in the side pane.
+// `state` gives the tile's dot and line: ok, warn (needs attention) or off.
 
-  const os = a.openshock;
+const toysOf = (live, prefix) => (live.toys ?? []).filter((t) => t.id.startsWith(prefix));
+const counterLive = (live, kind) => (live.counters ?? []).find((c) => c.kind === kind);
+function counterState(cfg, live, kind) {
+  if (!cfg.enabled) return ['off', 'Off'];
+  const c = counterLive(live, kind);
+  return c?.source ? ['ok', `${c.session} this session`] : ['warn', 'No sensor on this avatar'];
+}
+
+const INTEGS = [
+  { id: 'music', name: 'Media Detection', group: 'info',
+    on: (i) => i.music.enabled,
+    state: (i, live) => !i.music.enabled ? ['off', 'Off'] : ['ok', live.track ? [live.track.title, live.track.artist].filter(Boolean).join(' - ') : 'Nothing playing'],
+    cards: (i) => [card(
+      toggle('Media Detection', LINUX ? 'Shows the song from your media players (MPRIS) on your panels.' : 'Shows the song from Windows media controls on your panels', i.music.enabled, (n, v) => { n.music.enabled = v; }),
+      i.music.enabled && toggle('Include Spotify', '',
+        i.music.allow_spotify ?? true, (n, v) => { n.music.allow_spotify = v; }),
+      i.music.enabled && toggle('Include Browsers', '',
+        i.music.allow_browsers, (n, v) => { n.music.allow_browsers = v; }),
+      i.music.enabled && liveRow('Playing', 'live-track'))] },
+  { id: 'heart_rate', name: 'Heart Rate', group: 'avatar',
+    on: (i) => i.heart_rate.enabled,
+    state: (i, live) => {
+      if (!i.heart_rate.enabled) return ['off', 'Off'];
+      if (i.heart_rate.source === 'pulsoid' && i.heart_rate.pulsoid_token == null) return ['warn', 'No Pulsoid token'];
+      return live.heart_rate ? ['ok', `${live.heart_rate} bpm`] : ['warn', 'Not connected'];
+    },
+    cards: (i) => [card(
+      toggle('Heart Rate', 'Reads a Bluetooth heart rate strap or watch, or your Pulsoid account', i.heart_rate.enabled, (n, v) => { n.heart_rate.enabled = v; }),
+      i.heart_rate.enabled && selectRow('Source', i.heart_rate.source ?? 'bluetooth',
+        [['bluetooth', 'Bluetooth'], ['pulsoid', 'Pulsoid']], (n, v) => { n.heart_rate.source = v; }),
+      ...(i.heart_rate.enabled && i.heart_rate.source === 'pulsoid' ? pulsoidRows(i.heart_rate) : []),
+      i.heart_rate.enabled && i.heart_rate.source !== 'pulsoid' && textRow('Device name', i.heart_rate.device, (n, v) => { n.heart_rate.device = v; }, { placeholder: 'First one found' }),
+      i.heart_rate.enabled && toggle('Send to avatar', 'Writes the common heart rate parameters',
+        i.heart_rate.avatar_params, (n, v) => { n.heart_rate.avatar_params = v; }),
+      ...(i.heart_rate.enabled ? hrParamRows(i.heart_rate.custom ?? []) : []),
+      i.heart_rate.enabled && liveRow('Heart rate', 'live-bpm'))] },
+  { id: 'steamvr', name: 'Start with SteamVR', group: 'headset',
+    on: (i) => i.steamvr.enabled,
+    state: (i) => i.steamvr.enabled ? ['ok', 'Opens when SteamVR starts'] : ['off', 'Off'],
+    cards: (i) => [card(toggle('Start with SteamVR', 'Nyamote opens when SteamVR starts.', i.steamvr.enabled, (n, v) => { n.steamvr.enabled = v; }))] },
+  { id: 'xsoverlay', name: 'XSOverlay', group: 'headset', windows: true,
+    on: (i) => i.xsoverlay.enabled,
+    state: (i) => i.xsoverlay.enabled ? ['ok', 'Shows join requests'] : ['off', 'Off'],
+    cards: (i) => [card(toggle('XSOverlay', 'Shows join requests and warnings in XSOverlay.', i.xsoverlay.enabled, (n, v) => { n.xsoverlay.enabled = v; }))] },
+  { id: 'sleep', name: 'Oyasumi Sleep', group: 'headset', windows: true,
+    on: (i) => i.sleep.enabled,
+    state: (i, live) => !i.sleep.enabled ? ['off', 'Off'] : !live.oyasumi ? ['warn', 'OyasumiVR not running'] : ['ok', live.asleep ? 'Asleep' : 'Awake'],
+    cards: (i) => [card(
+      toggle('Oyasumi Sleep', 'Follows OyasumiVR\'s sleep mode on its own', i.sleep.enabled, (n, v) => { n.sleep.enabled = v; }),
+      i.sleep.enabled && toggle('Show on my panel', 'Viewers see your Awake or Asleep status', i.sleep.show_on_panel, (n, v) => { n.sleep.show_on_panel = v; }),
+      i.sleep.enabled && selectRow('When asleep', i.sleep.on_sleep,
+        [['stop', 'Stop sharing'], ['look', 'Use a preset'], ['nothing', 'Do nothing']], (n, v) => { n.sleep.on_sleep = v; }),
+      i.sleep.enabled && i.sleep.on_sleep === 'look' && selectRow('Preset', String(i.sleep.look ?? ''),
+        [['', 'Pick a preset'], ...(status?.looks ?? []).map((l) => [String(l.id), `${l.name} (${l.panel})`])],
+        (n, v) => { n.sleep.look = v ? Number(v) : null; }),
+      i.sleep.enabled && i.sleep.on_sleep === 'stop' && toggle('Share again on wake', '', i.sleep.resume_on_wake, (n, v) => { n.sleep.resume_on_wake = v; }),
+      i.sleep.enabled && liveRow('Oyasumi\'s Status', 'live-asleep'))] },
+  { id: 'leash', name: 'OSCLeash', group: 'avatar',
+    on: (i) => i.leash.enabled,
+    state: (i, live) => !i.leash.enabled ? ['off', 'Off'] : ['ok', live.apps?.oscleash ? 'The OSCLeash app walks you' : live.leashed ? 'Pulling' : 'Ready'],
+    cards: (i) => [card(
+      toggle('OSCLeash', 'No need to run the OSCLeash app; if it runs, Nyamote lets it walk you :3',
+        i.leash.enabled, (n, v) => { n.leash.enabled = v; }),
+      i.leash.enabled && numberRow('Top speed', i.leash.strength, 1, 100, (n, v) => { n.leash.strength = v; }, '%'),
+      i.leash.enabled && numberRow('Slack', i.leash.deadzone, 0, 90, (n, v) => { n.leash.deadzone = v; }, '%'),
+      i.leash.enabled && numberRow('Run past', i.leash.run ?? 70, 1, 100, (n, v) => { n.leash.run = v; }, '%'),
+      i.leash.enabled && liveRow('Status', 'live-leash'))] },
+  { id: 'headpat', name: 'Headpat counter', group: 'avatar',
+    on: (i) => i.counters.headpat.enabled,
+    state: (i, live) => counterState(i.counters.headpat, live, 'headpat'),
+    cards: (i) => [counterCard('headpat', 'Headpat counter', 'Counts headpats from a headpat sensor on your avatar. Panels with Counters on show the count.',
+      i.counters.headpat, (n) => n.counters.headpat)] },
+  { id: 'boop', name: 'Boop counter', group: 'avatar',
+    on: (i) => i.counters.boop.enabled,
+    state: (i, live) => counterState(i.counters.boop, live, 'boop'),
+    cards: (i) => [counterCard('boop', 'Boop counter', 'Counts boops from a boop sensor on your avatar.',
+      i.counters.boop, (n) => n.counters.boop)] },
+
+  // NSFW
+  { id: 'openshock', name: 'OpenShock', adult: true,
+    on: (i) => i.adult.openshock.enabled,
+    state: (i, live) => {
+      const os = i.adult.openshock;
+      if (!os.enabled) return ['off', 'Off'];
+      if (os.token == null) return ['warn', 'No token'];
+      const n = (live.shockers_found ?? []).length;
+      return n ? ['ok', plural(n, 'shocker', 'shockers')] : ['warn', 'Looking for shockers'];
+    },
+    cards: openShockCards },
+  { id: 'pishock', name: 'PiShock', adult: true,
+    on: (i) => i.adult.pishock.enabled,
+    state: (i) => {
+      const ps = i.adult.pishock;
+      if (!ps.enabled) return ['off', 'Off'];
+      if (ps.apikey == null) return ['warn', 'No API key'];
+      const n = Object.keys(ps.shockers).length;
+      return n ? ['ok', plural(n, 'shocker', 'shockers')] : ['warn', 'No shockers added'];
+    },
+    cards: (i) => renderPiShock(i.adult.pishock) },
+  { id: 'intiface', name: 'Intiface', adult: true,
+    on: (i) => i.adult.toys.enabled,
+    state: (i, live) => {
+      if (!i.adult.toys.enabled) return ['off', 'Off'];
+      const n = toysOf(live, 'bp:').length;
+      return n ? ['ok', plural(n, 'toy', 'toys')] : ['warn', 'No toys found'];
+    },
+    cards: (i, live) => [card(
+      toggle('Intiface', 'Toys connected through Intiface Central.', i.adult.toys.enabled, (n, v) => { n.adult.toys.enabled = v; }),
+      i.adult.toys.enabled && textRow('Address', i.adult.toys.intiface_url, (n, v) => { n.adult.toys.intiface_url = v || 'ws://127.0.0.1:12345'; }),
+      i.adult.toys.enabled && numberRow('Max level', i.adult.toys.max_level, 0, 100, (n, v) => { n.adult.toys.max_level = v; }, '%'),
+      i.adult.toys.enabled && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Toys'), el('span', { class: 'ellipsis' }, toysOf(live, 'bp:').map((t) => t.name).join(', ') || 'None found')))] },
+  { id: 'lovense', name: 'Lovense', adult: true,
+    on: (i) => i.adult.lovense.enabled,
+    state: (i, live) => {
+      if (!i.adult.lovense.enabled) return ['off', 'Off'];
+      const n = toysOf(live, 'lv:').length;
+      return n ? ['ok', plural(n, 'toy', 'toys')] : ['warn', 'No toys found'];
+    },
+    cards: (i, live) => [card(
+      toggle('Lovense', 'Toys connected to Lovense Remote on this network (Game Mode).', i.adult.lovense.enabled, (n, v) => { n.adult.lovense.enabled = v; }),
+      i.adult.lovense.enabled && textRow('Address', i.adult.lovense.url, (n, v) => { n.adult.lovense.url = v || 'http://127.0.0.1:20010'; }),
+      i.adult.lovense.enabled && numberRow('Max level', i.adult.lovense.max_level, 0, 100, (n, v) => { n.adult.lovense.max_level = v; }, '%'),
+      i.adult.lovense.enabled && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Toys'), el('span', { class: 'ellipsis' }, toysOf(live, 'lv:').map((t) => t.name).join(', ') || 'None found')))] },
+  { id: 'coyote', name: 'DG-LAB Coyote', adult: true,
+    on: (i) => i.adult.coyote.enabled,
+    state: (i, live) => !i.adult.coyote.enabled ? ['off', 'Off'] : live.estim ? ['ok', 'Connected'] : ['warn', 'Looking for the box'],
+    cards: (i) => {
+      const a = i.adult;
+      return [card(
+        toggle('DG-LAB Coyote', 'Coyote 3.0 or 2.0 e-stim box over Bluetooth. Viewers set strength and play waveforms, never above your max. Max 0 hides a channel.',
+          a.coyote.enabled, (n, v) => { n.adult.coyote.enabled = v; }),
+        ...(a.coyote.enabled ? [0, 1].flatMap((c) => [
+          textRow(`Channel ${'AB'[c]} name`, a.coyote.labels[c], (n, v) => { n.adult.coyote.labels[c] = v.slice(0, 32) || 'AB'[c]; }),
+          numberRow(`Channel ${'AB'[c]} max`, a.coyote.max[c], 0, 200, (n, v) => { n.adult.coyote.max[c] = v; }, '/ 200'),
+        ]) : []),
+        a.coyote.enabled && liveRow('Status', 'live-coyote'))];
+    } },
+  { id: 'shock_button', name: 'VRC Shock Button', adult: true, group: 'avatar',
+    on: (i) => i.adult.shock_button.enabled,
+    state: (i, live) => !i.adult.shock_button.enabled ? ['off', 'Off'] : live.apps?.shock_button ? ['ok', 'Running'] : ['warn', 'Not running'],
+    cards: (i) => [card(
+      toggle('VRC Shock Button', 'Requires the VRC Shock Button asset and osc',
+        i.adult.shock_button.enabled, (n, v) => { n.adult.shock_button.enabled = v; }),
+      i.adult.shock_button.enabled && numberRow('Gap between presses', i.adult.shock_button.cooldown_s, 3, 600, (n, v) => { n.adult.shock_button.cooldown_s = v; }, 's'),
+      i.adult.shock_button.enabled && liveRow('Status', 'live-shock-button'))] },
+  { id: 'thrust', name: 'Thrust counter', adult: true, group: 'avatar',
+    on: (i) => i.adult.thrust.enabled,
+    state: (i, live) => counterState(i.adult.thrust, live, 'thrust'),
+    cards: (i) => [counterCard('thrust', 'Thrust counter', 'Counts thrusts from SPS on your avatar, or follows a thrust counter prefab. Shown on panels with the Thrust counter widget on.',
+      i.adult.thrust, (n) => n.adult.thrust)] },
+  { id: 'pregnancy', name: 'Pregnancy', adult: true, group: 'avatar',
+    on: (i) => i.adult.pregnancy.enabled,
+    state: (i, live) => {
+      if (!i.adult.pregnancy.enabled) return ['off', 'Off'];
+      const p = live.pregnancy;
+      if (p) return ['ok', p.pregnant ? `Pregnant, ${p.progress}%` : 'Not pregnant'];
+      return ['warn', live.apps?.pregnancy ? 'Avatar has no parameters' : 'No Pregnancy-OSC or VPS'];
+    },
+    cards: (i) => [card(
+      toggle('Pregnancy', 'Requires Pregnancy-OSC or an avatar with the VPS system. With VPS, your Nyamote cycle can also set Pregnancy/Fertile',
+        i.adult.pregnancy.enabled, (n, v) => { n.adult.pregnancy.enabled = v; }),
+      i.adult.pregnancy.enabled && liveRow('Status', 'live-pregnancy'))] },
+].filter((x) => !(LINUX && x.windows));
+
+const FILTERS = [['all', 'All'], ['on', 'On'], ['attention', 'Needs attention'], ['headset', 'Headset'], ['avatar', 'Avatar'], ['info', 'Info']];
+let integFilter = 'all';
+let integSel = 'music';
+const tileEls = new Map();
+
+for (const [id, label] of FILTERS) {
+  $('integ-filters').append(el('button', { 'data-f': id, onclick: () => {
+    integFilter = id;
+    renderTiles();
+  } }, label));
+}
+
+function openShockCards(i, live) {
+  const os = i.adult.openshock;
   const listed = new Set((live.shockers_found ?? []).map(([id]) => id));
   const found = new Map((live.shockers_found ?? []).map(([id, name]) => [id, name]));
   for (const [id, caps] of Object.entries(os.shockers)) if (!found.has(id)) found.set(id, caps.name);
@@ -535,9 +726,6 @@ function renderAdult(i, live) {
     return shockerCard(name || id, gone ? 'Not on your OpenShock account any more, so hidden from panels.' : 'Show on your panels.',
       c, set, [300, 30000]);
   }) : [];
-
-  const toysOf = (prefix) => (live.toys ?? []).filter((t) => t.id.startsWith(prefix)).map((t) => t.name).join(', ') || 'None found';
-
   return [
     card(
       toggle('OpenShock', 'Your token stays on this PC', os.enabled, (n, v) => { n.adult.openshock.enabled = v; }),
@@ -549,37 +737,66 @@ function renderAdult(i, live) {
       os.enabled && textRow('Server', os.api_url, (n, v) => { n.adult.openshock.api_url = v || 'https://api.openshock.app'; }),
       os.enabled && os.token != null && found.size === 0 && el('div', { class: 'row dim' }, 'Looking for shockers')),
     ...shockers,
-    ...renderPiShock(a.pishock),
-    card(
-      toggle('Intiface', 'Toys connected through Intiface Central.', a.toys.enabled, (n, v) => { n.adult.toys.enabled = v; }),
-      a.toys.enabled && textRow('Address', a.toys.intiface_url, (n, v) => { n.adult.toys.intiface_url = v || 'ws://127.0.0.1:12345'; }),
-      a.toys.enabled && numberRow('Max level', a.toys.max_level, 0, 100, (n, v) => { n.adult.toys.max_level = v; }, '%'),
-      a.toys.enabled && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Toys'), el('span', { class: 'ellipsis' }, toysOf('bp:')))),
-    card(
-      toggle('Lovense', 'Toys connected to Lovense Remote on this network (Game Mode).', a.lovense.enabled, (n, v) => { n.adult.lovense.enabled = v; }),
-      a.lovense.enabled && textRow('Address', a.lovense.url, (n, v) => { n.adult.lovense.url = v || 'http://127.0.0.1:20010'; }),
-      a.lovense.enabled && numberRow('Max level', a.lovense.max_level, 0, 100, (n, v) => { n.adult.lovense.max_level = v; }, '%'),
-      a.lovense.enabled && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Toys'), el('span', { class: 'ellipsis' }, toysOf('lv:')))),
-    card(
-      toggle('DG-LAB Coyote', 'Coyote 3.0 or 2.0 e-stim box over Bluetooth. Viewers set strength and play waveforms, never above your max. Max 0 hides a channel.',
-        a.coyote.enabled, (n, v) => { n.adult.coyote.enabled = v; }),
-      ...(a.coyote.enabled ? [0, 1].flatMap((c) => [
-        textRow(`Channel ${'AB'[c]} name`, a.coyote.labels[c], (n, v) => { n.adult.coyote.labels[c] = v.slice(0, 32) || 'AB'[c]; }),
-        numberRow(`Channel ${'AB'[c]} max`, a.coyote.max[c], 0, 200, (n, v) => { n.adult.coyote.max[c] = v; }, '/ 200'),
-      ]) : []),
-      a.coyote.enabled && liveRow('Status', 'live-coyote')),
-    card(
-      toggle('VRC Shock Button', 'Requires the VRC Shock Button asset and osc',
-        a.shock_button.enabled, (n, v) => { n.adult.shock_button.enabled = v; }),
-      a.shock_button.enabled && numberRow('Gap between presses', a.shock_button.cooldown_s, 3, 600, (n, v) => { n.adult.shock_button.cooldown_s = v; }, 's'),
-      a.shock_button.enabled && liveRow('Status', 'live-shock-button')),
-    counterCard('thrust', 'Thrust counter', 'Counts thrusts from SPS on your avatar, or follows a thrust counter prefab. Shown on panels with the Thrust counter widget on.',
-      a.thrust, (n) => n.adult.thrust),
-    card(
-      toggle('Pregnancy', 'Requires Pregnancy-OSC or an avatar with the VPS system. With VPS, your Nyamote cycle can also set Pregnancy/Fertile',
-        a.pregnancy.enabled, (n, v) => { n.adult.pregnancy.enabled = v; }),
-      a.pregnancy.enabled && liveRow('Status', 'live-pregnancy')),
   ];
+}
+
+/** The list of tiles and the picked integration's settings. Rebuilt when the settings, the pick
+ *  or the shockers and toys found change; status updates only touch the tiles' text. */
+function renderInteg() {
+  if (!integ) return;
+  const live = status?.integrations ?? {};
+  integKey = JSON.stringify([live.shockers_found ?? [], (live.toys ?? []).map((t) => t.id)]);
+  tileEls.clear();
+  const tile = (x) => {
+    const b = el('button', { class: 'tile', onclick: () => { integSel = x.id; renderInteg(); } },
+      el('span', { class: 'top' }, el('b', {}, x.name)),
+      el('span', { class: 'st' }, el('span', { class: 'dot' }), el('span', {}, '')));
+    tileEls.set(x.id, b);
+    return b;
+  };
+  $('integ-tiles').replaceChildren(...INTEGS.filter((x) => !x.adult).map(tile));
+  $('adult-tiles').replaceChildren(...INTEGS.filter((x) => x.adult).map(tile));
+  const sel = INTEGS.find((x) => x.id === integSel) ?? INTEGS[0];
+  integSel = sel.id;
+  $('integ-detail').replaceChildren(...sel.cards(integ, live));
+  $('sleep-row').hidden = LINUX || !integ.sleep.enabled;
+  renderTiles();
+  renderLive();
+}
+
+function renderTiles() {
+  if (!integ) return;
+  const live = status?.integrations ?? {};
+  let attention = 0;
+  let shown = 0;
+  let adultShown = 0;
+  for (const x of INTEGS) {
+    const b = tileEls.get(x.id);
+    if (!b) continue;
+    const [kind, text] = x.state(integ, live);
+    if (kind === 'warn') attention++;
+    b.className = `tile ${kind}${x.id === integSel ? ' on' : ''}`;
+    const line = b.querySelector('.st span:last-child');
+    if (line.textContent !== text) line.textContent = text;
+    line.title = text;
+    const visible = integFilter === 'all' || (integFilter === 'on' && x.on(integ))
+      || (integFilter === 'attention' && kind === 'warn') || x.group === integFilter;
+    b.hidden = !visible;
+    if (visible) { shown++; if (x.adult) adultShown++; }
+  }
+  $('adult-h').hidden = adultShown === 0;
+  $('integ-none').hidden = shown > 0;
+  for (const f of $('integ-filters').children) f.classList.toggle('on', f.dataset.f === integFilter);
+  const c = $('integ-count');
+  c.hidden = attention === 0;
+  c.textContent = String(attention);
+}
+
+function onStatusInteg() {
+  const live = status?.integrations ?? {};
+  const key = JSON.stringify([live.shockers_found ?? [], (live.toys ?? []).map((t) => t.id)]);
+  if (key !== integKey) renderInteg();
+  else { renderTiles(); renderLive(); }
 }
 
 /** A counter: on or off, the parameter it reads (empty: found by name), what it counted, and a reset. */
@@ -615,13 +832,6 @@ function renderLive() {
   const p = live.pregnancy;
   set('live-pregnancy', p ? `${p.pregnant ? `Pregnant, ${p.progress}%` : 'Not pregnant'}${p.children ? `, ${p.children} ${p.children === 1 ? 'child' : 'children'}` : ''}`
     : live.apps?.pregnancy ? 'Pregnancy-OSC running, avatar has no parameters' : 'No Pregnancy-OSC or VPS on this avatar');
-}
-
-function onStatusInteg() {
-  const live = status?.integrations ?? {};
-  const key = JSON.stringify([live.shockers_found ?? [], (live.toys ?? []).map((t) => t.id)]);
-  if (key !== integKey) renderInteg();
-  else renderLive();
 }
 
 // --- bug reports ----------------------------------------------------------
@@ -662,26 +872,65 @@ async function loadReports() {
     statusPill(r.status))));
 }
 
-function renderBlocked(list) {
+// --- blocked parameters ----------------------------------------------------
+// The names come from the bridge (`status.blocked`: every parameter on the worn avatar that is
+// not shared). The server's list of parameters it stopped for this account is fetched only when
+// the Help page opens or Refresh is pressed; it adds whether a review was asked.
+
+const BLOCKED_GROUPS = [
+  ['server', 'Stopped by the server', 'Sent too often or filtered. If it was a mistake, ask the team to review it.'],
+  ['yours', 'Your blocklist', 'You blocked these on the dashboard.'],
+  ['system', 'Systems', 'Parts of avatar systems that are never shared, such as face tracking.'],
+  ['vrchat', 'VRChat', 'VRChat\'s own parameters. Only VRChat sets them.'],
+];
+let serverBlocked = new Map(); // name -> the server's entry
+let blockedKey = '';
+
+function renderBlocked(force = false) {
+  const list = status?.blocked ?? [];
+  const key = JSON.stringify([status?.avatar_id ?? null, list, [...serverBlocked.values()]]);
+  if (!force && key === blockedKey) return;
+  blockedKey = key;
+  $('blocked-n').textContent = status?.avatar_id ? `· ${list.length}` : '';
   $('blocked-empty').hidden = list.length > 0;
-  $('blocked').replaceChildren(...list.map((p) => el('li', {},
-    el('span', { class: 'grow' }, el('b', {}, p.name), el('span', { class: 'hint' }, `Blocked ${when(p.created_at)}`)),
-    p.reviewed_at ? el('span', { class: 'hint' }, 'Reviewed: stays blocked')
-      : p.review_at ? el('span', { class: 'hint' }, 'Review asked')
-      : el('button', { class: 'small', onclick: () => askReview(p.name) }, 'Ask for review'))));
+  $('blocked-empty').textContent = status?.avatar_id ? 'Nothing on this avatar is blocked.' : 'Put on an avatar in VRChat to see what is blocked on it.';
+  $('blocked').replaceChildren(...BLOCKED_GROUPS.map(([why, title, hint]) => {
+    const names = list.filter((p) => p.why === why).map((p) => p.name);
+    if (!names.length) return null;
+    return el('div', { class: 'blk-group' },
+      el('h3', {}, title, el('span', { class: 'dim' }, ` · ${names.length}`)),
+      el('p', { class: 'hint why' }, hint),
+      el('ul', { class: 'blk-grid' }, ...names.map((name) => {
+        const p = serverBlocked.get(name);
+        return el('li', {},
+          el('span', { class: 'mono', title: name }, name),
+          why !== 'server' ? null
+            : !p ? el('span', { class: 'hint' }, 'This session')
+            : p.reviewed_at ? el('span', { class: 'hint' }, 'Reviewed: stays blocked')
+            : p.review_at ? el('span', { class: 'hint' }, 'Review asked')
+            : el('button', { class: 'link', onclick: () => askReview(name) }, 'Ask for review'));
+      })));
+  }).filter(Boolean));
+}
+
+function setServerBlocked(list) {
+  serverBlocked = new Map(list.map((p) => [p.name, p]));
+  renderBlocked(true);
 }
 
 async function loadBlocked() {
   showError('blocked-error', null);
-  try { renderBlocked(await invoke('list_blocked')); }
+  try { setServerBlocked(await invoke('list_blocked')); }
   catch (err) { showError('blocked-error', err); }
 }
 
 async function askReview(name) {
   showError('blocked-error', null);
-  try { renderBlocked(await invoke('ask_param_review', { name })); }
+  try { setServerBlocked(await invoke('ask_param_review', { name })); }
   catch (err) { showError('blocked-error', err); }
 }
+
+$('blocked-reload').addEventListener('click', loadBlocked);
 
 function showReport(r) {
   openReport = r;
@@ -805,7 +1054,6 @@ let recSig = '';
 
 const recRowKey = (r) => r.params.join('+');
 const recAvatar = () => status?.record?.avatar_id || status?.avatar_id || null;
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 function recState(r) {
   const e = recEdits[recRowKey(r)] ||= { include: r.include, label: r.label, kind: r.kind };

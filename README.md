@@ -1,6 +1,6 @@
 # Nyamote Bridge
 
-The **Nyamote Bridge** is the small app for Windows and Linux that links VRChat on your PC to your Nyamote panels. This repository holds its installers and its full source code, so you can check exactly what runs on your PC.
+The **Nyamote Bridge** is the small app for Windows and Linux that links VRChat on your PC to your Nyamote panels. This repository holds its installers and its full source code, so you can check exactly what runs on your PC. It also holds the [Android app](#nyamote-for-android).
 
 - Website and dashboard: https://nyamote.lewdreality.com
 - Install and pairing guide: https://nyamote.lewdreality.com/download
@@ -11,6 +11,13 @@ The **Nyamote Bridge** is the small app for Windows and Linux that links VRChat 
 **Linux** (from 0.4.0, x86_64): download the `.AppImage`, make it executable (`chmod +x Nyamote-Bridge_*_amd64.AppImage`) and run it, or install the `.deb` (`sudo apt install ./Nyamote-Bridge_*_amd64.deb`). VRChat runs through Steam's Proton; the bridge finds its files inside the Proton prefix. OyasumiVR and XSOverlay are Windows apps, so those two integrations are hidden on Linux.
 
 Each release lists a SHA-256 checksum for every download, and its tag points at the source it was built from.
+
+## Nyamote for Android
+
+The phone app is your Nyamote dashboard on your phone. Its releases are tagged `app-vX.Y.Z`, with `Nyamote_X.Y.Z.apk` (Android 7 or newer, 64-bit). It is not on Google Play: open the APK on your phone and allow your browser to install apps.
+
+- Every APK is signed with the same key. Its certificate's SHA-256 is `CF:E6:95:5D:30:F9:F9:2F:91:C6:ED:43:A9:C4:80:E3:DA:56:15:01:82:97:6A:E9:A0:F7:07:0A:92:FF:2B:63`.
+- `mobile/src-tauri` holds the app's Android shell: the window, system bars, notifications and panel links. The screens inside it are the Nyamote website's own code, **which is not published here**, so the app can't be built from this repository alone.
 
 ## What the bridge does, and doesn't do
 
@@ -30,6 +37,7 @@ Each release lists a SHA-256 checksum for every download, and its tag points at 
 | `bridge/src-tauri` | The desktop app (Tauri 2): window, tray icon, start with Windows or on sign-in |
 | `bridge/ui` | The window's HTML, CSS and JavaScript (no build step) |
 | `crates/protocol` | Messages and shared rules between the bridge and the server |
+| `mobile/src-tauri` | The Android app's shell (Tauri 2), without its screens |
 
 ## Building it yourself
 

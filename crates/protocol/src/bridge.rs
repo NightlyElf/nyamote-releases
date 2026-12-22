@@ -131,7 +131,42 @@ pub struct IntegrationState {
     /// Counters running on the bridge (the wearer switched them on). Older bridges leave it out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub counters: Vec<CounterKind>,
+    /// Timed locks (Chaster, Emlalock) the wearer shows. Older bridges leave it out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locks: Vec<TimeLock>,
 }
+
+/// A chastity device, cuffs or a lockbox kept shut by a timer at Chaster or Emlalock. Viewers may only
+/// change the timer, never open it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimeLock {
+    /// The bridge's own id; it says nothing about the wearer's account there.
+    pub id: String,
+    pub name: String,
+    /// "Chaster" or "Emlalock".
+    pub service: String,
+    /// When the timer ends (unix seconds); absent when it is hidden.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ends_at: Option<i64>,
+    #[serde(default)]
+    pub frozen: bool,
+    #[serde(default)]
+    pub test: bool,
+    /// The most one press adds, in seconds. 0: viewers only look.
+    pub max_s: u32,
+    /// How much viewers can still add in these 24 hours.
+    pub left_s: u32,
+    /// Viewers may take time off too, at most `max_s` a press.
+    #[serde(default)]
+    pub can_remove: bool,
+    /// Gap between two presses, across all viewers.
+    pub cooldown_s: u32,
+}
+
+/// The smallest change of a lock's timer.
+pub const MIN_LOCK_S: u32 = 60;
+/// The most one press can add or take off (a day), whatever the wearer set.
+pub const MAX_LOCK_S: u32 = 86_400;
 
 /// One time slice of an e-stim waveform lasts this long.
 pub const ESTIM_STEP_MS: u16 = 25;
@@ -375,6 +410,8 @@ pub enum ServerMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         channel: Option<u8>,
     },
+    /// Add time to a lock, or below zero take some off. Only sent for locks the bridge listed.
+    LockTime { lock: String, seconds: i32 },
     /// Stop sharing, as if the wearer pressed stop in the bridge (from the dashboard or the app).
     /// The bridge answers with `sharing { on: false, reason: dashboard }`. Older bridges ignore it.
     StopSharing,

@@ -61,6 +61,9 @@ pub enum ViewerMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         channel: Option<u8>,
     },
+    /// Add time to one of the wearer's locks, or below zero take some off. The server keeps it inside
+    /// the wearer's limits. Needs the panel's Locks widget.
+    LockTime { lock: String, seconds: i32 },
 }
 
 /// Server → viewer.
@@ -172,6 +175,9 @@ pub struct PanelView {
     /// An e-stim box viewers may drive (18+ panels only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estim: Option<crate::bridge::Estim>,
+    /// Timed locks viewers may see (panels with the Locks widget).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locks: Vec<crate::bridge::TimeLock>,
     /// A Pregnancy-OSC status card (18+ panels only).
     #[serde(default)]
     pub pregnancy: bool,
@@ -425,6 +431,7 @@ mod tests {
             toys: vec![],
             shock_button: false,
             estim: None,
+            locks: vec![],
             pregnancy: false,
             preg_stages: true,
             cycle: Some(CycleView { start: 10, length: 2_419_200, now: 20 }),

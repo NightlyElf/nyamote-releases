@@ -14,6 +14,7 @@ pub mod apps;
 pub mod coyote;
 pub mod coyote2;
 pub mod heart_rate;
+pub mod locks;
 pub mod lovense;
 pub mod music;
 pub mod oyasumi;
@@ -222,6 +223,54 @@ pub struct AdultSettings {
     pub coyote: CoyoteSettings,
     /// Count thrusts (from SPS, or a thrust counter prefab).
     pub thrust: CounterCfg,
+    pub chaster: ChasterSettings,
+    pub emlalock: EmlalockSettings,
+}
+
+/// Locks on the wearer's Chaster account.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ChasterSettings {
+    pub enabled: bool,
+    /// The wearer's developer token. Never leaves this PC; sealed on disk.
+    #[serde(with = "crate::secret::opt", skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    pub rules: LockRules,
+}
+
+/// The session on the wearer's Emlalock account.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct EmlalockSettings {
+    pub enabled: bool,
+    pub user_id: String,
+    /// The account's API key. Never leaves this PC; sealed on disk.
+    #[serde(with = "crate::secret::opt", skip_serializing_if = "Option::is_none")]
+    pub apikey: Option<String>,
+    pub rules: LockRules,
+}
+
+/// What viewers may do with the locks of one service.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LockRules {
+    /// The name on panels; empty uses the service's name.
+    pub name: String,
+    pub show_time: bool,
+    /// The most one press adds, in minutes, 0–1440. 0: viewers only look.
+    pub max_min: u32,
+    /// The most all viewers add in 24 hours, in minutes, 0–10080.
+    pub day_min: u32,
+    /// Seconds between two presses, across all viewers, 10–3600.
+    pub cooldown_s: u32,
+    /// Viewers may take time off too (Chaster only, when the lock's permissions allow it).
+    pub allow_remove: bool,
+}
+
+impl Default for LockRules {
+    fn default() -> Self {
+        Self { name: String::new(), show_time: true, max_min: 15, day_min: 120, cooldown_s: 60, allow_remove: false }
+    }
 }
 
 /// A DG-LAB Coyote 3.0 e-stim box over Bluetooth. Viewers set strength and play waveforms, never above
@@ -399,6 +448,23 @@ impl IntegrationSettings {
         self.adult.coyote.enabled
     }
 
+    pub fn chaster_on(&self) -> bool {
+        self.adult.chaster.enabled && self.adult.chaster.token.is_some()
+    }
+
+    pub fn emlalock_on(&self) -> bool {
+        let e = &self.adult.emlalock;
+        e.enabled && !e.user_id.trim().is_empty() && e.apikey.is_some()
+    }
+
+    /// The rules of a lock service, while it is on.
+    pub fn lock_rules(&self, service: locks::LockService) -> Option<&LockRules> {
+        match service {
+            locks::LockService::Chaster => self.chaster_on().then_some(&self.adult.chaster.rules),
+            locks::LockService::Emlalock => self.emlalock_on().then_some(&self.adult.emlalock.rules),
+        }
+    }
+
     pub fn pregnancy_on(&self) -> bool {
         self.adult.pregnancy.enabled
     }
@@ -431,6 +497,8 @@ impl IntegrationSettings {
         s.heart_rate.pulsoid_token = s.heart_rate.pulsoid_token.as_ref().map(|_| String::new());
         s.adult.openshock.token = s.adult.openshock.token.as_ref().map(|_| String::new());
         s.adult.pishock.apikey = s.adult.pishock.apikey.as_ref().map(|_| String::new());
+        s.adult.chaster.token = s.adult.chaster.token.as_ref().map(|_| String::new());
+        s.adult.emlalock.apikey = s.adult.emlalock.apikey.as_ref().map(|_| String::new());
         for p in s.adult.pishock.shockers.values_mut() {
             p.code = p.code.as_ref().map(|_| String::new());
         }
@@ -494,6 +562,10 @@ pub enum Event {
     ShockersFound(Vec<(String, String)>),
     /// The e-stim box now; `None` when it is not connected.
     Estim(Option<nyamote_protocol::bridge::EstimLive>),
+    /// The active locks on one service now.
+    Locks { service: locks::LockService, locks: Vec<locks::LockFound> },
+    /// The service did not take a change of the timer.
+    LockRefused { service: locks::LockService, seconds: i32 },
     /// Something the wearer should know (a device refused, a token is wrong).
     Problem { title: String, body: String },
 }

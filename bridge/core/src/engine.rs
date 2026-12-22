@@ -52,6 +52,10 @@ pub enum Action {
     PressShockButton,
     /// A command for the Coyote e-stim box, already checked and capped.
     Estim(crate::integrations::coyote::EstimCmd),
+    /// Change a lock's timer, already checked and capped.
+    Lock(crate::integrations::locks::LockCmd),
+    /// Write the file with the time viewers added.
+    SaveLocks(Vec<crate::integrations::locks::Added>),
     /// Write the pregnancy file.
     SavePregnancy(Box<crate::pregnancy::Book>),
 }
@@ -699,6 +703,7 @@ impl Engine {
                 out.extend(self.on_shock(shocker, action, intensity, duration_ms, now));
             }
             ServerMsg::ShockButton => out.extend(self.on_shock_button(now)),
+            ServerMsg::LockTime { lock, seconds } => out.extend(self.on_lock_time(&lock, seconds, now)),
             ServerMsg::StopSharing => out.extend(self.set_sharing(false, StopReason::Dashboard)),
             ServerMsg::ToyLevel { toy, function, level } => out.extend(self.on_toy_level(toy, function, level)),
             ServerMsg::EstimStrength { channel, strength } => out.extend(self.on_estim_strength(channel, strength)),

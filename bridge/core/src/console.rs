@@ -120,6 +120,7 @@ pub fn describe_in(msg: &ServerMsg) -> Vec<String> {
         }
         ServerMsg::ToyLevel { toy, function, level } => vec![format!("Toy {toy} function {function}: {:.0}%", level * 100.0)],
         ServerMsg::EstimStrength { channel, strength } => vec![format!("E-stim channel {}: strength {strength}", estim_ch(*channel))],
+        ServerMsg::LockTime { seconds, .. } => vec![format!("Lock: {:+} min", seconds / 60)],
         ServerMsg::EstimWave { channel, wave } => vec![format!("E-stim channel {}: waveform of {} ms", estim_ch(*channel), wave.len() * 25)],
         ServerMsg::EstimStop { channel } => vec![channel.map_or_else(|| "E-stim: stop".into(), |c| format!("E-stim channel {}: stop", estim_ch(c)))],
         other => vec![tag(other)],

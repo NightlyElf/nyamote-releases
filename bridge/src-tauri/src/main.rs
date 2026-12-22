@@ -67,6 +67,8 @@ fn set_integrations(state: State<'_, App>, mut integrations: IntegrationSettings
     let old = &s.integrations;
     integrations.adult.openshock.token = old.adult.openshock.token.clone();
     integrations.adult.pishock.apikey = old.adult.pishock.apikey.clone();
+    integrations.adult.chaster.token = old.adult.chaster.token.clone();
+    integrations.adult.emlalock.apikey = old.adult.emlalock.apikey.clone();
     integrations.heart_rate.pulsoid_token = old.heart_rate.pulsoid_token.clone();
     let old_ps = &old.adult.pishock.shockers;
     integrations.adult.pishock.shockers.retain(|id, _| old_ps.contains_key(id));
@@ -140,6 +142,49 @@ fn set_pishock_key(state: State<'_, App>, apikey: String) -> CmdResult<Integrati
     let apikey = apikey.trim().to_string();
     i.adult.pishock.apikey = (!apikey.is_empty()).then_some(apikey);
     apply_integrations(&state, &mut s, i)
+}
+
+/// Store (or with an empty string, forget) the Chaster token or the Emlalock API key. It never goes back
+/// to the window.
+#[tauri::command]
+fn set_lock_key(state: State<'_, App>, service: integrations::locks::LockService, key: String) -> CmdResult<IntegrationSettings> {
+    let key = key.trim().to_string();
+    if key.len() > 4096 || key.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(format!("That does not look like a key from {}.", service.name()));
+    }
+    let key = (!key.is_empty()).then_some(key);
+    let mut s = state.settings.lock().unwrap();
+    let mut i = s.integrations.clone();
+    match service {
+        integrations::locks::LockService::Chaster => i.adult.chaster.token = key,
+        integrations::locks::LockService::Emlalock => i.adult.emlalock.apikey = key,
+    }
+    apply_integrations(&state, &mut s, i)
+}
+
+/// Open the page where the wearer gets that key. The addresses are fixed; the window cannot pass one.
+#[tauri::command]
+fn open_lock_keys(service: integrations::locks::LockService) -> CmdResult<()> {
+    open_link(match service {
+        integrations::locks::LockService::Chaster => integrations::locks::CHASTER_TOKEN_PAGE,
+        integrations::locks::LockService::Emlalock => integrations::locks::EMLALOCK_KEY_PAGE,
+    })
+}
+
+/// The wearer opens their own Chaster lock. Only this window can ask for it: neither the server nor a
+/// viewer has a message that ends here. It works with sharing off and in Safety mode too.
+#[tauri::command]
+async fn unlock_lock(state: State<'_, App>, id: String, emergency: bool) -> CmdResult<integrations::locks::Unlocked> {
+    let token = state.settings.lock().unwrap().integrations.adult.chaster.token.clone().ok_or("There is no Chaster token.")?;
+    let done = integrations::locks::Chaster::new(&token).unlock(&id, emergency).await.map_err(|e| e.to_string());
+    state.bridge.send(Command::ReadLocks(integrations::locks::LockService::Chaster));
+    done
+}
+
+/// The wearer's locks on Chaster.
+#[tauri::command]
+fn open_chaster_locks() -> CmdResult<()> {
+    open_link(integrations::locks::CHASTER_LOCKS_PAGE)
 }
 
 /// Add a PiShock shocker by its share code. The code never goes back to the window; the shocker
@@ -455,6 +500,7 @@ fn main() {
                 safe_mode: settings.safe_mode,
                 integrations: settings.integrations.clone(),
                 pregnancy_file: Some(data_dir.join("pregnancy.json")),
+                locks_file: Some(data_dir.join("locks.json")),
                 ..Options::default()
             };
             let bridge = tauri::async_runtime::block_on(start(opts))?;
@@ -573,6 +619,10 @@ fn main() {
             set_integrations,
             set_openshock_token,
             set_pishock_key,
+            set_lock_key,
+            open_lock_keys,
+            unlock_lock,
+            open_chaster_locks,
             set_pulsoid_token,
             open_pulsoid_keys,
             open_update,

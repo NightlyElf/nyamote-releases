@@ -3,12 +3,13 @@
 
 use std::time::{Duration, Instant};
 
-use nyamote_protocol::bridge::{BridgeMsg, Estim, EstimChannel, EstimLive, EstimStep, IntegrationState, NoticeLevel, Pregnancy, ShockAction, StopReason, Toy, Track};
+use nyamote_protocol::bridge::{BridgeMsg, Estim, EstimChannel, EstimLive, EstimStep, IntegrationState, NoticeLevel, Pregnancy, ShockAction, StopReason, TimeLock, Toy, Track, MAX_LOCK_S, MIN_LOCK_S};
 use serde::Serialize;
 
 use super::{Action, Engine, OscOut};
 use crate::integrations::apps::OtherApps;
 use crate::integrations::coyote::{self, EstimCmd};
+use crate::integrations::locks::{Added, LockCmd, LockFound, LockService};
 use crate::integrations::{heart_rate, pishock, Event, IntegrationSettings, SleepAction, ToySource};
 
 /// Integration state the window shows.
@@ -33,6 +34,8 @@ pub struct LiveIntegrations {
     pub estim: Option<EstimLive>,
     /// Switched-on counters (headpats, boops, thrusts).
     pub counters: Vec<super::CounterLive>,
+    /// Active locks at Chaster and Emlalock.
+    pub locks: Vec<LockFound>,
 }
 
 /// Integration state kept by the engine.
@@ -52,6 +55,16 @@ pub(super) struct Integ {
     pub last_button: Option<Instant>,
     /// A viewer set an e-stim strength or waveform since the last stop.
     pub estim_active: bool,
+    /// When a viewer last changed each service's timer.
+    pub last_lock: std::collections::HashMap<LockService, Instant>,
+    /// What viewers added in the last 24 hours.
+    pub lock_added: Vec<Added>,
+}
+
+const DAY_S: i64 = 86_400;
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
 impl Engine {
@@ -95,6 +108,7 @@ impl Engine {
         if !s.openshock_on() {
             self.status.integrations.shockers_found.clear();
         }
+        self.status.integrations.locks.retain(|l| s.lock_rules(l.service).is_some());
         if !s.sleep.enabled {
             self.status.integrations.asleep = false;
             self.status.integrations.oyasumi = false;
@@ -119,6 +133,7 @@ impl Engine {
                 .then_some(self.status.integrations.asleep),
             estim: self.estim_listed(),
             counters: self.counters_listed(),
+            locks: self.locks_listed(),
         }
     }
 
@@ -236,8 +251,94 @@ impl Engine {
                 self.server(&mut out, BridgeMsg::EstimStatus { status });
                 self.push_integrations(&mut out);
             }
+            Event::Locks { service, locks } => {
+                if self.integ.settings.lock_rules(service).is_none() {
+                    return out;
+                }
+                let list = &mut self.status.integrations.locks;
+                list.retain(|l| l.service != service);
+                list.extend(locks);
+                list.sort_by_key(|l| (l.service != LockService::Chaster, l.id.clone()));
+                self.push_integrations(&mut out);
+            }
+            // The time was not added, so it does not count.
+            Event::LockRefused { service, seconds } => {
+                if let Some(i) = self.integ.lock_added.iter().rposition(|a| a.service == service && i64::from(a.seconds) == i64::from(seconds)) {
+                    self.integ.lock_added.remove(i);
+                    out.push(Action::SaveLocks(self.integ.lock_added.clone()));
+                    self.push_integrations(&mut out);
+                }
+            }
             Event::Problem { title, body } => self.notice(&mut out, NoticeLevel::Warn, title, body),
         }
+        out
+    }
+
+    /// The time viewers added before the bridge started.
+    pub fn set_lock_added(&mut self, added: Vec<Added>) {
+        self.integ.lock_added = added;
+    }
+
+    /// Seconds viewers can still add at this service in these 24 hours.
+    fn lock_left(&self, service: LockService, day_min: u32, now: i64) -> u32 {
+        // An entry from the future (the PC's clock was changed) still counts.
+        let used = self.integ.lock_added.iter().filter(|a| a.service == service && now - a.at < DAY_S).fold(0u32, |n, a| n.saturating_add(a.seconds));
+        (day_min.min(10_080) * 60).saturating_sub(used)
+    }
+
+    /// The locks as panels see them, with the wearer's limits.
+    fn locks_listed(&self) -> Vec<TimeLock> {
+        let now = unix_now();
+        let all = &self.status.integrations.locks;
+        all.iter()
+            .enumerate()
+            .filter_map(|(i, l)| {
+                let r = self.integ.settings.lock_rules(l.service)?;
+                let base = if r.name.trim().is_empty() { l.service.name().to_owned() } else { r.name.trim().chars().take(40).collect() };
+                // Several locks at one service: number them.
+                let nth = all[..i].iter().filter(|o| o.service == l.service).count() + 1;
+                Some(TimeLock {
+                    id: l.wire_id(),
+                    name: if nth > 1 { format!("{base} {nth}") } else { base },
+                    service: l.service.name().into(),
+                    ends_at: l.ends_at.filter(|_| r.show_time),
+                    frozen: l.frozen,
+                    test: l.test,
+                    max_s: r.max_min.saturating_mul(60).min(MAX_LOCK_S),
+                    left_s: self.lock_left(l.service, r.day_min, now),
+                    can_remove: r.allow_remove && r.max_min > 0 && l.service == LockService::Chaster,
+                    cooldown_s: r.cooldown_s.clamp(10, 3600),
+                })
+            })
+            .collect()
+    }
+
+    /// A viewer changed a lock's timer. Every rule is checked again here, on the wearer's PC.
+    pub(super) fn on_lock_time(&mut self, lock: &str, seconds: i32, now: Instant) -> Vec<Action> {
+        if !self.devices_allowed() {
+            return Vec::new();
+        }
+        let Some(info) = self.locks_listed().into_iter().find(|l| l.id == lock) else { return Vec::new() };
+        let Some(found) = self.status.integrations.locks.iter().find(|l| l.wire_id() == lock).cloned() else { return Vec::new() };
+        let most = if seconds > 0 { info.max_s.min(info.left_s) } else if info.can_remove { info.max_s } else { 0 };
+        if seconds == 0 || most < MIN_LOCK_S {
+            return Vec::new();
+        }
+        let gap = Duration::from_secs(info.cooldown_s.into());
+        if self.integ.last_lock.get(&found.service).is_some_and(|last| now.saturating_duration_since(*last) < gap) {
+            return Vec::new();
+        }
+        self.integ.last_lock.insert(found.service, now);
+        let amount = seconds.unsigned_abs().clamp(MIN_LOCK_S, most);
+        let mut out = Vec::new();
+        if seconds > 0 {
+            let at = unix_now();
+            self.integ.lock_added.retain(|a| at - a.at < DAY_S);
+            self.integ.lock_added.push(Added { service: found.service, at, seconds: amount });
+            out.push(Action::SaveLocks(self.integ.lock_added.clone()));
+        }
+        out.push(Action::Lock(LockCmd { service: found.service, id: found.id, seconds: amount as i32 * seconds.signum() }));
+        self.push_integrations(&mut out);
         out
     }
 
@@ -676,6 +777,70 @@ mod tests {
         s.adult.coyote.labels = ["Thighs".into(), "".into()];
         e.set_integrations(s);
         e
+    }
+
+    fn locked() -> (Engine, String) {
+        let mut s = IntegrationSettings::default();
+        s.adult.chaster.enabled = true;
+        s.adult.chaster.token = Some("t".into());
+        s.adult.chaster.rules.day_min = 20;
+        let mut e = ready();
+        e.set_integrations(s);
+        let l = LockFound { service: LockService::Chaster, id: "real-id".into(), title: "My week".into(), ends_at: Some(99), frozen: false, test: false, ready: false, emergency: true };
+        let id = l.wire_id();
+        let out = e.on_integration(Event::Locks { service: LockService::Chaster, locks: vec![l] }, Instant::now());
+        let sent = serde_json::to_string(&out.iter().find_map(|a| if let Action::Server(m) = a { Some(m) } else { None }).unwrap()).unwrap();
+        assert!(sent.contains(&id) && !sent.contains("real-id") && !sent.contains("My week"), "{sent}");
+        (e, id)
+    }
+
+    fn lock_cmd(out: &[Action]) -> Option<i32> {
+        out.iter().find_map(|a| if let Action::Lock(c) = a { Some(c.seconds) } else { None })
+    }
+
+    #[test]
+    fn lock_time_stays_inside_the_wearers_limits() {
+        let (mut e, id) = locked();
+        let t = Instant::now();
+        let min = |n: u64| t + Duration::from_secs(60 * n);
+        assert_eq!(lock_cmd(&e.on_lock_time("ch:other", 300, t)), None);
+        assert_eq!(lock_cmd(&e.on_lock_time(&id, -300, t)), None, "taking time off is not allowed");
+        assert_eq!(lock_cmd(&e.on_lock_time(&id, i32::MAX, t)), Some(900), "capped to 15 minutes");
+        assert_eq!(lock_cmd(&e.on_lock_time(&id, 300, t + Duration::from_secs(5))), None, "too soon");
+        assert_eq!(lock_cmd(&e.on_lock_time(&id, 900, min(1))), Some(300), "only 5 of the 20 minutes are left");
+        assert_eq!(lock_cmd(&e.on_lock_time(&id, 60, min(2))), None, "the day is full");
+        // A refused change gives its minutes back; a day later all are free again.
+        e.on_integration(Event::LockRefused { service: LockService::Chaster, seconds: 300 }, min(2));
+        assert_eq!(e.locks_listed()[0].left_s, 300);
+        for a in &mut e.integ.lock_added {
+            a.at -= DAY_S;
+        }
+        assert_eq!(e.locks_listed()[0].left_s, 1200);
+
+        let mut s = e.integrations().clone();
+        s.adult.chaster.rules.allow_remove = true;
+        s.adult.chaster.rules.show_time = false;
+        e.set_integrations(s);
+        assert_eq!(e.locks_listed()[0].ends_at, None);
+        assert_eq!(lock_cmd(&e.on_lock_time(&id, i32::MIN, min(5))), Some(-900));
+    }
+
+    #[test]
+    fn lock_time_obeys_safety_and_the_switch() {
+        let (mut e, id) = locked();
+        e.set_safe_mode(true);
+        assert_eq!(lock_cmd(&e.on_lock_time(&id, 300, Instant::now())), None);
+        e.set_safe_mode(false);
+        e.set_sharing(false, StopReason::Wearer);
+        assert_eq!(lock_cmd(&e.on_lock_time(&id, 300, Instant::now())), None);
+        e.set_sharing(true, StopReason::Wearer);
+        let mut s = e.integrations().clone();
+        s.adult.chaster.rules.max_min = 0;
+        e.set_integrations(s.clone());
+        assert_eq!(lock_cmd(&e.on_lock_time(&id, 300, Instant::now())), None, "look only");
+        s.adult.chaster.enabled = false;
+        let _ = e.set_integrations(s);
+        assert!(e.locks_listed().is_empty() && e.status().integrations.locks.is_empty());
     }
 
     #[test]

@@ -57,6 +57,8 @@ pub struct Options {
     pub vrchat_log_dir: Option<PathBuf>,
     /// Where the pregnancy the bridge runs is kept; `None` keeps it only while the bridge runs.
     pub pregnancy_file: Option<PathBuf>,
+    /// Where the time viewers added to locks is kept.
+    pub locks_file: Option<PathBuf>,
     /// The wearer's integrations (all off by default).
     pub integrations: IntegrationSettings,
 }
@@ -77,6 +79,7 @@ impl Default for Options {
             osc_dir: vrchat::default_osc_dir(),
             vrchat_log_dir: vrclog::default_log_dir(),
             pregnancy_file: None,
+            locks_file: None,
             integrations: IntegrationSettings::default(),
         }
     }
@@ -110,6 +113,8 @@ pub enum Command {
     ResetCounter(nyamote_protocol::prefabs::CounterKind),
     /// The wearer runs or changes their pregnancy.
     Pregnancy(crate::engine::PregCmd),
+    /// Read the locks of a service again, after the wearer opened one.
+    ReadLocks(crate::integrations::locks::LockService),
     /// The wearer changed the Integrations page.
     SetIntegrations(Box<IntegrationSettings>),
     /// Tell the server sharing stopped, release everything, then end.
@@ -204,6 +209,9 @@ pub async fn start(opts: Options) -> Result<Handle> {
     if let Some(f) = &opts.pregnancy_file {
         engine.set_pregnancy_book(crate::pregnancy::Book::load(f));
     }
+    if let Some(f) = &opts.locks_file {
+        engine.set_lock_added(crate::integrations::locks::load_added(f));
+    }
     let (status_tx, status_rx) = watch::channel(engine.status());
     let (events_tx, _) = broadcast::channel(32);
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
@@ -231,6 +239,7 @@ pub async fn start(opts: Options) -> Result<Handle> {
         running: Running::new(integ_tx),
         shock_button_port: None,
         pregnancy_file: opts.pregnancy_file.clone(),
+        locks_file: opts.locks_file.clone(),
     };
     rt.set_integrations(opts.integrations);
     rt.connect(opts.server_url, opts.token);
@@ -284,6 +293,7 @@ struct Runtime {
     /// The VRC Shock Button app's OSC port on this PC, from mDNS.
     shock_button_port: Option<u16>,
     pregnancy_file: Option<PathBuf>,
+    locks_file: Option<PathBuf>,
 }
 
 async fn next_link_event(link: &mut Option<LinkTask>) -> Option<LinkEvent> {
@@ -414,6 +424,14 @@ impl Runtime {
                 Action::Toy { toy, function, level } => self.running.toy(&toy, function, level),
                 Action::PressShockButton => self.press_shock_button(),
                 Action::Estim(cmd) => self.running.estim(cmd),
+                Action::Lock(cmd) => self.running.lock(cmd),
+                Action::SaveLocks(list) => {
+                    if let Some(f) = &self.locks_file {
+                        if let Err(e) = crate::integrations::locks::save_added(f, &list) {
+                            tracing::warn!("saving the lock times: {e:#}");
+                        }
+                    }
+                }
                 Action::SavePregnancy(book) => {
                     if let Some(f) = &self.pregnancy_file {
                         if let Err(e) = book.save(f) {
@@ -460,6 +478,10 @@ impl Runtime {
             Command::RecordDiscard => self.engine.discard_recording(),
             Command::ResetCounter(kind) => self.engine.reset_counter(kind),
             Command::Pregnancy(cmd) => self.engine.preg_command(cmd),
+            Command::ReadLocks(service) => {
+                self.running.lock(crate::integrations::locks::LockCmd { service, id: String::new(), seconds: 0 });
+                Vec::new()
+            }
             Command::SetIntegrations(s) => {
                 self.set_integrations(*s);
                 Vec::new()

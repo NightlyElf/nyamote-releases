@@ -737,6 +737,14 @@ const INTEGS = [
       return n ? ['ok', plural(n, 'shocker', 'shockers')] : ['warn', 'No shockers added'];
     },
     cards: (i) => renderPiShock(i.adult.pishock) },
+  { id: 'chaster', name: 'Chaster', adult: true,
+    on: (i) => i.adult.chaster.enabled,
+    state: (i, live) => lockState('chaster', i.adult.chaster.enabled, i.adult.chaster.token != null, 'No token', live),
+    cards: (i, live) => lockCards('chaster', i, live) },
+  { id: 'emlalock', name: 'Emlalock', adult: true,
+    on: (i) => i.adult.emlalock.enabled,
+    state: (i, live) => lockState('emlalock', i.adult.emlalock.enabled, i.adult.emlalock.apikey != null && !!i.adult.emlalock.user_id, 'No user id or key', live),
+    cards: (i, live) => lockCards('emlalock', i, live) },
   { id: 'intiface', name: 'Intiface', adult: true,
     on: (i) => i.adult.toys.enabled,
     state: (i, live) => {
@@ -837,9 +845,80 @@ function openShockCards(i, live) {
   ];
 }
 
+function lockState(service, on, ready, missing, live) {
+  if (!on) return ['off', 'Off'];
+  if (!ready) return ['warn', missing];
+  const n = (live.locks ?? []).filter((l) => l.service === service).length;
+  return n ? ['ok', plural(n, 'lock', 'locks')] : ['warn', 'No active lock'];
+}
+
+/** The wearer opens their own Chaster lock, then sees the combination once. */
+async function unlockLock(l, emergency) {
+  const sure = emergency
+    ? await ask('Your lock ends right now and this can\'t be undone. Chaster records it as an emergency unlock and tells your keyholder, if you have one.', { title: 'Emergency unlock?', ok: 'Unlock now', danger: true })
+    : await ask('This ends your session on Chaster.', { title: 'Unlock now?', ok: 'Unlock' });
+  if (!sure) return;
+  let r;
+  try { r = await invoke('unlock_lock', { id: l.id, emergency }); }
+  catch (err) {
+    if (await ask(`${err} You can also try on Chaster itself. In an emergency, don't wait: use your spare key or cut the device off.`, { title: 'It did not unlock', ok: 'Open Chaster' })) invoke('open_chaster_locks').catch(showIntegError);
+    return;
+  }
+  if (r.code) await ask(`Your combination: ${r.code}`, { title: 'Unlocked', ok: 'Done', cancel: false });
+  else if (await ask(r.picture ? 'Your combination is a picture. See it on Chaster.' : 'If your lock has a combination, see it on Chaster.', { title: 'Unlocked', ok: 'Open Chaster' })) {
+    invoke('open_chaster_locks').catch(showIntegError);
+  }
+}
+
+/** Under an active lock: the way out it has. */
+function unlockRow(l) {
+  const ready = l.ready || (l.ends_at && l.ends_at * 1000 <= Date.now());
+  const text = l.service === 'emlalock' ? 'Emlalock only lets you unlock on its own site.'
+    : ready ? 'Your lock can be opened.'
+      : l.emergency ? 'Need out? Ends the lock at once. Only you can press this.'
+        : 'This lock has no emergency unlock. It is chosen on Chaster when a lock is made.';
+  return el('div', { class: 'row' }, el('span', { class: 'dim' }, text),
+    l.service === 'chaster' && ready && el('button', { class: 'small', onclick: () => unlockLock(l, false) }, 'Unlock'),
+    l.service === 'chaster' && !l.ready && l.emergency && el('button', { class: 'small danger', onclick: () => unlockLock(l, true) }, 'Emergency unlock'));
+}
+
+/** Chaster or Emlalock: the key, the active locks and what viewers may do. */
+function lockCards(service, i, live) {
+  const s = i.adult[service], chaster = service === 'chaster', name = chaster ? 'Chaster' : 'Emlalock';
+  const saved = (chaster ? s.token : s.apikey) != null, key = chaster ? 'Token' : 'API key';
+  const input = el('input', { type: 'password', placeholder: key, autocomplete: 'off', 'aria-label': `${name} ${key}` });
+  const rule = (f) => (n, v) => { n.adult[service].rules[f] = v; };
+  const locks = (live.locks ?? []).filter((l) => l.service === service);
+  const about = (l) => [l.frozen ? 'frozen' : l.ends_at ? `until ${when(l.ends_at)}` : 'timer hidden', l.test && 'test lock'].filter(Boolean).join(', ');
+  const cards = [card(
+    toggle(name, `For cages, cuffs and lockboxes locked with ${name}. Viewers can add time, never open it.`, s.enabled, (n, v) => { n.adult[service].enabled = v; }),
+    s.enabled && !chaster && textRow('User id', s.user_id, (n, v) => { n.adult.emlalock.user_id = v; }),
+    s.enabled && el('div', { class: 'row' },
+      el('span', { class: 'dim' }, saved ? `${key} saved` : `No ${key === 'Token' ? 'token' : key}`),
+      el('span', { class: 'num' }, input,
+        el('button', { class: 'small', onclick: () => input.value.trim() && integCall('set_lock_key', { service, key: input.value.trim() }) }, 'Save'),
+        saved && el('button', { class: 'small danger', onclick: () => integCall('set_lock_key', { service, key: '' }) }, 'Forget'))),
+    s.enabled && el('div', { class: 'row' },
+      el('span', { class: 'dim' }, chaster ? 'Make an application there, then a token for yourself in its Tokens tab.' : 'Both are in your Emlalock settings, under API.'),
+      el('button', { class: 'small', onclick: () => invoke('open_lock_keys', { service }).catch(showIntegError) }, `Open ${name}`)),
+    ...(s.enabled && saved ? (locks.length ? locks : [null]).flatMap((l) => [el('div', { class: 'row' },
+      el('span', { class: 'dim ellipsis' }, l ? l.title || 'Your session' : 'Active now'), el('span', { class: 'ellipsis' }, l ? about(l) : 'No active lock')), l && unlockRow(l)]) : []))];
+  if (!s.enabled) return cards;
+  const r = s.rules;
+  cards.push(card(el('div', { class: 'row head' }, 'What viewers can do'),
+    textRow('Name on panels', r.name, rule('name'), { placeholder: name, maxlength: '40' }),
+    toggle('Show the time left', 'A timer hidden from you stays hidden.', r.show_time, rule('show_time')),
+    numberRow('Most per press', r.max_min, 0, 1440, rule('max_min'), 'min'),
+    numberRow('Most per 24 hours, all viewers', r.day_min, 0, 10080, rule('day_min'), 'min'),
+    numberRow('Gap between presses', r.cooldown_s, 10, 3600, rule('cooldown_s'), 's'),
+    chaster && toggle('Viewers can take time off', 'Works only if your lock\'s permissions let you.', r.allow_remove, rule('allow_remove')),
+    el('p', { class: 'hint foot-note' }, 'With 0 per press, viewers only see the lock. Added time may be impossible to undo, so start low. Safety mode stops new changes but does not open your lock. Always keep a spare key or cutting tool too: unlocking needs the internet and the service.')));
+  return cards;
+}
+
 /** What the settings pane is built from besides the settings. */
 function integShape(live) {
-  return JSON.stringify([live.shockers_found ?? [], (live.toys ?? []).map((t) => t.id), integSel === 'pregnancy' && pregShape(live)]);
+  return JSON.stringify([live.shockers_found ?? [], (live.toys ?? []).map((t) => t.id), live.locks ?? [], integSel === 'pregnancy' && pregShape(live)]);
 }
 
 /** The list of tiles and the picked integration's settings. Rebuilt when the settings, the pick,

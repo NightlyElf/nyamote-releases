@@ -4,6 +4,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use super::coyote::EstimCmd;
+use super::locks::{self, LockCmd, LockService};
 use super::openshock::ShockCmd;
 use super::toys::ToyCmd;
 use super::{apps, coyote, heart_rate, lovense, music, openshock, oyasumi, pishock, procs, pulsoid, toys, xsoverlay, Event, HrSource, IntegrationSettings, ToySource};
@@ -38,12 +39,14 @@ pub struct Running {
     intiface: Option<Feed<ToyCmd, String>>,
     lovense: Option<Feed<ToyCmd, String>>,
     coyote: Option<Feed<EstimCmd, ()>>,
+    chaster: Option<Feed<LockCmd, String>>,
+    emlalock: Option<Feed<LockCmd, (String, String)>>,
     xs: Option<xsoverlay::Notifier>,
 }
 
 impl Running {
     pub fn new(events: mpsc::UnboundedSender<Event>) -> Self {
-        Self { events, apps: None, sleep: None, music: None, heart: None, shock: None, pishock: None, intiface: None, lovense: None, coyote: None, xs: None }
+        Self { events, apps: None, sleep: None, music: None, heart: None, shock: None, pishock: None, intiface: None, lovense: None, coyote: None, chaster: None, emlalock: None, xs: None }
     }
 
     /// Start what was turned on, stop what was turned off, restart what changed.
@@ -119,6 +122,25 @@ impl Running {
             });
         }
 
+        let want = s.chaster_on().then(|| s.adult.chaster.token.clone().unwrap_or_default());
+        if self.chaster.as_ref().map(|f| &f.key) != want.as_ref() {
+            self.chaster = want.map(|key| {
+                let (tx, rx) = mpsc::unbounded_channel();
+                tokio::spawn(locks::run(LockService::Chaster, locks::Chaster::new(&key), rx, self.events.clone()));
+                Feed { key, tx }
+            });
+        }
+
+        let em = &s.adult.emlalock;
+        let want = s.emlalock_on().then(|| (em.user_id.trim().to_string(), em.apikey.clone().unwrap_or_default()));
+        if self.emlalock.as_ref().map(|f| &f.key) != want.as_ref() {
+            self.emlalock = want.map(|key| {
+                let (tx, rx) = mpsc::unbounded_channel();
+                tokio::spawn(locks::run(LockService::Emlalock, locks::Emlalock::new(&key.0, &key.1), rx, self.events.clone()));
+                Feed { key, tx }
+            });
+        }
+
         let want = s.toys_on().then(|| s.adult.toys.intiface_url.clone());
         if self.intiface.as_ref().map(|f| &f.key) != want.as_ref() {
             if self.intiface.take().is_some() {
@@ -169,6 +191,16 @@ impl Running {
 
     pub fn shock(&self, cmd: ShockCmd) {
         let tx = if cmd.shocker.starts_with(pishock::PREFIX) { self.pishock.as_ref().map(|f| &f.tx) } else { self.shock.as_ref().map(|f| &f.tx) };
+        if let Some(tx) = tx {
+            let _ = tx.send(cmd);
+        }
+    }
+
+    pub fn lock(&self, cmd: LockCmd) {
+        let tx = match cmd.service {
+            LockService::Chaster => self.chaster.as_ref().map(|f| &f.tx),
+            LockService::Emlalock => self.emlalock.as_ref().map(|f| &f.tx),
+        };
         if let Some(tx) = tx {
             let _ = tx.send(cmd);
         }

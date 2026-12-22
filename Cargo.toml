@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/protocol", "bridge/core", "bridge/src-tauri"]
+exclude = ["mobile/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

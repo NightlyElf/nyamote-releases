@@ -1,0 +1,6 @@
+<resources>
+    <!-- The window behind the web page: the app's dark background, so opening it does not flash white. -->
+    <style name="Theme.nyamote_mobile" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/app_background</item>
+    </style>
+</resources>

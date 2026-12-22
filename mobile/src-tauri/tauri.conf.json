@@ -1,0 +1,42 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Nyamote",
+  "version": "0.1.0",
+  "identifier": "com.nyamote.com",
+  "build": {
+    "frontendDist": "../../web/build",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "npm --prefix ../web run build"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Nyamote",
+        "width": 420,
+        "height": 860,
+        "backgroundColor": "#0b0c0f"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https: http://localhost:* http://127.0.0.1:* http://[::1]:*; connect-src 'self' ipc: http://ipc.localhost https: wss: http://localhost:* http://127.0.0.1:* http://[::1]:* ws://localhost:* ws://127.0.0.1:* ws://[::1]:*"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "copyright": "© 2026 Elfie. All rights reserved.",
+    "targets": "all",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.png", "icons/icon.ico"],
+    "shortDescription": "Nyamote",
+    "longDescription": "Your Nyamote dashboard and remote on the phone."
+  },
+  "plugins": {
+    "deep-link": {
+      "mobile": [
+        { "scheme": ["https"], "host": "nyamote.lewdreality.com", "pathPrefix": ["/p/"], "appLink": true },
+        { "scheme": ["nyamote"], "appLink": false }
+      ],
+      "desktop": { "schemes": ["nyamote"] }
+    }
+  }
+}

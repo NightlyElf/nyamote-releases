@@ -15,19 +15,19 @@ use tokio::sync::mpsc;
 use super::openshock::ShockCmd;
 use super::Event;
 
-pub const API: &str = "https://do.pishock.com/api/apioperate";
+/// The share code goes at the end. The old `do.pishock.com/api/apioperate` is gone (404 since 2026).
+pub const API: &str = "https://api.pishock.com/Shockers/OperateByShare/";
 /// Shocker ids on the wire carry this prefix; the rest is the bridge's own number for the code.
 pub const PREFIX: &str = "ps:";
-/// PiShock counts whole seconds, 1–15.
+/// Whole seconds, 1–15: longer is refused.
 pub const MIN_DURATION_MS: u16 = 1000;
 pub const MAX_DURATION_MS: u16 = 15_000;
 pub const STEP_MS: u16 = 1000;
-/// What PiShock answers when the command went through. Everything else is a reason it did not.
-const OK: &str = "Operation Succeeded.";
 
 /// The account the commands are sent as.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
+    /// Not needed to send; a new account restarts the connection.
     pub username: String,
     pub apikey: String,
 }
@@ -37,35 +37,42 @@ pub trait Api: Send + Sync + 'static {
     fn operate(&self, code: &str, cmd: &ShockCmd) -> impl Future<Output = Result<()>> + Send;
 }
 
-/// The body of `POST /api/apioperate`. Values are strings, as in PiShock's own examples.
-pub fn body(account: &Account, code: &str, cmd: &ShockCmd) -> Json {
+/// The body of `POST /Shockers/OperateByShare/{code}`.
+pub fn body(cmd: &ShockCmd) -> Json {
     let op = match cmd.action {
-        ShockAction::Shock => "0",
-        ShockAction::Vibrate => "1",
-        ShockAction::Beep => "2",
+        ShockAction::Shock => 0,
+        ShockAction::Vibrate => 1,
+        ShockAction::Beep => 2,
     };
-    let secs = (cmd.duration_ms.clamp(MIN_DURATION_MS, MAX_DURATION_MS) + STEP_MS / 2) / STEP_MS;
+    let ms = (cmd.duration_ms.clamp(MIN_DURATION_MS, MAX_DURATION_MS) + STEP_MS / 2) / STEP_MS * STEP_MS;
     json!({
-        "Username": account.username,
-        "Apikey": account.apikey,
-        "Code": code,
-        "Name": "Nyamote",
-        "Op": op,
-        "Duration": secs.to_string(),
-        "Intensity": cmd.intensity.clamp(1, 100).to_string(),
+        "AgentName": "Nyamote",
+        "Operation": op,
+        "Duration": ms,
+        "Intensity": cmd.intensity.clamp(1, 100),
     })
 }
 
-/// PiShock answers 200 with a sentence either way.
-pub fn check(answer: &str) -> Result<()> {
-    let answer = answer.trim();
-    if answer == OK {
-        Ok(())
-    } else if answer.is_empty() {
-        Err(anyhow!("PiShock gave no answer"))
-    } else {
-        Err(anyhow!("{}", answer.chars().take(200).collect::<String>()))
-    }
+/// Where a command for this share code goes; `None` for a code that can't be one.
+pub fn url(code: &str) -> Option<String> {
+    let code = code.trim();
+    (!code.is_empty() && code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')).then(|| format!("{API}{code}"))
+}
+
+/// PiShock answers with a status: 2xx went through, the rest is a reason it did not.
+pub fn check(status: u16) -> Result<()> {
+    Err(anyhow!("{}", match status {
+        200..=299 => return Ok(()),
+        401 | 403 => "PiShock refused the API key.".to_string(),
+        404 => "PiShock doesn't know that share code.".into(),
+        405 => "That share code doesn't allow this.".into(),
+        406 => "The PiShock needs its V3 firmware.".into(),
+        410 => "That share code is locked.".into(),
+        412 => "The intensity is over the share code's limit.".into(),
+        416 => "The length is over the share code's limit.".into(),
+        503 => "The shocker or its share code is paused.".into(),
+        s => format!("PiShock answered {s}."),
+    }))
 }
 
 pub struct Http {
@@ -86,11 +93,18 @@ impl Http {
 
 impl Api for Http {
     async fn operate(&self, code: &str, cmd: &ShockCmd) -> Result<()> {
-        let resp = self.client.post(API).json(&body(&self.account, code, cmd)).send().await.context("PiShock unreachable")?;
-        if !resp.status().is_success() {
-            return Err(anyhow!("PiShock answered {}", resp.status()));
-        }
-        check(&resp.text().await.unwrap_or_default())
+        let url = url(code).ok_or_else(|| anyhow!("That share code is not valid."))?;
+        let resp = self
+            .client
+            .post(url)
+            .header("X-PiShock-Api-Key", &self.account.apikey)
+            .json(&body(cmd))
+            .send()
+            .await
+            // The address holds the share code: keep it out of messages.
+            .map_err(reqwest::Error::without_url)
+            .context("PiShock unreachable")?;
+        check(resp.status().as_u16())
     }
 }
 
@@ -133,7 +147,7 @@ mod tests {
     impl Api for Fake {
         async fn operate(&self, code: &str, cmd: &ShockCmd) -> Result<()> {
             if self.fail {
-                return check("Not Authorized.");
+                return check(401);
             }
             self.sent.lock().unwrap().push((code.to_string(), cmd.clone()));
             Ok(())
@@ -146,23 +160,27 @@ mod tests {
 
     #[test]
     fn body_is_clamped_and_rounded() {
-        let acct = Account { username: "elf".into(), apikey: "k".into() };
-        let b = body(&acct, "ABC", &cmd("ps:1", ShockAction::Shock, 0, 300));
-        assert_eq!(b["Op"], "0");
-        assert_eq!(b["Intensity"], "1");
-        assert_eq!(b["Duration"], "1");
-        assert_eq!(b["Code"], "ABC");
-        assert_eq!(b["Name"], "Nyamote");
-        let b = body(&acct, "ABC", &cmd("ps:1", ShockAction::Beep, 200, 2600));
-        assert_eq!((b["Op"].as_str(), b["Intensity"].as_str(), b["Duration"].as_str()), (Some("2"), Some("100"), Some("3")));
-        assert_eq!(body(&acct, "ABC", &cmd("ps:1", ShockAction::Vibrate, 5, 30_000))["Duration"], "15");
+        let b = body(&cmd("ps:1", ShockAction::Shock, 0, 300));
+        assert_eq!((&b["Operation"], &b["Intensity"], &b["Duration"], &b["AgentName"]), (&json!(0), &json!(1), &json!(1000), &json!("Nyamote")));
+        let b = body(&cmd("ps:1", ShockAction::Beep, 200, 2600));
+        assert_eq!((&b["Operation"], &b["Intensity"], &b["Duration"]), (&json!(2), &json!(100), &json!(3000)));
+        assert_eq!(body(&cmd("ps:1", ShockAction::Vibrate, 5, 30_000))["Duration"], 15_000);
+    }
+
+    #[test]
+    fn a_share_code_cannot_change_the_address() {
+        assert_eq!(url(" ABC123 ").unwrap(), "https://api.pishock.com/Shockers/OperateByShare/ABC123");
+        for bad in ["", "../Links", "a/b", "a?b", "a b", "%2e"] {
+            assert_eq!(url(bad), None, "{bad}");
+        }
     }
 
     #[test]
     fn only_success_is_success() {
-        assert!(check("Operation Succeeded.\n").is_ok());
-        assert_eq!(check("Device currently not connected.").unwrap_err().to_string(), "Device currently not connected.");
-        assert!(check("").is_err());
+        assert!(check(204).is_ok() && check(200).is_ok());
+        for bad in [302, 401, 404, 412, 500, 503] {
+            assert!(check(bad).is_err(), "{bad}");
+        }
     }
 
     #[tokio::test]
@@ -191,6 +209,6 @@ mod tests {
         while let Ok(ev) = erx.try_recv() {
             problems.push(ev);
         }
-        assert_eq!(problems, vec![Event::Problem { title: "PiShock".into(), body: "Not Authorized.".into() }]);
+        assert_eq!(problems, vec![Event::Problem { title: "PiShock".into(), body: "PiShock refused the API key.".into() }]);
     }
 }

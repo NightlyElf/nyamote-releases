@@ -261,11 +261,12 @@ impl Default for ShockButtonSettings {
     }
 }
 
-/// Pregnancy-OSC: show its status on 18+ panels. Read only.
+/// Show pregnancy status on panels with the womb card, and maybe run the pregnancy (`plan.run`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct PregnancySettings {
     pub enabled: bool,
+    pub plan: crate::pregnancy::Plan,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

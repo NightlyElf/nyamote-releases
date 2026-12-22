@@ -26,8 +26,9 @@ pub struct LiveIntegrations {
     pub shockers_found: Vec<(String, String)>,
     /// The VRC Shock Button, Pregnancy-OSC and OSCLeash run (watched only while their switches are on).
     pub apps: OtherApps,
-    /// Pregnancy-OSC status as the panel shows it.
+    /// Pregnancy status as the panel shows it.
     pub pregnancy: Option<Pregnancy>,
+    pub preg: super::PregView,
     /// The Coyote e-stim box, while connected.
     pub estim: Option<EstimLive>,
     /// Switched-on counters (headpats, boops, thrusts).

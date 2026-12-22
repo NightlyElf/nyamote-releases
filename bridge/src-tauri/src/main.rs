@@ -347,6 +347,12 @@ fn record_discard(state: State<'_, App>) {
     state.bridge.send(Command::RecordDiscard);
 }
 
+/// Start, pause, stop or change the pregnancy, or press the companion app's buttons.
+#[tauri::command]
+fn pregnancy(state: State<'_, App>, cmd: nyamote_bridge::engine::PregCmd) {
+    state.bridge.send(Command::Pregnancy(cmd));
+}
+
 #[tauri::command]
 fn reset_counter(state: State<'_, App>, kind: nyamote_bridge::CounterKind) {
     state.bridge.send(Command::ResetCounter(kind));
@@ -448,6 +454,7 @@ fn main() {
                 token: settings.token.clone(),
                 safe_mode: settings.safe_mode,
                 integrations: settings.integrations.clone(),
+                pregnancy_file: Some(data_dir.join("pregnancy.json")),
                 ..Options::default()
             };
             let bridge = tauri::async_runtime::block_on(start(opts))?;
@@ -552,6 +559,7 @@ fn main() {
             record_stop,
             record_discard,
             reset_counter,
+            pregnancy,
             record_targets,
             record_add,
             open_panel,

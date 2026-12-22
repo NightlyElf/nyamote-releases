@@ -92,7 +92,7 @@ pub enum ViewOut {
     Locks { locked: Vec<ControlId> },
     Viewers { count: u32 },
     HeartRate { bpm: Option<u16> },
-    /// Pregnancy-OSC status; only on 18+ panels. Older clients ignore it.
+    /// Pregnancy status; only on panels with the womb card. Older clients ignore it.
     Pregnancy { status: Option<Pregnancy> },
     /// The Shock Button was pressed and sent to the wearer. Older clients ignore it.
     ShockButtonPressed,

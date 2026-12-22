@@ -1,11 +1,11 @@
 //! The VRC Shock Button, Pregnancy-OSC and the VPS pregnancy system: when they show on the panel, when
-//! a viewer's press may reach the button, and the VPS fertile switch the wearer's cycle drives. Nyamote
-//! never sets their other parameters.
+//! a viewer's press may reach the button, and the VPS fertile switch the wearer's cycle drives. What the
+//! bridge writes when it runs a pregnancy itself is in `preg.rs`.
 
 use std::time::{Duration, Instant};
 
 use nyamote_protocol::bridge::{BridgeMsg, Pregnancy};
-use nyamote_protocol::rules::{PREGNANCY_PARAMS, SHOCK_BUTTON_PRESS, VPS_FERTILE, VPS_STAGE};
+use nyamote_protocol::rules::{PREGNANCY_PARAMS, PREG_HIDE, SHOCK_BUTTON_PRESS, VPS_FERTILE};
 use nyamote_protocol::{cycle, Value};
 
 use super::{Action, Engine, OscOut};
@@ -18,11 +18,11 @@ const CHILD_COUNT: &str = "ChildCount";
 const GESTATION: &str = "Gestation";
 
 impl Engine {
-    fn avatar_has(&self, name: &str) -> bool {
+    pub(super) fn avatar_has(&self, name: &str) -> bool {
         self.avatar.as_ref().is_some_and(|a| a.params.contains_key(name))
     }
 
-    fn avatar_value(&self, name: &str) -> Option<Value> {
+    pub(super) fn avatar_value(&self, name: &str) -> Option<Value> {
         self.avatar.as_ref().and_then(|a| a.values.get(name).copied())
     }
 
@@ -38,23 +38,22 @@ impl Engine {
 
     /// The wearer shows it, and the avatar has Pregnancy-OSC (with the app running) or VPS.
     pub(super) fn pregnancy_ready(&self) -> bool {
-        self.integ.settings.pregnancy_on() && (self.pregnancy_osc() || self.avatar_has(VPS_STAGE))
+        self.integ.settings.pregnancy_on() && (self.pregnancy_osc() || self.stage_param().is_some())
     }
 
     fn pregnancy_status(&self) -> Option<Pregnancy> {
         if !self.pregnancy_ready() {
             return None;
         }
-        let num = |n| self.avatar_value(n).map(|v| v.as_f32()).filter(|v| v.is_finite()).unwrap_or(0.0);
         if !self.pregnancy_osc() {
-            // VPS: the stage is the progress. It does not count children.
-            let stage = num(VPS_STAGE).clamp(0.0, 1.0);
-            return Some(Pregnancy { pregnant: stage >= 0.01, progress: (stage * 100.0).round() as u8, children: 0 });
+            return self.preg_status();
         }
+        let num = |n| self.avatar_value(n).map(|v| v.as_f32()).filter(|v| v.is_finite()).unwrap_or(0.0);
         Some(Pregnancy {
             pregnant: num(IS_PREGNANT) != 0.0,
             progress: (num(GESTATION).clamp(0.0, 1.0) * 100.0).round() as u8,
             children: num(CHILD_COUNT).clamp(0.0, 255.0) as u8,
+            ..Pregnancy::default()
         })
     }
 
@@ -63,7 +62,7 @@ impl Engine {
         self.push_integrations(out);
         let now = self.pregnancy_status();
         if now != self.status.integrations.pregnancy {
-            self.status.integrations.pregnancy = now;
+            self.status.integrations.pregnancy = now.clone();
             self.server(out, BridgeMsg::Pregnancy { status: now });
         }
     }
@@ -75,7 +74,7 @@ impl Engine {
     }
 
     pub(super) fn on_app_param(&mut self, name: &str, out: &mut Vec<Action>) {
-        if PREGNANCY_PARAMS.contains(&name) {
+        if PREGNANCY_PARAMS.contains(&name) || name == PREG_HIDE {
             self.push_apps(out);
         }
     }
@@ -129,6 +128,7 @@ mod tests {
     use crate::engine::tests::{desc_with, ready};
     use crate::integrations::{Event, IntegrationSettings};
     use nyamote_protocol::bridge::{IntegrationState, ServerMsg};
+    use nyamote_protocol::rules::VPS_STAGE;
     use nyamote_protocol::ParamKind;
 
     fn adult(button: bool, pregnancy: bool) -> IntegrationSettings {
@@ -147,7 +147,7 @@ mod tests {
 
     fn pregnancy(out: &[Action]) -> Option<Option<Pregnancy>> {
         out.iter().rev().find_map(|a| match a {
-            Action::Server(BridgeMsg::Pregnancy { status }) => Some(*status),
+            Action::Server(BridgeMsg::Pregnancy { status }) => Some(status.clone()),
             _ => None,
         })
     }
@@ -192,11 +192,11 @@ mod tests {
         e.set_integrations(adult(false, true));
         e.on_avatar(desc_with(&[(IS_PREGNANT, ParamKind::Bool), (CHILD_COUNT, ParamKind::Int), (GESTATION, ParamKind::Float)]));
         let out = e.on_integration(Event::Apps(OtherApps { pregnancy: true, ..Default::default() }), Instant::now());
-        assert_eq!(pregnancy(&out), Some(Some(Pregnancy { pregnant: false, progress: 0, children: 0 })));
+        assert_eq!(pregnancy(&out), Some(Some(Pregnancy { pregnant: false, progress: 0, children: 0, ..Default::default() })));
         assert!(sent_state(&out).is_some_and(|s| s.pregnancy));
         e.on_param(IS_PREGNANT, Value::Bool(true));
         let out = e.on_param(GESTATION, Value::Float(0.426));
-        assert_eq!(pregnancy(&out), Some(Some(Pregnancy { pregnant: true, progress: 43, children: 0 })));
+        assert_eq!(pregnancy(&out), Some(Some(Pregnancy { pregnant: true, progress: 43, children: 0, ..Default::default() })));
         assert!(pregnancy(&e.on_param(GESTATION, Value::Float(0.428))).is_none(), "same percent, nothing sent");
         let out = e.on_integration(Event::Apps(OtherApps::default()), Instant::now());
         assert_eq!(pregnancy(&out), Some(None));
@@ -207,9 +207,9 @@ mod tests {
         let mut e = ready();
         e.set_integrations(adult(false, true));
         let out = e.on_avatar(desc_with(&[(VPS_STAGE, ParamKind::Float), (VPS_FERTILE, ParamKind::Bool)]));
-        assert_eq!(pregnancy(&out), Some(Some(Pregnancy { pregnant: false, progress: 0, children: 0 })));
+        assert_eq!(pregnancy(&out), Some(Some(Pregnancy { pregnant: false, progress: 0, children: 0, ..Default::default() })));
         let out = e.on_param(VPS_STAGE, Value::Float(0.5));
-        assert_eq!(pregnancy(&out), Some(Some(Pregnancy { pregnant: true, progress: 50, children: 0 })));
+        assert_eq!(pregnancy(&out), Some(Some(Pregnancy { pregnant: true, progress: 50, children: 0, week10: Some(200), ..Default::default() })));
     }
 
     fn fertile_sets(out: &[Action]) -> Vec<Value> {

@@ -17,9 +17,32 @@ pub fn fertile_at(start: i64, length: i64, now: i64) -> bool {
     position(start, length, now).is_some_and(|t| (FERTILE.0..FERTILE.1).contains(&t))
 }
 
+/// How fertile, in four steps: 3 peak (ovulation), 2 high (the rest of the fertile window), 1 medium
+/// (two days either side of it), 0 low. `None` when the cycle is off.
+pub fn fertile_level(start: i64, length: i64, now: i64) -> Option<u8> {
+    let day = position(start, length, now)? * 28.0;
+    Some(match day {
+        d if (13.0..15.0).contains(&d) => 3,
+        d if (10.0..16.0).contains(&d) => 2,
+        d if (8.0..18.0).contains(&d) => 1,
+        _ => 0,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn levels_rise_to_ovulation() {
+        let day = 86_400;
+        let at = |d: i64| fertile_level(0, 28 * day, d * day + 1);
+        assert_eq!([0, 8, 10, 13, 14, 15, 17, 18, 27].map(at), [0, 1, 2, 3, 3, 2, 1, 0, 0].map(Some));
+        assert_eq!(fertile_level(0, 0, 5), None);
+        for d in 0..28 {
+            assert_eq!(fertile_at(0, 28 * day, d * day + 1), at(d) >= Some(2), "day {d}");
+        }
+    }
 
     #[test]
     fn the_window_follows_the_cycle() {

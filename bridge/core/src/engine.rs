@@ -20,11 +20,13 @@ mod apps;
 mod counters;
 mod integ;
 mod leash;
+mod preg;
 mod record;
 
 pub use record::{RecordPhase, RecordView};
 pub use counters::CounterLive;
 pub use integ::LiveIntegrations;
+pub use preg::{PregCmd, PregView};
 
 /// Safety triggers shown when the wearer named none on the dashboard.
 pub const DEFAULT_SAFETY_LOCKS: usize = 4;
@@ -50,6 +52,8 @@ pub enum Action {
     PressShockButton,
     /// A command for the Coyote e-stim box, already checked and capped.
     Estim(crate::integrations::coyote::EstimCmd),
+    /// Write the pregnancy file.
+    SavePregnancy(Box<crate::pregnancy::Book>),
 }
 
 /// One OSC message for VRChat.
@@ -245,6 +249,7 @@ pub struct Engine {
     cycle: (i64, i64, bool),
     /// The VPS fertile value last sent, for which avatar.
     fertile_sent: Option<(String, bool)>,
+    preg: preg::Preg,
     status: Status,
 }
 
@@ -271,6 +276,7 @@ impl Engine {
             counters: counters::Counters::default(),
             cycle: (0, 0, false),
             fertile_sent: None,
+            preg: preg::Preg::default(),
             status: Status { sharing: true, safe_mode, ..Status::default() },
         }
     }
@@ -282,6 +288,7 @@ impl Engine {
         s.panel_lock = self.panel_lock;
         s.record = self.rec.view();
         s.integrations.counters = self.counters_live();
+        s.integrations.preg = self.preg_view();
         s.safety = (1..=self.safety_count())
             .map(|n| {
                 let name = self.safety_names.get(usize::from(n) - 1).map(|s| s.trim()).filter(|s| !s.is_empty());
@@ -472,7 +479,7 @@ impl Engine {
         self.push_integrations(&mut out);
         let i = &self.status.integrations;
         out.push(Action::Server(BridgeMsg::HeartRate { bpm: i.heart_rate }));
-        out.push(Action::Server(BridgeMsg::Pregnancy { status: i.pregnancy }));
+        out.push(Action::Server(BridgeMsg::Pregnancy { status: i.pregnancy.clone() }));
         out.push(Action::Server(BridgeMsg::NowPlaying { track: i.track.clone() }));
         if i.estim.is_some() {
             out.push(Action::Server(BridgeMsg::EstimStatus { status: i.estim.clone() }));
@@ -523,6 +530,7 @@ impl Engine {
         self.avatar = Some(Avatar { id, name: desc.name, params, values });
         self.pending.clear();
         self.fertile_sent = None;
+        self.preg_loaded();
         self.refresh_counters();
         let mut out = Vec::new();
         self.server(&mut out, self.snapshot());
@@ -531,6 +539,7 @@ impl Engine {
     }
 
     pub fn on_avatar_unloaded(&mut self) -> Vec<Action> {
+        self.preg_leaving();
         self.avatar = None;
         self.pending.clear();
         self.panel_lock = false;
@@ -559,6 +568,7 @@ impl Engine {
         if id.is_empty() || id.len() > 128 {
             return Vec::new();
         }
+        self.preg_leaving();
         // Keep the id at once so later parameter messages are not lost; the description follows.
         if self.avatar.as_ref().map(|a| &a.id) != Some(&id) {
             self.avatar = Some(Avatar { id: id.clone(), name: None, params: BTreeMap::new(), values: BTreeMap::new() });
@@ -601,6 +611,7 @@ impl Engine {
             };
             self.rec.note(name, before, value, a.params.get(name), why_not);
         }
+        self.preg_param(name, before, value, &mut out);
         self.on_app_param(name, &mut out);
         self.count_param(name, before, value, Instant::now());
         if !is_blocked(name, &self.extra_blocklist) && !self.suppressed.contains(name) {
@@ -766,6 +777,7 @@ impl Engine {
     pub fn on_vrchat_safe_mode(&mut self, on: bool) -> Vec<Action> {
         let mut out = Vec::new();
         if on {
+            self.preg_panic(&mut out);
             if self.sharing {
                 out.extend(self.set_sharing(false, StopReason::SafeMode));
                 self.stopped_by_vrc_safe_mode = true;

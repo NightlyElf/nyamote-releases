@@ -62,7 +62,7 @@ pub enum BridgeMsg {
     Integrations(IntegrationState),
     /// Heart rate in bpm, or `None` when the monitor went away.
     HeartRate { bpm: Option<u16> },
-    /// Pregnancy-OSC status, or `None` when the app or the parameters went away.
+    /// Pregnancy status, or `None` when the app or the parameters went away.
     Pregnancy { status: Option<Pregnancy> },
     NowPlaying { track: Option<Track> },
     /// The wearer answered an "ask" request (from the bridge window or XSOverlay).
@@ -118,7 +118,7 @@ pub struct IntegrationState {
     /// has the button. Older bridges leave it out.
     #[serde(default)]
     pub shock_button: bool,
-    /// The wearer shows Pregnancy-OSC status, the app runs and the avatar has its parameters.
+    /// The wearer shows pregnancy status and the avatar has a pregnancy system.
     #[serde(default)]
     pub pregnancy: bool,
     /// OyasumiVR's sleep mode, when the wearer shows it on the panel and OyasumiVR runs. Older bridges
@@ -174,13 +174,87 @@ pub struct EstimLive {
     pub battery: Option<u8>,
 }
 
-/// Pregnancy-OSC status, read from the avatar's parameters.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Who runs the pregnancy the panel shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PregnancySource {
+    /// The avatar's own counter, or an app that only sets the first three fields.
+    #[default]
+    Avatar,
+    /// The avatar system's companion app, on the wearer's PC.
+    Companion,
+    /// The Nyamote bridge.
+    Nyamote,
+}
+
+/// Pregnancy status. Only the first three fields are always there: older bridges send no others, and
+/// the rest stay at their defaults when nothing on the wearer's PC tells them.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Pregnancy {
     pub pregnant: bool,
     /// 0–100.
     pub progress: u8,
     pub children: u8,
+    #[serde(default)]
+    pub source: PregnancySource,
+    /// Tenths of a pregnancy week: 400 is the due date, more is overdue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub week10: Option<u16>,
+    /// When it is due, unix seconds, while the clock runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub paused: bool,
+    /// How fertile the wearer is: 0 low, 1 medium, 2 high, 3 peak.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fertile: Option<u8>,
+    /// Waiting to find out.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub waiting: bool,
+    /// When the wait ends, unix seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_until: Option<i64>,
+    /// 0 none, 1 early labor, 2 the water broke, 3 pushing (or laying), 4 born (or laid).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub labor: u8,
+    /// Size beyond a full-term belly, 0–100.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub extra: u8,
+    /// What the baby does now: 0 nothing, 1 a little kick, 2 a strong one, 3 a big one, 4 a contraction.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub movement: u8,
+    /// Kicks since the bridge started.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub kicks: u32,
+    /// Eggs instead of babies.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub eggs: bool,
+    /// Eggs already laid, keeping warm, and when the next ones hatch (unix seconds).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub clutch: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hatch_at: Option<i64>,
+    /// The belly is hidden in game now.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hidden: bool,
+    /// The other parent, when the wearer typed one and shows it. At most [`MAX_PARTNER`] characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partner: Option<String>,
+}
+
+/// The longest name of the other parent, in characters.
+pub const MAX_PARTNER: usize = 32;
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+fn is_zero(n: &u8) -> bool {
+    *n == 0
+}
+
+fn is_zero_u32(n: &u32) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

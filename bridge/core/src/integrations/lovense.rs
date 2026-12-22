@@ -72,7 +72,7 @@ impl Http {
 
 impl Api for Http {
     async fn send(&self, body: Json) -> Result<Json> {
-        let resp = self.client.post(&self.url).json(&body).send().await.context("Lovense Remote unreachable")?;
+        let resp = self.client.post(&self.url).header("X-platform", "Nyamote").json(&body).send().await.context("Lovense Remote unreachable")?;
         if !resp.status().is_success() {
             return Err(anyhow!("Lovense Remote answered {}", resp.status()));
         }

@@ -1,4 +1,6 @@
-//! Watches VRChat's `output_log_*.txt` for the wearer turning on VRChat's own Safe Mode.
+//! Watches VRChat's `output_log_*.txt` for the wearer turning on VRChat's own Safe Mode, and for whether
+//! the instance they join is public (the belly hides there). Nothing else is read from it, and nothing
+//! from it leaves this PC.
 //!
 //! The spec says "VRChat Safe Mode stops it too": when Safe Mode goes on, the bridge stops sharing and
 //! does not start again by itself. VRChat writes one log file per session in its `LocalLow` folder; we
@@ -56,6 +58,42 @@ pub fn safe_mode_line(line: &str) -> Option<bool> {
     }
 }
 
+/// What the log told us.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogEvent {
+    SafeMode(bool),
+    Joined(Instance),
+}
+
+/// Who can be in an instance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Instance {
+    /// Public, or a group's public instance: strangers.
+    Public,
+    Private,
+}
+
+/// The instance a `[Behaviour] Joining wrld_…:12345~hidden(usr_…)~region(us)` line is about.
+pub fn join_line(line: &str) -> Option<Instance> {
+    let (_, id) = line.split_once("] Joining wrld_")?;
+    let (_, tags) = id.split_whitespace().next()?.split_once(':')?;
+    let tags = tags.to_ascii_lowercase();
+    let closed = ["~hidden(", "~friends(", "~private("].iter().any(|t| tags.contains(t))
+        || (tags.contains("~group(") && !tags.contains("~groupaccesstype(public)"));
+    Some(if closed { Instance::Private } else { Instance::Public })
+}
+
+/// The instance the running session is in, when the bridge starts after VRChat.
+fn current_instance(dir: &Path) -> Option<Instance> {
+    use std::io::BufRead;
+    let f = std::fs::File::open(newest_log(dir)?).ok()?;
+    let mut last = None;
+    for line in std::io::BufReader::new(f).split(b'\n').map_while(Result::ok) {
+        last = join_line(&String::from_utf8_lossy(&line)).or(last);
+    }
+    last
+}
+
 /// Follows the newest log file. Feed it with [`Tail::poll`]; it returns complete new lines.
 #[derive(Debug, Default)]
 pub struct Tail {
@@ -96,8 +134,12 @@ impl Tail {
     }
 }
 
-/// Runs until the receiver is dropped; sends `true` / `false` when Safe Mode goes on / off.
-pub async fn watch(dir: PathBuf, tx: mpsc::UnboundedSender<bool>) {
+/// Runs until the receiver is dropped.
+pub async fn watch(dir: PathBuf, tx: mpsc::UnboundedSender<LogEvent>) {
+    let d = dir.clone();
+    if let Ok(Some(i)) = tokio::task::spawn_blocking(move || current_instance(&d)).await {
+        let _ = tx.send(LogEvent::Joined(i));
+    }
     let mut tail = Tail::default();
     let mut tick = tokio::time::interval(POLL_EVERY);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -118,9 +160,12 @@ pub async fn watch(dir: PathBuf, tx: mpsc::UnboundedSender<bool>) {
         for line in lines {
             if let Some(on) = safe_mode_line(&line) {
                 tracing::info!("VRChat Safe Mode {}: {line}", if on { "on" } else { "off" });
-                if tx.send(on).is_err() {
+                if tx.send(LogEvent::SafeMode(on)).is_err() {
                     return;
                 }
+            }
+            if let Some(i) = join_line(&line) {
+                let _ = tx.send(LogEvent::Joined(i));
             }
         }
         if tx.is_closed() {
@@ -141,6 +186,24 @@ mod tests {
         assert_eq!(safe_mode_line("Panic mode activated"), Some(true));
         assert_eq!(safe_mode_line("[Behaviour] Joining wrld_123"), None);
         assert_eq!(safe_mode_line("Safe mode settings loaded"), None);
+    }
+
+    #[test]
+    fn public_and_private_instances() {
+        let at = |tags: &str| join_line(&format!("2026.12.21 20:19:01 Debug      -  [Behaviour] Joining wrld_4cf554b4-430c-4f8f-b53e-1f294eed230b:12345{tags}"));
+        for t in ["", "~region(us)", "~group(grp_1)~groupAccessType(public)~region(eu)"] {
+            assert_eq!(at(t), Some(Instance::Public), "{t}");
+        }
+        for t in ["~hidden(usr_1)~region(us)", "~friends(usr_1)", "~private(usr_1)~canRequestInvite~region(us)", "~group(grp_1)~groupAccessType(plus)", "~group(grp_1)~groupAccessType(members)"] {
+            assert_eq!(at(t), Some(Instance::Private), "{t}");
+        }
+        assert_eq!(join_line("[Behaviour] Joining or Creating Room: My World"), None);
+        assert_eq!(join_line("[Behaviour] Destination set: wrld_1:2"), None);
+
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(current_instance(dir.path()), None);
+        std::fs::write(dir.path().join("output_log_a.txt"), "x\n[Behaviour] Joining wrld_1:2\n[Behaviour] Joining wrld_1:3~private(usr_1)\nend").unwrap();
+        assert_eq!(current_instance(dir.path()), Some(Instance::Private));
     }
 
     #[test]

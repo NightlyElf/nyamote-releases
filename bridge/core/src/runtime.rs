@@ -30,6 +30,8 @@ use crate::vrchat::{self, Found, OscIn};
 pub const FLUSH_EVERY: Duration = Duration::from_millis(50);
 /// How often to look for VRChat again while it is not found.
 const PROBE_EVERY: Duration = Duration::from_secs(5);
+/// How often the pregnancy moves on: a kick lasts 1.5 seconds.
+const PREGNANCY_EVERY: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -53,6 +55,8 @@ pub struct Options {
     pub osc_dir: Option<PathBuf>,
     /// VRChat's log folder, watched for Safe Mode; `None` skips it.
     pub vrchat_log_dir: Option<PathBuf>,
+    /// Where the pregnancy the bridge runs is kept; `None` keeps it only while the bridge runs.
+    pub pregnancy_file: Option<PathBuf>,
     /// The wearer's integrations (all off by default).
     pub integrations: IntegrationSettings,
 }
@@ -72,6 +76,7 @@ impl Default for Options {
             vrchat_query: None,
             osc_dir: vrchat::default_osc_dir(),
             vrchat_log_dir: vrclog::default_log_dir(),
+            pregnancy_file: None,
             integrations: IntegrationSettings::default(),
         }
     }
@@ -103,6 +108,8 @@ pub enum Command {
     RecordDiscard,
     /// Set a counter back to zero, here and on the server.
     ResetCounter(nyamote_protocol::prefabs::CounterKind),
+    /// The wearer runs or changes their pregnancy.
+    Pregnancy(crate::engine::PregCmd),
     /// The wearer changed the Integrations page.
     SetIntegrations(Box<IntegrationSettings>),
     /// Tell the server sharing stopped, release everything, then end.
@@ -194,6 +201,9 @@ pub async fn start(opts: Options) -> Result<Handle> {
 
     let mut engine = Engine::new(opts.app_version.clone(), opts.safe_mode);
     engine.set_link(Link::Unpaired, opts.server_url.clone());
+    if let Some(f) = &opts.pregnancy_file {
+        engine.set_pregnancy_book(crate::pregnancy::Book::load(f));
+    }
     let (status_tx, status_rx) = watch::channel(engine.status());
     let (events_tx, _) = broadcast::channel(32);
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
@@ -220,6 +230,7 @@ pub async fn start(opts: Options) -> Result<Handle> {
         mdns,
         running: Running::new(integ_tx),
         shock_button_port: None,
+        pregnancy_file: opts.pregnancy_file.clone(),
     };
     rt.set_integrations(opts.integrations);
     rt.connect(opts.server_url, opts.token);
@@ -272,6 +283,7 @@ struct Runtime {
     running: Running,
     /// The VRC Shock Button app's OSC port on this PC, from mDNS.
     shock_button_port: Option<u16>,
+    pregnancy_file: Option<PathBuf>,
 }
 
 async fn next_link_event(link: &mut Option<LinkTask>) -> Option<LinkEvent> {
@@ -287,13 +299,15 @@ impl Runtime {
         mut cmds: mpsc::UnboundedReceiver<Command>,
         mut internal: mpsc::UnboundedReceiver<Internal>,
         mut found: mpsc::UnboundedReceiver<Found>,
-        mut vrc_safe: mpsc::UnboundedReceiver<bool>,
+        mut vrc_log: mpsc::UnboundedReceiver<vrclog::LogEvent>,
         mut integ: mpsc::UnboundedReceiver<Event>,
     ) {
         let mut flush = tokio::time::interval(FLUSH_EVERY);
         flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut probe = tokio::time::interval(PROBE_EVERY);
         probe.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut preg = tokio::time::interval(PREGNANCY_EVERY);
+        preg.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let sock = self.sock.clone();
         let mut buf = vec![0u8; 65_536];
         loop {
@@ -325,9 +339,18 @@ impl Runtime {
                     }
                 }
                 Some(f) = found.recv() => self.found(f),
-                Some(on) = vrc_safe.recv() => {
-                    let actions = self.engine.on_vrchat_safe_mode(on);
+                Some(ev) = vrc_log.recv() => {
+                    let actions = match ev {
+                        vrclog::LogEvent::SafeMode(on) => self.engine.on_vrchat_safe_mode(on),
+                        vrclog::LogEvent::Joined(i) => self.engine.on_instance(i),
+                    };
                     self.apply(actions);
+                }
+                _ = preg.tick() => {
+                    let actions = self.engine.preg_tick(unix_ms() as i64);
+                    if !actions.is_empty() {
+                        self.apply(actions);
+                    }
                 }
                 Some(ev) = integ.recv() => {
                     let actions = self.engine.on_integration(ev, Instant::now());
@@ -391,6 +414,13 @@ impl Runtime {
                 Action::Toy { toy, function, level } => self.running.toy(&toy, function, level),
                 Action::PressShockButton => self.press_shock_button(),
                 Action::Estim(cmd) => self.running.estim(cmd),
+                Action::SavePregnancy(book) => {
+                    if let Some(f) = &self.pregnancy_file {
+                        if let Err(e) = book.save(f) {
+                            tracing::warn!("saving the pregnancy: {e:#}");
+                        }
+                    }
+                }
             }
         }
         self.publish();
@@ -429,6 +459,7 @@ impl Runtime {
             Command::RecordStop => self.engine.stop_recording(unix_ms()),
             Command::RecordDiscard => self.engine.discard_recording(),
             Command::ResetCounter(kind) => self.engine.reset_counter(kind),
+            Command::Pregnancy(cmd) => self.engine.preg_command(cmd),
             Command::SetIntegrations(s) => {
                 self.set_integrations(*s);
                 Vec::new()
@@ -611,6 +642,7 @@ impl Runtime {
     async fn shutdown(&mut self) {
         let mut actions = self.engine.set_sharing(false, StopReason::AppClosing);
         actions.extend(self.engine.stop_toys());
+        actions.extend(self.engine.preg_close());
         self.apply(actions);
         // Dropping the device feeds lets them stop every toy before the process ends.
         self.running.update(&IntegrationSettings::default());

@@ -324,6 +324,17 @@ $('s-blocked').addEventListener('click', () => {
 $('all-viewers').addEventListener('click', () => showTab('viewers'));
 $('open-console').addEventListener('click', () => showTab('help'));
 $('side-update').addEventListener('click', () => showTab('settings'));
+$('licenses').addEventListener('click', () => {
+  const close = () => { scrim.remove(); document.removeEventListener('keydown', onKey, true); };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  const scrim = el('div', { class: 'ask-scrim', onclick: (e) => { if (e.target === scrim) close(); } },
+    el('div', { class: 'card ask licenses', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Open-source licences' },
+      el('h2', {}, 'Open-source licences'),
+      el('iframe', { src: 'licenses.txt', title: 'Licences' }),
+      el('div', { class: 'acts' }, el('button', { onclick: close }, 'Close'))));
+  document.addEventListener('keydown', onKey, true);
+  document.body.append(scrim);
+});
 $('open-source').addEventListener('click', () => invoke('open_source').catch((err) => ask(String(err), { title: 'Could not open the source', cancel: false })));
 $('quit').addEventListener('click', () => invoke('quit'));
 if (LINUX) $('autostart-label').textContent = 'Start on sign-in';
@@ -781,14 +792,9 @@ const INTEGS = [
     on: (i) => i.adult.pregnancy.enabled,
     state: (i, live) => {
       if (!i.adult.pregnancy.enabled) return ['off', 'Off'];
-      const p = live.pregnancy;
-      if (p) return ['ok', p.pregnant ? `Pregnant, ${p.progress}%` : 'Not pregnant'];
-      return ['warn', live.apps?.pregnancy ? 'Avatar has no parameters' : 'No Pregnancy-OSC or VPS'];
+      return live.pregnancy ? ['ok', pregText(live.pregnancy)] : ['warn', 'No pregnancy system on this avatar'];
     },
-    cards: (i) => [card(
-      toggle('Pregnancy', 'Requires Pregnancy-OSC or an avatar with the VPS system. With VPS, your Nyamote cycle can also set Pregnancy/Fertile',
-        i.adult.pregnancy.enabled, (n, v) => { n.adult.pregnancy.enabled = v; }),
-      i.adult.pregnancy.enabled && liveRow('Status', 'live-pregnancy'))] },
+    cards: pregnancyCards },
 ].filter((x) => !(LINUX && x.windows));
 
 const FILTERS = [['all', 'All'], ['on', 'On'], ['attention', 'Needs attention'], ['headset', 'Headset'], ['avatar', 'Avatar'], ['info', 'Info']];
@@ -831,12 +837,17 @@ function openShockCards(i, live) {
   ];
 }
 
-/** The list of tiles and the picked integration's settings. Rebuilt when the settings, the pick
- *  or the shockers and toys found change; status updates only touch the tiles' text. */
+/** What the settings pane is built from besides the settings. */
+function integShape(live) {
+  return JSON.stringify([live.shockers_found ?? [], (live.toys ?? []).map((t) => t.id), integSel === 'pregnancy' && pregShape(live)]);
+}
+
+/** The list of tiles and the picked integration's settings. Rebuilt when the settings, the pick,
+ *  the shockers and toys found, or the pregnancy's buttons change; status updates only touch the tiles' text. */
 function renderInteg() {
   if (!integ) return;
   const live = status?.integrations ?? {};
-  integKey = JSON.stringify([live.shockers_found ?? [], (live.toys ?? []).map((t) => t.id)]);
+  integKey = integShape(live);
   tileEls.clear();
   const tile = (x) => {
     const b = el('button', { class: 'tile', onclick: () => { integSel = x.id; renderInteg(); } },
@@ -885,11 +896,15 @@ function renderTiles() {
 
 function onStatusInteg() {
   const live = status?.integrations ?? {};
-  const key = JSON.stringify([live.shockers_found ?? [], (live.toys ?? []).map((t) => t.id)]);
+  const key = integShape(live);
   if (!$('tab-integrations').hidden && paramsKey !== avatarKey()) loadParams();
-  if (key !== integKey) renderInteg();
+  // A redraw would throw away what is being typed; it waits until the field is left.
+  const typing = $('integ-detail').contains(document.activeElement) && document.activeElement.matches('input[type="text"], input[type="number"], input[type="password"]');
+  if (key !== integKey && !typing) renderInteg();
   else { renderTiles(); renderLive(); }
 }
+// Late enough that a click on a button of the pane still lands.
+$('integ-detail').addEventListener('focusout', () => setTimeout(onStatusInteg, 300));
 
 /** A counter: on or off, the parameter it reads (empty: found by name), what it counted, and a reset. */
 function counterCard(kind, title, hint, cfg, at) {
@@ -909,6 +924,118 @@ function counterCard(kind, title, hint, cfg, at) {
       } }, 'Reset')));
 }
 
+// --- pregnancy --------------------------------------------------------------
+
+const LENGTHS = [[60, '1 hour'], [1440, '1 day'], [2400, '40 hours (1 h a week)'], [10080, '1 week'], [43200, '1 month'], [57600, '40 days (1 a week)'], [403200, '40 weeks (real time)']];
+const LABOR = ['', 'Early labor', 'Water broke', 'Pushing', 'Born'];
+
+function pregText(p) {
+  if (p.labor) return p.eggs && p.labor > 2 ? (p.labor === 3 ? 'Laying' : 'Laid') : LABOR[p.labor];
+  if (p.pregnant) {
+    const kids = p.children ? `, ${plural(p.children, p.eggs ? 'egg' : 'baby', p.eggs ? 'eggs' : 'babies')}` : '';
+    return `${p.week10 != null ? `Week ${Math.floor(p.week10 / 10)}` : 'Pregnant'}, ${p.progress}%${kids}${p.paused ? ', paused' : ''}`;
+  }
+  if (p.waiting) return 'Waiting to find out';
+  if (p.clutch) return `${plural(p.clutch, 'egg', 'eggs')} keeping warm`;
+  return 'Not pregnant';
+}
+
+function pregBy(live) {
+  const v = live.preg ?? {};
+  if (v.companion) return 'Pregnancy OSC';
+  if (v.running) return 'Nyamote';
+  return v.system ? 'The avatar' : 'Nobody';
+}
+
+const preg = (cmd) => invoke('pregnancy', { cmd }).catch(showIntegError);
+
+/** Which buttons fit now: rebuilt only when this changes, so typing is never interrupted. */
+function pregShape(live) {
+  const p = live?.pregnancy, v = live?.preg ?? {};
+  return JSON.stringify([!!p?.pregnant, !!p?.paused, !!p?.waiting, !!p?.labor, p?.clutch ?? 0, v.system, v.companion, v.running, v.buttons, v.hiding, v.partner, v.past?.length, p?.week10 >= 370]);
+}
+
+function pregnancyCards(i, live) {
+  const c = i.adult.pregnancy, plan = c.plan ?? {};
+  const set = (key, num) => (n, v) => { n.adult.pregnancy.plan[key] = num ? Number(v) : v; };
+  const p = live.pregnancy ?? {}, v = live.preg ?? {};
+  const btn = (text, cmd, danger, question) => el('button', { class: danger ? 'small danger' : 'small', onclick: async () => {
+    if (!question || await ask(question[1], { title: question[0], ok: text, danger })) preg(cmd);
+  } }, text);
+  const cards = [card(
+    toggle('Pregnancy', 'Shows the womb card on panels that have it. Works with the VRChat Pregnancy System, its Pregnancy OSC app, and Pregnancy-OSC.',
+      c.enabled, (n, on) => { n.adult.pregnancy.enabled = on; }),
+    c.enabled && liveRow('Status', 'live-pregnancy'),
+    c.enabled && liveRow('Run by', 'live-preg-by'),
+    c.enabled && toggle('Run it from Nyamote', 'Growth, kicks, labor and birth without another app. When Pregnancy OSC runs, Nyamote steps back.', plan.run, set('run')))];
+  if (!c.enabled) return cards;
+
+  const now = [];
+  if (v.companion) {
+    if (v.buttons) {
+      if (!p.pregnant) now.push(btn('Start', { do: 'start', week: 0 }));
+      else now.push(btn('Pause or resume', { do: 'pause' }), p.week10 >= 370 && btn('Start labor', { do: 'labor' }), btn('Stop', { do: 'stop' }, true, ['Stop the pregnancy?', 'It ends as if it never happened.']));
+    } else now.push(el('span', { class: 'dim' }, 'Add App Controls to your avatar to start, pause and stop Pregnancy OSC from here.'));
+  } else if (v.running) {
+    if (p.pregnant) {
+      now.push(btn(p.paused ? 'Resume' : 'Pause', { do: 'pause' }),
+        !p.labor && btn('Start labor', { do: 'labor' }, false, ['Start labor now?', 'It goes on by itself from there.']),
+        btn(p.eggs ? 'Lay the eggs' : 'Give birth', { do: 'birth' }, false, [p.eggs ? 'Lay the eggs now?' : 'Give birth now?', 'This ends the pregnancy.']),
+        btn('Stop', { do: 'stop' }, true, ['Stop the pregnancy?', 'It ends as if it never happened.']));
+    } else if (p.waiting) {
+      now.push(btn('Find out now', { do: 'find_out' }), btn('We used protection', { do: 'protected' }));
+    } else now.push(btn('Start a pregnancy', { do: 'start', week: 0 }));
+    if (p.clutch) now.push(btn('Hatch now', { do: 'hatch' }));
+  }
+  if (now.length || v.hiding) {
+    const jump = v.running && p.pregnant && !p.labor;
+    const week = el('input', { type: 'number', min: '0', max: '42', 'aria-label': 'Week' });
+    week.value = String(Math.floor((p.week10 ?? 0) / 10));
+    const partner = el('input', { type: 'text', spellcheck: 'false', placeholder: 'Nobody set', maxlength: '32', 'aria-label': 'Other parent',
+      onchange: (e) => preg({ do: 'partner', name: e.target.value.trim() }) });
+    partner.value = v.partner ?? '';
+    cards.push(card(el('div', { class: 'row head' }, 'Now'), now.length > 0 && el('div', { class: 'row wrap' }, ...now.filter(Boolean)),
+      v.hiding && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Your belly is hidden in this public instance.'), btn('Show here', { do: 'show_here' })),
+      jump && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Jump to week'), el('span', { class: 'num' }, week,
+        el('button', { class: 'small', onclick: () => preg({ do: 'jump', week: Math.min(42, Math.max(0, Math.round(Number(week.value)) || 0)) }) }, 'Go'))),
+      jump && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Other parent'), partner)));
+  }
+  if (!plan.run) return cards;
+
+  const known = LENGTHS.some(([m]) => m === plan.length_min);
+  cards.push(card(el('div', { class: 'row head' }, 'Pregnancy'),
+    selectRow('Length', String(plan.length_min), [...LENGTHS.map(([m, t]) => [String(m), t]), ...(known ? [] : [[String(plan.length_min), `${plan.length_min} minutes`]])],
+      (n, m) => { set('length_min', true)(n, m); if (p.pregnant && v.running) preg({ do: 'length', minutes: Number(m) }); }),
+    selectRow('Usual number', String(plan.litter), [['1', 'Mostly one'], ...[2, 3, 4, 5, 6, 7, 8].map((k) => [String(k), `About ${k}`])], set('litter', true)),
+    toggle('One per avatar', 'Off: every avatar shares one pregnancy.', plan.per_avatar, set('per_avatar')),
+    toggle('Bigger with more babies', 'Also when overdue. Needs Bigger Belly on the avatar.', plan.grow_extra, set('grow_extra')),
+    toggle('Eggs', 'Eggs are laid, then hatch.', plan.eggs, set('eggs')),
+    plan.eggs && selectRow('Eggs hatch after', String(plan.hatch_h), [['1', '1 hour'], ['24', '1 day'], ['72', '3 days'], ['168', '1 week']], set('hatch_h', true))));
+  cards.push(card(el('div', { class: 'row head' }, 'Getting pregnant'),
+    toggle('From SPS sockets', 'Someone deep enough for long enough counts as a try, once per session.', plan.sps, set('sps')),
+    plan.sps && liveRow('Sockets that count', 'live-preg-sockets'),
+    plan.sps && toggle('Any socket counts', 'Off: only sockets named like a vagina.', plan.any_socket, set('any_socket')),
+    plan.sps && numberRow('How deep', plan.depth, 5, 100, set('depth'), '%'),
+    plan.sps && numberRow('For how long', plan.hold_s, 1, 600, set('hold_s'), 's'),
+    plan.sps && selectRow('Chance', plan.chance, [['cycle', 'From my cycle (2–60%)'], ['always', 'Always'], ['never', 'Never']], set('chance')),
+    plan.sps && selectRow('Find out after', String(plan.wait_min), [['0', '5% of the length'], ['10', '10 minutes'], ['60', '1 hour'], ['1440', '1 day']], set('wait_min', true))));
+  cards.push(card(el('div', { class: 'row head' }, 'Labor'),
+    selectRow('Starts', plan.labor, [['surprise', 'Surprise, week 37–42'], ['due', 'On the due date'], ['manual', 'When I say']], set('labor')),
+    numberRow('Takes', plan.labor_min, 1, 1440, set('labor_min'), 'min')));
+  cards.push(card(el('div', { class: 'row head' }, 'Comfort and privacy'),
+    toggle('Hide belly in public', 'In public instances the belly is hidden and labor waits. Read from VRChat\'s log on this PC.', plan.hide_public, set('hide_public')),
+    toggle('Switches follow me', 'Hide Belly, Fetal Sounds and who sees it stay the same on every avatar.', plan.follow, set('follow')),
+    toggle('Show the other parent on panels', '', plan.show_partner, set('show_partner')),
+    numberRow('Feel it on my toys', plan.feel, 0, 100, set('feel'), '%'),
+    el('p', { class: 'hint foot-note' }, 'Kicks and contractions play on your Intiface and Lovense toys, never above their max level. 0 is off.')));
+  if (v.past?.length) {
+    cards.push(card(el('div', { class: 'row head' }, 'History'), ...v.past.map((x) => el('div', { class: 'row' },
+      el('span', { class: 'dim' }, new Date(x.born).toLocaleDateString()),
+      el('span', { class: 'ellipsis' }, `${plural(x.babies, x.eggs ? 'egg' : 'baby', x.eggs ? 'eggs' : 'babies')}, week ${Math.floor(x.week10 / 10)}${x.partner ? `, with ${x.partner}` : ''}`)))));
+  }
+  return cards;
+}
+
 function renderLive() {
   const live = status?.integrations;
   if (!live) return;
@@ -923,9 +1050,10 @@ function renderLive() {
   for (const c of live.counters ?? []) {
     set(`live-counter-${c.kind}`, c.source ? `${c.session} this session, from ${c.source}` : 'No sensor on this avatar');
   }
-  const p = live.pregnancy;
-  set('live-pregnancy', p ? `${p.pregnant ? `Pregnant, ${p.progress}%` : 'Not pregnant'}${p.children ? `, ${p.children} ${p.children === 1 ? 'child' : 'children'}` : ''}`
-    : live.apps?.pregnancy ? 'Pregnancy-OSC running, avatar has no parameters' : 'No Pregnancy-OSC or VPS on this avatar');
+  set('live-pregnancy', live.pregnancy ? pregText(live.pregnancy) : 'No pregnancy system on this avatar');
+  set('live-preg-by', pregBy(live));
+  const sockets = live.preg?.sockets ?? 0;
+  set('live-preg-sockets', sockets ? plural(sockets, 'socket', 'sockets') : 'None on this avatar');
 }
 
 // --- bug reports ----------------------------------------------------------

@@ -29,7 +29,7 @@ pub fn running(names: &[String]) -> OtherApps {
     let names: Vec<String> = names.iter().map(|n| squash(n)).collect();
     OtherApps {
         shock_button: names.iter().any(|n| n.contains("shockbutton")),
-        pregnancy: names.iter().any(|n| n.contains("pregnancyosc")),
+        pregnancy: names.iter().any(|n| n.contains("pregnancyosc") || n.contains("pregsyscompanion")),
         // OSCLeash.exe, OSCLeash-pyinstaller.exe or OSCLeash-Nuitka.exe.
         oscleash: names.iter().any(|n| n.starts_with("oscleash")),
     }

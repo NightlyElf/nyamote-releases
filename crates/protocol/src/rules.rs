@@ -56,6 +56,10 @@ pub const DEFAULT_BLOCKLIST: &[&str] = &[
     "OGB/*",
     "VFH/Zone/*",
     "TPS_Internal/*",
+    // A pregnancy app's sign of life: flips every second and means nothing to viewers.
+    PREG_HEARTBEAT,
+    "Pregnancy/Heartbeat",
+    "PregnancyOSC/Heartbeat",
     // VRChat built-ins (read-only, or only meaningful to VRChat).
     "IsLocal",
     "Viseme",
@@ -110,8 +114,9 @@ pub const INTEGRATION_PARAMS: &[&str] = &[
     "HeartBeatToggle",
 ];
 
-/// Parameters of the Pregnancy-OSC app and of the VPS avatar system. Viewers never set them; the
-/// bridge writes only [`VPS_FERTILE`], from the wearer's cycle.
+/// Parameters of the Pregnancy-OSC app and of the VRChat Pregnancy System on the avatar that belong to
+/// whatever runs the pregnancy. Viewers never set them. The wearer's own switches (hide the belly, belly
+/// sounds, who sees it) are not here.
 pub const PREGNANCY_PARAMS: &[&str] = &[
     "IsPregnant",
     "ChildCount",
@@ -120,8 +125,51 @@ pub const PREGNANCY_PARAMS: &[&str] = &[
     "PregnancySave",
     "PregnancySaveCurrent",
     VPS_STAGE,
+    "PregSys_Pregnancy_Stage",
     VPS_FERTILE,
+    PREG_EXTRA,
+    PREG_ACTIVE,
+    "Pregnancy/Active",
+    "PregnancyOSC/Active",
+    PREG_HEARTBEAT,
+    "Pregnancy/Heartbeat",
+    "PregnancyOSC/Heartbeat",
+    PREG_MOVEMENT,
+    PREG_LABOR,
+    PREG_BABIES,
+    "PregnancyOSC/BabyCount",
+    PREG_FERTILE_LEVEL,
+    "PregnancyOSC/FertileLevel",
+    PREG_WAITING,
+    "PregnancyOSC/Waiting",
+    PREG_START,
+    PREG_PAUSE,
+    PREG_STOP,
 ];
+
+/// Size beyond full term, 0..1.
+pub const PREG_EXTRA: &str = "Pregnancy/BellyExtra";
+/// On while an app runs the pregnancy; the avatar's own counter and kicks then rest.
+pub const PREG_ACTIVE: &str = "Pregnancy/AppActive";
+/// Flips every second while that app runs.
+pub const PREG_HEARTBEAT: &str = "Pregnancy/AppHeartbeat";
+/// 0 none, 1 little, 2 strong, 3 big, 4 contraction.
+pub const PREG_MOVEMENT: &str = "Pregnancy/FetalMovement";
+/// 0 none, 1 early, 2 water broke, 3 pushing, 4 born.
+pub const PREG_LABOR: &str = "Pregnancy/Labor";
+pub const PREG_BABIES: &str = "Pregnancy/BabyCount";
+/// 0 low … 3 peak.
+pub const PREG_FERTILE_LEVEL: &str = "Pregnancy/FertileLevel";
+pub const PREG_WAITING: &str = "Pregnancy/Waiting";
+/// Menu buttons the app listens to.
+pub const PREG_START: &str = "Pregnancy/Control/Start";
+pub const PREG_PAUSE: &str = "Pregnancy/Control/Pause";
+pub const PREG_STOP: &str = "Pregnancy/Control/Stop";
+/// The wearer's own switches, which follow them from avatar to avatar.
+pub const PREG_HIDE: &str = "Pregnancy/HideBelly";
+pub const PREG_SOUNDS: &str = "Pregnancy/FetalSounds";
+/// Who sees the belly: 0 everyone, 1 friends, 2 only the wearer.
+pub const PREG_VISIBILITY: &str = "Pregnancy/Visibility";
 
 /// The VPS pregnancy system: how far along, 0..1 (under 0.01 is not pregnant).
 pub const VPS_STAGE: &str = "Pregnancy/Stage";

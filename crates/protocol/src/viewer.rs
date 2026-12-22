@@ -193,6 +193,51 @@ pub struct PanelView {
     /// The panel's theme itself; the page uses these colours.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look: Option<ThemeLook>,
+    /// The panel's control style, effect and background. Added later; older clients ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cosmetics: Option<Cosmetics>,
+}
+
+/// How a panel looks besides its colours.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Cosmetics {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<CosmeticLook>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect: Option<CosmeticLook>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<CosmeticLook>,
+    /// The outlines the above use, by id.
+    #[serde(default)]
+    pub shapes: BTreeMap<String, ShapeLook>,
+    /// What a viewer can buy for their own panels ("Get this look"); empty when the owner hides it.
+    #[serde(default)]
+    pub offer: Vec<OfferItem>,
+}
+
+/// One item and its settings, which the server checked when an admin saved them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CosmeticLook {
+    pub id: i64,
+    pub name: String,
+    pub data: serde_json::Value,
+}
+
+/// An outline in a box of 100 by 94. `smooth` (0–100) rounds the corners.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShapeLook {
+    pub smooth: u8,
+    pub points: Vec<[f32; 2]>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OfferItem {
+    /// theme, style, effect or background
+    pub kind: String,
+    pub id: String,
+    pub name: String,
+    /// In CUM.
+    pub price: i64,
 }
 
 /// A theme's colours: CSS variable names without the dashes, and `#rrggbb`.
@@ -387,6 +432,7 @@ mod tests {
             counters: vec![crate::prefabs::CounterKind::Headpat],
             theme: Some("nyamote".into()),
             look: Some(ThemeLook { id: "nyamote".into(), light: false, colors: [("bg".to_string(), "#0b0c0f".to_string())].into() }),
+            cosmetics: None,
         });
         let json = serde_json::to_string(&p).unwrap();
         assert_eq!(serde_json::from_str::<ViewOut>(&json).unwrap(), p);

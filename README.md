@@ -24,6 +24,8 @@ The phone app is your Nyamote dashboard on your phone. Its releases are tagged `
 - It talks to VRChat only through VRChat's local OSC and OSCQuery on your PC. It never calls the VRChat web API and never asks for your VRChat login.
 - It connects to the Nyamote server you paired it with, using a device token. On Windows the token is sealed with Windows data protection (DPAPI) for your Windows user. Linux has no DPAPI, so there the settings file is readable only by your user (mode 0600).
 - Integrations (music, heart rate, toys, PiShock and OpenShock, and others) are off until you turn them on. PiShock, OpenShock and Pulsoid keys stay on your PC and are never sent to the Nyamote server. The bridge uses them to call PiShock, OpenShock or Pulsoid directly.
+- It reads VRChat's log file on your PC to notice VRChat's Safe Mode and whether you are in a public instance (to hide a pregnancy belly there). The log and the instance are never sent anywhere.
+- Pregnancy, while it is on, sends the status shown on the womb card (week, babies, kicks, labor and so on) to your panels. With "Run it from Nyamote" on, the pregnancy itself is kept in a file on your PC. It works with avatars that have the VRChat Pregnancy System; none of that system's files are included here.
 - Media Detection, while it is on, sends the playing track's title, artist and a small copy of its album art to your panels. It reads Windows' own media controls, or MPRIS on Linux.
 - Record, when you press Add, sends the parameter names, types and labels you picked to the Nyamote server, so it can make the controls. The Record page also asks the server for your panels and groups. What you change while recording stays on your PC until you press Add.
 - The update notice only links to this repository's releases. The bridge never downloads or installs anything on its own.
@@ -53,3 +55,7 @@ The installer is written to `target/release/bundle/nsis/`. On Linux build with `
 ## License
 
 Copyright © 2026 Elfie. All rights reserved. The source is published so that anyone can read and check it. It is not licensed for reuse or redistribution.
+
+The open-source libraries inside keep their own licences: see [bridge/ui/licenses.txt](bridge/ui/licenses.txt), or Settings, Open-source licences in the bridge.
+
+Nyamote is a fan-made tool. It is not affiliated with VRChat Inc. or with the makers of any app, avatar system or device it works with.

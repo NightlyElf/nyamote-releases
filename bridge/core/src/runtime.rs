@@ -17,7 +17,7 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
 use crate::console::Console;
-use crate::engine::{Action, Engine, Link, OscOut, Status, UiEvent, Vrc};
+use crate::engine::{Action, Engine, Link, OscOut, PickParam, Status, UiEvent, Vrc};
 use crate::integrations::openshock::ShockCmd;
 use crate::integrations::running::Running;
 use crate::integrations::{Event, IntegrationSettings};
@@ -95,6 +95,8 @@ pub enum Command {
     DismissNotices,
     /// The account's noisy parameter names, as the server listed them.
     AccountBlocked(Vec<String>),
+    /// List the worn avatar's parameters for the window's picker.
+    PickParams(oneshot::Sender<Vec<PickParam>>),
     /// The Record page: start, stop (keep the list) or throw it away.
     RecordStart,
     RecordStop,
@@ -144,6 +146,13 @@ impl Handle {
 
     pub fn events(&self) -> broadcast::Receiver<UiEvent> {
         self.events.subscribe()
+    }
+
+    /// The worn avatar's parameters an integration may use.
+    pub async fn pick_params(&self) -> Vec<PickParam> {
+        let (tx, rx) = oneshot::channel();
+        self.send(Command::PickParams(tx));
+        rx.await.unwrap_or_default()
     }
 
     /// Stop sharing (reason: app closing) and wait, briefly, for the server to hear it.
@@ -410,6 +419,10 @@ impl Runtime {
             }
             Command::AccountBlocked(names) => {
                 self.engine.set_account_blocked(names);
+                Vec::new()
+            }
+            Command::PickParams(tx) => {
+                let _ = tx.send(self.engine.pick_params());
                 Vec::new()
             }
             Command::RecordStart => self.engine.start_recording(unix_ms()),

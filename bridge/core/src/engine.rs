@@ -8,9 +8,11 @@ use std::time::Instant;
 use nyamote_protocol::bridge::{BridgeMsg, BridgeRelease, LookInfo, NoticeLevel, ServerMsg, ShockAction, StopReason, ViewerId, ViewerInfo};
 use nyamote_protocol::oscquery::AvatarDesc;
 use nyamote_protocol::osc::is_avatar_id;
+use nyamote_protocol::prefabs::CounterKind;
 use nyamote_protocol::rules::{
     glob_match, is_blocked, is_reserved, safety_index, safety_param, DEFAULT_BLOCKLIST, MAX_SAFETY_TRIGGERS, PANEL_LOCK,
 };
+use nyamote_protocol::value::ParamKind;
 use nyamote_protocol::{ParamInfo, Value, PROTOCOL_VERSION};
 use serde::Serialize;
 
@@ -152,6 +154,17 @@ pub enum BlockedWhy {
     System,
     /// Set by VRChat itself.
     Vrchat,
+}
+
+/// A parameter of the worn avatar, for the window's parameter picker.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PickParam {
+    pub name: String,
+    pub kind: ParamKind,
+    /// VRChat takes values for it.
+    pub writable: bool,
+    /// The counter its name fits, so the picker can suggest it.
+    pub sensor: Option<CounterKind>,
 }
 
 /// Where bridge releases are published. A download link anywhere else is ignored.
@@ -299,6 +312,22 @@ impl Engine {
             }
         }
         s
+    }
+
+    /// The worn avatar's parameters an integration may use, by name. VRChat's own and Nyamote's are
+    /// left out. Blocked ones stay: integrations use them on this PC and never share them.
+    pub fn pick_params(&self) -> Vec<PickParam> {
+        let Some(a) = &self.avatar else { return Vec::new() };
+        a.params
+            .values()
+            .filter(|p| !is_reserved(&p.name) && !DEFAULT_BLOCKLIST.contains(&p.name.as_str()))
+            .map(|p| PickParam {
+                name: p.name.clone(),
+                kind: p.kind,
+                writable: p.access.writable(),
+                sensor: CounterKind::ALL.into_iter().find(|k| nyamote_protocol::prefabs::is_sensor(*k, &p.name)),
+            })
+            .collect()
     }
 
     pub fn sharing(&self) -> bool {
@@ -920,6 +949,19 @@ mod tests {
         assert_eq!(names, ["Hat", "Tail"], "only names on the worn avatar");
         e.on_avatar_unloaded();
         assert!(e.status().blocked.is_empty());
+    }
+
+    #[test]
+    fn pick_params_lists_what_integrations_can_use() {
+        let mut e = ready();
+        let list = e.pick_params();
+        let find = |n: &str| list.iter().find(|p| p.name == n);
+        assert_eq!(find("Tail").map(|p| (p.kind, p.writable)), Some((ParamKind::Float, true)));
+        assert_eq!(find("ReadOnly").map(|p| p.writable), Some(false));
+        assert!(find("Secret").is_some(), "the wearer's blocklist only stops sharing");
+        assert!(find("IsLocal").is_none() && find(PANEL_LOCK).is_none(), "{list:?}");
+        e.on_avatar_unloaded();
+        assert!(e.pick_params().is_empty());
     }
 
     #[test]

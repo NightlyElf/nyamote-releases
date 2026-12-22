@@ -374,3 +374,18 @@ button.link.dim-link { color: var(--dim); }
 .console-card label.check { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; margin: 0; font-size: 12.5px; }
 #update { display: flex; align-items: center; gap: 12px; }
 #update .grow { flex: 1; }
+
+/* Parameter picker */
+.pick-btn { max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row > .pick-btn { max-width: 60%; }
+.hr-param { flex-direction: column; align-items: stretch; gap: 6px; }
+.hr-param .num { justify-content: space-between; min-width: 0; }
+.integ-detail .hr-param select { max-width: none; width: 100%; }
+.pick { display: flex; flex-direction: column; gap: 10px; width: min(480px, calc(100vw - 48px)); max-width: none; }
+.pick h2, .pick p { margin: 0; }
+.pick-list { height: min(360px, 50vh); overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+.pick-list button { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 10px; background: none; border: 1px solid transparent; text-align: left; }
+.pick-list button:hover, .pick-list button:focus-visible { background: var(--s2); }
+.pick-list button.on { border-color: var(--accent); }
+.pick-list button .mono { min-width: 0; overflow-wrap: anywhere; font-size: 12.5px; }
+.pick-list button .hint { flex: none; margin: 0; }

@@ -45,7 +45,7 @@ function showTab(name) {
   for (const s of document.querySelectorAll('main > .view')) s.hidden = s.id !== `tab-${name}`;
   if (name === 'help') loadReports();
   if (name === 'record') loadRecTargets();
-  if (name === 'integrations') renderInteg();
+  if (name === 'integrations') { renderInteg(); loadParams(); }
   consoleTab(name === 'help');
 }
 for (const b of document.querySelectorAll('#tabs button')) b.addEventListener('click', () => showTab(b.dataset.tab));
@@ -454,6 +454,84 @@ function pulsoidRows(hr) {
   ];
 }
 
+// --- parameter picker -------------------------------------------------------
+// The worn avatar's parameters, asked from the bridge (never the server) when Integrations opens,
+// when the avatar changes while it is open, and when the picker opens.
+
+const PICK_SHOWN = 200;
+let avatarParams = []; // { name, kind, writable, sensor }
+let paramsKey = '';
+const avatarKey = () => JSON.stringify([status?.avatar_id ?? null, status?.param_count ?? 0]);
+
+async function loadParams() {
+  paramsKey = avatarKey();
+  try { avatarParams = await invoke('avatar_params') ?? []; } catch { avatarParams = []; }
+  // Redraw for the "not on this avatar" notes, unless the wearer is typing in the pane.
+  if (!$('integ-detail').contains(document.activeElement)) renderInteg();
+}
+
+/** Opens the list. Resolves the picked name, '' for "find it automatically", or null when closed. */
+async function pickParam({ title, value = '', auto = '', fits = () => true, sensor = null, skip = [] }) {
+  await loadParams();
+  document.querySelector('.ask-scrim')?.dispatchEvent(new Event('cancel'));
+  const all = avatarParams.filter((p) => fits(p) && (p.name === value || !skip.includes(p.name)));
+  if (sensor) all.sort((a, b) => (b.sensor === sensor) - (a.sensor === sensor));
+  return new Promise((resolve) => {
+    const done = (answer) => {
+      scrim.remove();
+      document.removeEventListener('keydown', onKey, true);
+      resolve(answer);
+    };
+    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); done(null); } };
+    const list = el('div', { class: 'pick-list' });
+    const search = el('input', { type: 'text', spellcheck: 'false', maxlength: '128', placeholder: 'Search, or type a name', 'aria-label': 'Search parameters',
+      oninput: () => draw(),
+      onkeydown: (e) => {
+        if (e.key === 'Enter' && search.value.trim()) { e.preventDefault(); list.querySelector('button')?.click(); }
+      } });
+    const row = (name, note, answer, on) => el('button', { class: on ? 'on' : '', onclick: () => done(answer) },
+      el('span', { class: 'mono' }, name), note && el('span', { class: 'hint' }, note));
+    const draw = () => {
+      const typed = search.value.trim();
+      const q = typed.toLowerCase();
+      const found = all.filter((p) => p.name.toLowerCase().includes(q));
+      const known = avatarParams.some((p) => p.name === typed);
+      list.replaceChildren(...[
+        auto && !q && row(auto, 'Automatic', '', !value),
+        ...found.slice(0, PICK_SHOWN).map((p) => row(p.name, `${sensor && p.sensor === sensor ? 'Suggested · ' : ''}${p.kind}`, p.name, p.name === value)),
+        found.length > PICK_SHOWN && el('p', { class: 'hint' }, `${found.length - PICK_SHOWN} more. Search to find them.`),
+        typed && !known && row(`Use "${typed}"`, 'Not on this avatar', typed, false),
+        !found.length && !typed && el('p', { class: 'hint' }, status?.avatar_id ? 'No parameters on this avatar fit.' : 'Put on an avatar in VRChat to see its parameters, or type a name.'),
+        !found.length && typed && known && el('p', { class: 'hint' }, 'That parameter can\'t be used here.'),
+      ].filter(Boolean));
+    };
+    const scrim = el('div', { class: 'ask-scrim', onclick: (e) => { if (e.target === scrim) done(null); } },
+      el('div', { class: 'card ask pick', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+        el('h2', {}, title),
+        status?.avatar_id && el('p', {}, `Parameters on ${status.avatar_name || 'the avatar you wear'}`),
+        search, list,
+        el('div', { class: 'acts' }, el('button', { onclick: () => done(null) }, 'Cancel'))));
+    scrim.addEventListener('cancel', () => done(null));
+    document.addEventListener('keydown', onKey, true);
+    document.body.append(scrim);
+    draw();
+    search.focus();
+  });
+}
+
+/** The button that shows the chosen parameter and opens the list. */
+function pickButton(value, empty, opts, set) {
+  return el('button', { class: `small pick-btn${value ? ' mono' : ''}`, title: value || empty, onclick: async () => {
+    const name = await pickParam({ ...opts, value });
+    if (name !== null && name !== value) set(name);
+  } }, value || empty);
+}
+
+/** Why a chosen parameter does nothing right now, or ''. */
+function paramNote(name) {
+  return name && status?.avatar_id && avatarParams.length && !avatarParams.some((p) => p.name === name) ? 'Not on the avatar you wear.' : '';
+}
+
 const HR_SHOW = [
   ['bpm', 'Beats per minute (int)'],
   ['ones', 'Ones digit (int)'],
@@ -466,25 +544,38 @@ const HR_SHOW = [
 ];
 const MAX_HR_PARAMS = 16;
 
+const KIND_WORD = { bool: 'a bool', int: 'an int', float: 'a float' };
+const hrKind = (show) => ({ percent: 'float', signed: 'float', beat: 'bool', connected: 'bool' })[show] ?? 'int';
+/** Keeps `show` when it fits the parameter's type, else the usual one for that type. */
+function hrShowFor(name, show) {
+  const kind = avatarParams.find((p) => p.name === name)?.kind;
+  return !kind || kind === hrKind(show) ? show : { int: 'bpm', float: 'percent', bool: 'beat' }[kind];
+}
+
 /** The wearer's own avatar parameters for the heart rate, one row each. */
 function hrParamRows(list) {
+  const opts = { title: 'Heart rate parameter', fits: (p) => p.writable, skip: list.map((p) => p.name) };
   const rows = list.map((p, idx) => {
-    const name = el('input', { type: 'text', spellcheck: 'false', placeholder: 'Parameter name',
-      onchange: (e) => saveInteg((n) => { n.heart_rate.custom[idx].name = e.target.value.trim(); }) });
-    name.value = p.name ?? '';
+    const name = pickButton(p.name ?? '', 'Pick a parameter', opts, (v) => saveInteg((n) => {
+      n.heart_rate.custom[idx] = { name: v, show: hrShowFor(v, p.show ?? 'bpm') };
+    }));
+    const kind = avatarParams.find((x) => x.name === p.name)?.kind;
+    const note = paramNote(p.name) || (kind && kind !== hrKind(p.show ?? 'bpm') ? `This parameter is ${KIND_WORD[kind]}. Pick a value marked (${kind}).` : '');
     const show = el('select', { onchange: (e) => saveInteg((n) => { n.heart_rate.custom[idx].show = e.target.value; }) },
       ...HR_SHOW.map(([v, label]) => el('option', { value: v }, label)));
     show.value = p.show ?? 'bpm';
-    return el('div', { class: 'row' }, name,
-      el('span', { class: 'num' }, show,
-        el('button', { class: 'small danger', onclick: () => saveInteg((n) => { n.heart_rate.custom.splice(idx, 1); }) }, 'Remove')));
+    return el('div', { class: 'row hr-param' },
+      el('span', { class: 'num' }, name,
+        el('button', { class: 'small danger', onclick: () => saveInteg((n) => { n.heart_rate.custom.splice(idx, 1); }) }, 'Remove')),
+      show, note && el('span', { class: 'hint warn' }, note));
   });
   return [
     el('div', { class: 'row' },
       el('span', {}, 'Your own parameters', el('span', { class: 'hint' }, 'Written only if the avatar has them.')),
-      list.length < MAX_HR_PARAMS && el('button', { class: 'small', onclick: () => saveInteg((n) => {
-        n.heart_rate.custom = [...(n.heart_rate.custom ?? []), { name: '', show: 'bpm' }];
-      }) }, 'Add parameter')),
+      list.length < MAX_HR_PARAMS && el('button', { class: 'small', onclick: async () => {
+        const name = await pickParam(opts);
+        if (name) saveInteg((n) => { n.heart_rate.custom = [...(n.heart_rate.custom ?? []), { name, show: hrShowFor(name, 'bpm') }]; });
+      } }, 'Add parameter')),
     ...rows,
   ];
 }
@@ -795,6 +886,7 @@ function renderTiles() {
 function onStatusInteg() {
   const live = status?.integrations ?? {};
   const key = JSON.stringify([live.shockers_found ?? [], (live.toys ?? []).map((t) => t.id)]);
+  if (!$('tab-integrations').hidden && paramsKey !== avatarKey()) loadParams();
   if (key !== integKey) renderInteg();
   else { renderTiles(); renderLive(); }
 }
@@ -803,8 +895,10 @@ function onStatusInteg() {
 function counterCard(kind, title, hint, cfg, at) {
   return card(
     toggle(title, hint, cfg.enabled, (n, v) => { at(n).enabled = v; }),
-    cfg.enabled && textRow('Parameter', cfg.param, (n, v) => { at(n).param = v.slice(0, 128); },
-      { placeholder: kind === 'thrust' ? 'Found on the avatar (or SPS)' : 'Found on the avatar' }),
+    cfg.enabled && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Parameter'),
+      pickButton(cfg.param, 'Automatic', { title: `${title} parameter`, sensor: kind,
+        auto: kind === 'thrust' ? 'Find it on the avatar (or SPS)' : 'Find it on the avatar' },
+        (v) => saveInteg((n) => { at(n).param = v.slice(0, 128); }))),
     cfg.enabled && liveRow('Counted', `live-counter-${kind}`),
     cfg.enabled && el('div', { class: 'row' },
       el('span', { class: 'hint' }, 'Reset sets this session and your total on Nyamote back to zero.'),

@@ -308,6 +308,12 @@ async fn reply_report(state: State<'_, App>, id: i64, body: String) -> CmdResult
     reports::reply(&url, &token, id, &body).await.map_err(|e| e.to_string())
 }
 
+/// The worn avatar's parameters, for the Integrations page's picker. Nothing is asked of the server.
+#[tauri::command]
+async fn avatar_params(state: State<'_, App>) -> CmdResult<Vec<nyamote_bridge::engine::PickParam>> {
+    Ok(state.bridge.pick_params().await)
+}
+
 #[tauri::command]
 async fn list_blocked(state: State<'_, App>) -> CmdResult<serde_json::Value> {
     let (url, token) = server_login(&state)?;
@@ -567,6 +573,7 @@ fn main() {
             get_report,
             file_report,
             reply_report,
+            avatar_params,
             list_blocked,
             open_source,
             ask_param_review,

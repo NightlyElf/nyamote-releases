@@ -187,9 +187,20 @@ pub struct PanelView {
     /// Counters the panel shows (headpats, boops, and on 18+ panels thrusts); live counts come in `Counters`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub counters: Vec<crate::prefabs::CounterKind>,
-    /// Owner's theme name, used unless the viewer picked their own.
+    /// The id of the panel's theme (older apps know some by id).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
+    /// The panel's theme itself; the page uses these colours.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<ThemeLook>,
+}
+
+/// A theme's colours: CSS variable names without the dashes, and `#rrggbb`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThemeLook {
+    pub id: String,
+    pub light: bool,
+    pub colors: std::collections::BTreeMap<String, String>,
 }
 
 /// A menstrual cycle on a clock: the page works out the day and phase itself.
@@ -375,6 +386,7 @@ mod tests {
             asleep: Some(true),
             counters: vec![crate::prefabs::CounterKind::Headpat],
             theme: Some("nyamote".into()),
+            look: Some(ThemeLook { id: "nyamote".into(), light: false, colors: [("bg".to_string(), "#0b0c0f".to_string())].into() }),
         });
         let json = serde_json::to_string(&p).unwrap();
         assert_eq!(serde_json::from_str::<ViewOut>(&json).unwrap(), p);

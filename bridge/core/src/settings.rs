@@ -93,7 +93,7 @@ mod tests {
         let s = Settings {
             server_url: Some("https://x".into()),
             token: Some("tok-round-trip".into()),
-            user: Some("elfie".into()),
+            user: Some("wearer".into()),
             safe_mode: true,
             ..Settings::default()
         };
@@ -111,7 +111,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             Settings::path(dir.path()),
-            r#"{"server_url":"https://x","token":"plain-token-abc","user":"elfie","safe_mode":false}"#,
+            r#"{"server_url":"https://x","token":"plain-token-abc","user":"wearer","safe_mode":false}"#,
         )
         .unwrap();
         let s = Settings::load(dir.path());

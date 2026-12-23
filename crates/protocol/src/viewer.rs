@@ -396,7 +396,7 @@ mod tests {
     #[test]
     fn panel_round_trip() {
         let p = ViewOut::Panel(PanelView {
-            name: "Elfie :3".into(),
+            name: "Wearer :3".into(),
             online: true,
             avatar: Some(AvatarView { id: "avtr_x".into(), name: "Beast Magician".into() }),
             groups: vec![GroupView {

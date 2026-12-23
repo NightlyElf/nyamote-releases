@@ -185,6 +185,10 @@ button.small { padding: 4px 9px; font-size: 12px; }
 .integ-detail .card.sub { margin: 8px 0 0 12px; }
 .integ-detail .row input[type="text"], .integ-detail .row input[type="password"] { max-width: 55%; flex: 1; min-width: 0; padding: 6px 8px; }
 .integ-detail .row select { max-width: 60%; }
+/* A label above its fields, for rows too full for one line. */
+.row.field { flex-direction: column; align-items: stretch; gap: 6px; }
+.integ-detail .row.field input { max-width: none; width: 0; }
+.row.field button { flex: none; }
 .num { display: flex; align-items: center; gap: 6px; }
 input[type="number"], input[type="password"], select {
   font: inherit; font-size: 14px; color: var(--text); background: var(--s2);

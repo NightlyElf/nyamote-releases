@@ -125,7 +125,7 @@ async fn bridge_end_to_end() {
     // Connect: hello, then the snapshot after config, without blocked parameters.
     let mut ws = accept(&server).await.unwrap();
     expect(&mut ws, |m| matches!(m, BridgeMsg::Hello { protocol: 1, .. }).then_some(())).await;
-    send(&mut ws, ServerMsg::Welcome { user: "elfie".into(), device: "Desk".into(), latest: None }).await;
+    send(&mut ws, ServerMsg::Welcome { user: "wearer".into(), device: "Desk".into(), latest: None }).await;
     send(&mut ws, ServerMsg::Config { blocklist: vec![], safety_names: vec![] }).await;
     let params = expect(&mut ws, |m| match m {
         BridgeMsg::Avatar { id, params, .. } if id == AV1 => Some(params),
@@ -135,7 +135,7 @@ async fn bridge_end_to_end() {
     let names: Vec<_> = params.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["Hat", "Tail"]);
     wait_status(&mut status, "connected with VRChat", |s| {
-        s.link == Link::Connected && matches!(s.vrchat, Vrc::OscQuery { .. }) && s.user.as_deref() == Some("elfie")
+        s.link == Link::Connected && matches!(s.vrchat, Vrc::OscQuery { .. }) && s.user.as_deref() == Some("wearer")
     })
     .await;
 

@@ -342,6 +342,13 @@ $('autostart').addEventListener('change', async (e) => {
   try { e.target.checked = await invoke('set_autostart', { on: e.target.checked }); }
   catch (err) { e.target.checked = !e.target.checked; ask(String(err), { title: LINUX ? 'Could not change start on sign-in' : 'Could not change start with Windows', cancel: false }); }
 });
+$('start-steamvr').addEventListener('change', async (e) => {
+  const next = structuredClone(integ);
+  next.steamvr.enabled = e.target.checked;
+  try { integ = await invoke('set_integrations', { integrations: next }); }
+  catch (err) { ask(String(err), { title: 'Could not change start with SteamVR', cancel: false }); }
+  renderInteg();
+});
 $('start-in-tray').addEventListener('change', async (e) => {
   try { e.target.checked = await invoke('set_start_in_tray', { on: e.target.checked }); }
   catch (err) { e.target.checked = !e.target.checked; ask(String(err), { title: 'Could not change start in tray', cancel: false }); }
@@ -454,7 +461,7 @@ function card(...rows) {
 function pulsoidRows(hr) {
   const tokenInput = el('input', { type: 'password', placeholder: 'Pulsoid token', autocomplete: 'off' });
   return [
-    el('div', { class: 'row' },
+    el('div', { class: 'row field' },
       el('span', { class: 'dim' }, hr.pulsoid_token != null ? 'Token saved' : 'No token'),
       el('span', { class: 'num' }, tokenInput,
         el('button', { class: 'small', onclick: () => tokenInput.value.trim() && integCall('set_pulsoid_token', { token: tokenInput.value.trim() }) }, 'Save'),
@@ -623,12 +630,12 @@ function renderPiShock(ps) {
     card(
       toggle('PiShock', 'Your API key and share codes stay on this PC. Viewers only see the shockers you show.', ps.enabled, (n, v) => { n.adult.pishock.enabled = v; }),
       ps.enabled && textRow('Username', ps.username, (n, v) => { n.adult.pishock.username = v; }, { placeholder: 'PiShock.com username' }),
-      ps.enabled && el('div', { class: 'row' },
+      ps.enabled && el('div', { class: 'row field' },
         el('span', { class: 'dim' }, ps.apikey != null ? 'Key saved' : 'No key'),
         el('span', { class: 'num' }, keyInput,
           el('button', { class: 'small', onclick: () => keyInput.value.trim() && integCall('set_pishock_key', { apikey: keyInput.value.trim() }) }, 'Save'),
           ps.apikey != null && el('button', { class: 'small danger', onclick: () => integCall('set_pishock_key', { apikey: '' }) }, 'Forget'))),
-      ps.enabled && Object.keys(ps.shockers).length < 16 && el('div', { class: 'row' },
+      ps.enabled && Object.keys(ps.shockers).length < 16 && el('div', { class: 'row field' },
         el('span', { class: 'dim' }, 'Add a shocker'),
         el('span', { class: 'num' }, codeInput, nameInput, el('button', { class: 'small', onclick: add }, 'Add')))),
     ...shockers,
@@ -674,10 +681,6 @@ const INTEGS = [
         i.heart_rate.avatar_params, (n, v) => { n.heart_rate.avatar_params = v; }),
       ...(i.heart_rate.enabled ? hrParamRows(i.heart_rate.custom ?? []) : []),
       i.heart_rate.enabled && liveRow('Heart rate', 'live-bpm'))] },
-  { id: 'steamvr', name: 'Start with SteamVR', group: 'headset',
-    on: (i) => i.steamvr.enabled,
-    state: (i) => i.steamvr.enabled ? ['ok', 'Opens when SteamVR starts'] : ['off', 'Off'],
-    cards: (i) => [card(toggle('Start with SteamVR', 'Nyamote opens when SteamVR starts.', i.steamvr.enabled, (n, v) => { n.steamvr.enabled = v; }))] },
   { id: 'xsoverlay', name: 'XSOverlay', group: 'headset', windows: true,
     on: (i) => i.xsoverlay.enabled,
     state: (i) => i.xsoverlay.enabled ? ['ok', 'Shows join requests'] : ['off', 'Off'],
@@ -805,15 +808,34 @@ const INTEGS = [
     cards: pregnancyCards },
 ].filter((x) => !(LINUX && x.windows));
 
-const FILTERS = [['all', 'All'], ['on', 'On'], ['attention', 'Needs attention'], ['headset', 'Headset'], ['avatar', 'Avatar'], ['info', 'Info']];
+// A group without integrations on this system gets no filter.
+const FILTERS = [['all', 'All'], ['on', 'On'], ['attention', 'Needs attention'], ['headset', 'Headset'], ['avatar', 'Avatar'], ['info', 'Info']]
+  .filter(([id]) => ['all', 'on', 'attention'].includes(id) || INTEGS.some((x) => x.group === id));
 let integFilter = 'all';
 let integSel = 'music';
 const tileEls = new Map();
 
+function integListed(x, live) {
+  if (integFilter === 'all') return true;
+  if (integFilter === 'on') return x.on(integ);
+  if (integFilter === 'attention') return x.state(integ, live)[0] === 'warn';
+  return x.group === integFilter;
+}
+
+/** Listed, or being set up under Needs attention: that one stays after its problem is solved, until another
+ *  filter is picked or it is turned off. */
+function integShown(x, live) {
+  return integListed(x, live) || (integFilter === 'attention' && x.id === integSel && x.on(integ));
+}
+
 for (const [id, label] of FILTERS) {
   $('integ-filters').append(el('button', { 'data-f': id, onclick: () => {
     integFilter = id;
-    renderTiles();
+    // The pane follows the filter: the pick stays if it is listed, else the first one listed.
+    const live = status?.integrations ?? {};
+    const listed = integ ? INTEGS.filter((x) => integListed(x, live)) : [];
+    integSel = (listed.find((x) => x.id === integSel) ?? listed[0])?.id ?? null;
+    renderInteg();
   } }, label));
 }
 
@@ -834,7 +856,7 @@ function openShockCards(i, live) {
   return [
     card(
       toggle('OpenShock', 'Your token stays on this PC', os.enabled, (n, v) => { n.adult.openshock.enabled = v; }),
-      os.enabled && el('div', { class: 'row' },
+      os.enabled && el('div', { class: 'row field' },
         el('span', { class: 'dim' }, os.token != null ? 'Token saved' : 'No token'),
         el('span', { class: 'num' }, tokenInput,
           el('button', { class: 'small', onclick: () => tokenInput.value.trim() && integCall('set_openshock_token', { token: tokenInput.value.trim() }) }, 'Save'),
@@ -893,7 +915,7 @@ function lockCards(service, i, live) {
   const cards = [card(
     toggle(name, `For cages, cuffs and lockboxes locked with ${name}. Viewers can add time, never open it.`, s.enabled, (n, v) => { n.adult[service].enabled = v; }),
     s.enabled && !chaster && textRow('User id', s.user_id, (n, v) => { n.adult.emlalock.user_id = v; }),
-    s.enabled && el('div', { class: 'row' },
+    s.enabled && el('div', { class: 'row field' },
       el('span', { class: 'dim' }, saved ? `${key} saved` : `No ${key === 'Token' ? 'token' : key}`),
       el('span', { class: 'num' }, input,
         el('button', { class: 'small', onclick: () => input.value.trim() && integCall('set_lock_key', { service, key: input.value.trim() }) }, 'Save'),
@@ -937,9 +959,10 @@ function renderInteg() {
   };
   $('integ-tiles').replaceChildren(...INTEGS.filter((x) => !x.adult).map(tile));
   $('adult-tiles').replaceChildren(...INTEGS.filter((x) => x.adult).map(tile));
-  const sel = INTEGS.find((x) => x.id === integSel) ?? INTEGS[0];
-  integSel = sel.id;
-  $('integ-detail').replaceChildren(...sel.cards(integ, live));
+  // An integration that isn't listed doesn't keep its settings on the page.
+  const sel = INTEGS.find((x) => x.id === integSel && integShown(x, live));
+  $('integ-detail').replaceChildren(...(sel ? sel.cards(integ, live) : []));
+  $('start-steamvr').checked = integ.steamvr.enabled;
   $('sleep-row').hidden = LINUX || !integ.sleep.enabled;
   renderTiles();
   renderLive();
@@ -960,8 +983,7 @@ function renderTiles() {
     const line = b.querySelector('.st span:last-child');
     if (line.textContent !== text) line.textContent = text;
     line.title = text;
-    const visible = integFilter === 'all' || (integFilter === 'on' && x.on(integ))
-      || (integFilter === 'attention' && kind === 'warn') || x.group === integFilter;
+    const visible = integShown(x, live);
     b.hidden = !visible;
     if (visible) { shown++; if (x.adult) adultShown++; }
   }

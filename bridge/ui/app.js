@@ -661,6 +661,24 @@ function counterState(cfg, live, kind) {
   return c?.source ? ['ok', `${c.session} this session`] : ['warn', 'No sensor on this avatar'];
 }
 
+/** What XSOverlay can tell, for the integrations that are on. `quiet`: off until the wearer wants it. Same ids as `Topic` in the bridge. */
+const XS_TOPICS = [
+  { id: 'join', name: 'Join requests', hint: 'Someone asks to use your panel', when: () => true },
+  { id: 'pregnancy', name: 'Pregnancy', hint: 'Pregnant, week 12 and 28, labor, birth', when: (i) => i.adult.pregnancy.enabled },
+  { id: 'kicks', name: 'Kicks', hint: 'Every time the belly moves', quiet: true, when: (i) => i.adult.pregnancy.enabled },
+  { id: 'speech', name: 'Speech test', hint: 'A phrase that would have counted', when: (i) => i.adult.pregnancy.enabled && i.adult.pregnancy.speech?.enabled },
+  { id: 'sps', name: 'SPS stats', hint: 'Thrusts, time and records after a session', when: (i) => i.adult.sps.enabled },
+  { id: 'shocks', name: 'Shocks', hint: 'What a viewer sent to your shocker', when: (i) => i.adult.openshock.enabled || i.adult.pishock.enabled || i.adult.shock_button.enabled },
+  { id: 'toys', name: 'Toys', hint: 'Connected, disconnected, viewers start using them', when: (i) => i.adult.toys.enabled || i.adult.lovense.enabled },
+  { id: 'estim', name: 'E-stim', hint: 'Connected, disconnected, low battery, viewers start using it', when: (i) => i.adult.coyote.enabled },
+  { id: 'locks', name: 'Locks', hint: 'Viewers changed the time on your lock', when: (i) => i.adult.chaster.enabled || i.adult.emlalock.enabled },
+  { id: 'heart_rate', name: 'Heart rate', hint: 'Monitor connected or lost', when: (i) => i.heart_rate.enabled },
+  { id: 'music', name: 'Music', hint: 'Every new song', quiet: true, when: (i) => i.music.enabled },
+  { id: 'sleep', name: 'Sleep', hint: 'Asleep or awake, without a sound', when: (i) => i.sleep.enabled },
+  { id: 'leash', name: 'Leash', hint: 'Someone pulls your leash', quiet: true, when: (i) => i.leash.enabled },
+  { id: 'counters', name: 'Counters', hint: 'Headpats, boops and thrusts at 10, 25, 50, 100 and every 100', when: (i) => i.counters.headpat.enabled || i.counters.boop.enabled || i.adult.thrust.enabled },
+];
+
 const INTEGS = [
   { id: 'music', name: 'Media Detection', group: 'info',
     on: (i) => i.music.enabled,
@@ -691,8 +709,17 @@ const INTEGS = [
       i.heart_rate.enabled && liveRow('Heart rate', 'live-bpm'))] },
   { id: 'xsoverlay', name: 'XSOverlay', group: 'headset', windows: true,
     on: (i) => i.xsoverlay.enabled,
-    state: (i) => i.xsoverlay.enabled ? ['ok', 'Shows join requests'] : ['off', 'Off'],
-    cards: (i) => [card(toggle('XSOverlay', 'Shows join requests and warnings in XSOverlay.', i.xsoverlay.enabled, (n, v) => { n.xsoverlay.enabled = v; }))] },
+    state: (i) => i.xsoverlay.enabled ? ['ok', 'Shows your news in VR'] : ['off', 'Off'],
+    cards: (i) => [
+      card(
+        toggle('XSOverlay', 'Shows notifications in XSOverlay. Warnings always show.', i.xsoverlay.enabled, (n, v) => { n.xsoverlay.enabled = v; }),
+        i.xsoverlay.enabled && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'See if it works'),
+          el('button', { class: 'small', onclick: () => invoke('test_overlay').catch(showIntegError) }, 'Send a test'))),
+      i.xsoverlay.enabled && card(
+        ...XS_TOPICS.filter((t) => t.when(i)).map((t) => toggle(t.name, t.hint, i.xsoverlay.topics?.[t.id] ?? !t.quiet,
+          (n, v) => { n.xsoverlay.topics = { ...n.xsoverlay.topics, [t.id]: v }; })),
+        el('div', { class: 'row' }, el('span', { class: 'hint' }, 'Turn on more integrations to see their notifications here.'))),
+    ].filter(Boolean) },
   { id: 'sleep', name: 'Oyasumi Sleep', group: 'headset', windows: true,
     on: (i) => i.sleep.enabled,
     state: (i, live) => !i.sleep.enabled ? ['off', 'Off'] : !live.oyasumi ? ['warn', 'OyasumiVR not running'] : ['ok', live.asleep ? 'Asleep' : 'Awake'],

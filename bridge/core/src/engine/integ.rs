@@ -10,6 +10,7 @@ use super::{Action, Engine, OscOut};
 use crate::integrations::apps::OtherApps;
 use crate::integrations::coyote::{self, EstimCmd};
 use crate::integrations::locks::{Added, LockCmd, LockFound, LockService};
+use crate::integrations::xsoverlay::Topic;
 use crate::integrations::{heart_rate, pishock, Event, IntegrationSettings, SleepAction, ToySource};
 
 /// Integration state the window shows.
@@ -61,9 +62,15 @@ pub(super) struct Integ {
     pub last_lock: std::collections::HashMap<LockService, Instant>,
     /// What viewers added in the last 24 hours.
     pub lock_added: Vec<Added>,
+    /// The last song told to XSOverlay.
+    pub last_song: String,
+    /// When each kind of news last went to XSOverlay.
+    pub vr_at: std::collections::HashMap<&'static str, Instant>,
 }
 
 const DAY_S: i64 = 86_400;
+/// Percent.
+const LOW_BATTERY: u8 = 15;
 
 fn unix_now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
@@ -173,7 +180,12 @@ impl Engine {
                 if !self.integ.settings.heart_rate.enabled || self.status.integrations.heart_rate == bpm {
                     return out;
                 }
-                self.status.integrations.heart_rate = bpm;
+                let was = std::mem::replace(&mut self.status.integrations.heart_rate, bpm);
+                match (was, bpm) {
+                    (None, Some(n)) => self.vr(&mut out, Topic::HeartRate, 60, "Heart rate monitor connected", format!("{n} bpm")),
+                    (Some(_), None) => self.vr(&mut out, Topic::HeartRate, 60, "Heart rate monitor lost", "Nyamote keeps looking for it."),
+                    _ => {}
+                }
                 self.server(&mut out, BridgeMsg::HeartRate { bpm });
                 let hr = &self.integ.settings.heart_rate;
                 if hr.avatar_params || !hr.custom.is_empty() {
@@ -204,6 +216,13 @@ impl Engine {
                     return out;
                 }
                 self.status.integrations.track = track.clone();
+                if let Some(t) = &track {
+                    let line = [t.title.as_str(), t.artist.as_deref().unwrap_or_default()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" - ");
+                    if !line.is_empty() && self.integ.last_song != line {
+                        self.integ.last_song = line.clone();
+                        self.vr(&mut out, Topic::Music, 3, "Now playing", line);
+                    }
+                }
                 self.server(&mut out, BridgeMsg::NowPlaying { track });
             }
             Event::Apps(apps) => self.on_apps(apps, &mut out),
@@ -228,6 +247,9 @@ impl Engine {
                     ToySource::Lovense => self.integ.settings.lovense_on(),
                 };
                 let list = &mut self.status.integrations.toys;
+                let had: Vec<Toy> = list.iter().filter(|t| ToySource::of(&t.id).is_some_and(|(s, _)| s == source)).cloned().collect();
+                let names = |a: &[Toy], b: &[Toy]| a.iter().filter(|t| !b.iter().any(|o| o.id == t.id)).map(|t| t.name.as_str()).collect::<Vec<_>>().join(", ");
+                let (new, gone) = if on { (names(&toys, &had), names(&had, &toys)) } else { Default::default() };
                 list.retain(|t| ToySource::of(&t.id).is_none_or(|(s, _)| s != source));
                 if on {
                     list.extend(toys);
@@ -235,6 +257,12 @@ impl Engine {
                 list.sort_by(|a, b| a.id.cmp(&b.id));
                 let alive: Vec<String> = list.iter().map(|t| t.id.clone()).collect();
                 self.integ.toy_levels.retain(|(t, _), _| alive.contains(t));
+                if !new.is_empty() {
+                    self.vr(&mut out, Topic::Toys, 10, "Toy connected", new);
+                }
+                if !gone.is_empty() {
+                    self.vr(&mut out, Topic::Toys, 10, "Toy disconnected", gone);
+                }
                 self.push_integrations(&mut out);
             }
             Event::ShockersFound(list) => {
@@ -250,7 +278,17 @@ impl Engine {
                 if status.is_none() {
                     self.integ.estim_active = false;
                 }
-                self.status.integrations.estim = status.clone();
+                let was = std::mem::replace(&mut self.status.integrations.estim, status.clone());
+                let low = |s: &Option<EstimLive>| s.as_ref().and_then(|s| s.battery).is_some_and(|b| b <= LOW_BATTERY);
+                match (&was, &status) {
+                    (None, Some(_)) => self.vr(&mut out, Topic::Estim, 30, "E-stim box connected", "DG-LAB Coyote"),
+                    (Some(_), None) => self.vr(&mut out, Topic::Estim, 30, "E-stim box disconnected", "DG-LAB Coyote"),
+                    _ => {}
+                }
+                if low(&status) && !low(&was) {
+                    let left = status.as_ref().and_then(|s| s.battery).unwrap_or(0);
+                    self.vr(&mut out, Topic::Estim, 600, "E-stim battery is low", format!("{left}% left"));
+                }
                 self.server(&mut out, BridgeMsg::EstimStatus { status });
                 self.push_integrations(&mut out);
             }
@@ -270,6 +308,7 @@ impl Engine {
                     self.integ.lock_added.remove(i);
                     out.push(Action::SaveLocks(self.integ.lock_added.clone()));
                     self.push_integrations(&mut out);
+                    self.vr(&mut out, Topic::Locks, 10, "Time not added", format!("{} didn't take it.", service.name()));
                 }
             }
             Event::Speech(ev) => self.on_speech(ev, &mut out),
@@ -343,6 +382,8 @@ impl Engine {
         }
         out.push(Action::Lock(LockCmd { service: found.service, id: found.id, seconds: amount as i32 * seconds.signum() }));
         self.push_integrations(&mut out);
+        let title = if seconds > 0 { "Time added to your lock" } else { "Time taken off your lock" };
+        self.vr(&mut out, Topic::Locks, 0, title, format!("{} on {}", minutes(amount), info.name));
         out
     }
 
@@ -374,8 +415,11 @@ impl Engine {
     pub(super) fn on_estim_strength(&mut self, channel: u8, strength: u8) -> Vec<Action> {
         let Some(max) = self.estim_cap(channel) else { return Vec::new() };
         let strength = strength.min(max);
-        self.integ.estim_active |= strength > 0;
-        vec![Action::Estim(EstimCmd::Strength { channel, strength })]
+        let mut out = vec![Action::Estim(EstimCmd::Strength { channel, strength })];
+        if strength > 0 && !std::mem::replace(&mut self.integ.estim_active, true) {
+            self.vr(&mut out, Topic::Estim, 60, "Viewers use your e-stim", format!("Strength {strength}"));
+        }
+        out
     }
 
     pub(super) fn on_estim_wave(&mut self, channel: u8, wave: Vec<EstimStep>) -> Vec<Action> {
@@ -406,6 +450,7 @@ impl Engine {
         }
         self.status.integrations.asleep = asleep;
         let s = self.integ.settings.sleep.clone();
+        let sharing = self.sharing;
         if asleep {
             match s.on_sleep {
                 SleepAction::Stop if self.sharing => {
@@ -427,6 +472,13 @@ impl Engine {
                 self.notice(&mut out, NoticeLevel::Info, "Good morning".into(), "Start sharing again when you are ready.".into());
             }
         }
+        let body = match (sharing, self.sharing) {
+            (true, false) => "Sharing stopped.",
+            (false, true) => "Sharing again.",
+            (_, true) => "You are sharing.",
+            (_, false) => "You are not sharing.",
+        };
+        self.vr(&mut out, Topic::Sleep, 10, if asleep { "You fell asleep" } else { "Good morning" }, body);
         out
     }
 
@@ -451,7 +503,15 @@ impl Engine {
         let step = caps.duration_step_ms.max(1);
         let duration_ms = duration_ms.saturating_add(step / 2) / step * step;
         let duration_ms = duration_ms.clamp(caps.min_duration_ms, caps.max_duration_ms.max(caps.min_duration_ms));
-        vec![Action::Shock { shocker, action, intensity, duration_ms }]
+        let mut out = vec![Action::Shock { shocker, action, intensity, duration_ms }];
+        let secs = f32::from(duration_ms) / 1000.0;
+        let (title, how) = match action {
+            ShockAction::Shock => ("Shock", format!("{intensity}% for {secs:.1} s")),
+            ShockAction::Vibrate => ("Shocker vibrates", format!("{intensity}% for {secs:.1} s")),
+            ShockAction::Beep => ("Shocker beeps", format!("{secs:.1} s")),
+        };
+        self.vr(&mut out, Topic::Shocks, 2, title, format!("{}, {how}", caps.name));
+        out
     }
 
     /// A viewer moved a toy slider (0..1). Capped by the wearer's maximum for that source.
@@ -469,12 +529,19 @@ impl Engine {
             None => 0,
         };
         let level = level.clamp(0.0, 1.0) * f32::from(max.min(100)) / 100.0;
+        let mut out = Vec::new();
         if level == 0.0 {
             self.integ.toy_levels.remove(&(toy.clone(), function));
         } else {
+            let first = self.integ.toy_levels.is_empty();
+            let name = known.name.clone();
             self.integ.toy_levels.insert((toy.clone(), function), level);
+            if first {
+                self.vr(&mut out, Topic::Toys, 60, "Viewers use your toy", name);
+            }
         }
-        vec![Action::Toy { toy, function, level }]
+        out.push(Action::Toy { toy, function, level });
+        out
     }
 
     /// Devices obey viewers only while sharing, with the panel lock and safety mode off.
@@ -499,6 +566,15 @@ impl Engine {
     }
 }
 
+fn minutes(secs: u32) -> String {
+    match secs {
+        s if s < 60 => format!("{s} seconds"),
+        s if s < 3600 => format!("{} min", s / 60),
+        s if s % 3600 < 60 => format!("{} h", s / 3600),
+        s => format!("{} h {} min", s / 3600, s % 3600 / 60),
+    }
+}
+
 /// Helper for tests elsewhere: a toy with one vibrate function.
 #[cfg(test)]
 pub(super) fn vibe(id: &str) -> Toy {
@@ -508,6 +584,7 @@ pub(super) fn vibe(id: &str) -> Toy {
 #[cfg(test)]
 mod tests {
     use super::super::tests::{desc_with, ready};
+    use super::super::UiEvent;
     use super::*;
     use crate::integrations::{PiShocker, ShockerCaps};
     use nyamote_protocol::bridge::ServerMsg;
@@ -538,6 +615,50 @@ mod tests {
 
     fn shock(e: &mut Engine, action: ShockAction, intensity: u8, duration_ms: u16) -> Vec<Action> {
         e.on_server(ServerMsg::Shock { shocker: "sh1".into(), action, intensity, duration_ms }, Instant::now())
+    }
+
+    fn news(out: &[Action]) -> Vec<String> {
+        out.iter().filter_map(|a| if let Action::Ui(UiEvent::Vr { title, body, .. }) = a { Some(format!("{title}: {body}")) } else { None }).collect()
+    }
+
+    #[test]
+    fn xsoverlay_news_of_the_other_integrations() {
+        let (mut e, id) = locked();
+        let t = Instant::now();
+        let hr = |e: &mut Engine, bpm| news(&e.on_integration(Event::HeartRate(bpm), Instant::now()));
+        let mut s = e.integrations().clone();
+        s.heart_rate.enabled = true;
+        s.adult.coyote.enabled = true;
+        s.adult.coyote.max = [50, 0];
+        s.music.enabled = true;
+        e.set_integrations(s.clone());
+        assert!(hr(&mut e, Some(80)).is_empty() && hr(&mut e, None).is_empty(), "XSOverlay is off");
+
+        s.xsoverlay.enabled = true;
+        e.set_integrations(s.clone());
+        assert_eq!(hr(&mut e, Some(81)), ["Heart rate monitor connected: 81 bpm"]);
+        assert!(hr(&mut e, Some(82)).is_empty(), "not every beat");
+        hr(&mut e, None);
+        assert!(hr(&mut e, Some(83)).is_empty(), "a shaky link says it once a minute");
+
+        assert_eq!(news(&e.on_lock_time(&id, 300, t)), ["Time added to your lock: 5 min on Chaster"]);
+        assert!(news(&e.on_lock_time(&id, 300, t)).is_empty(), "nothing was added");
+
+        let live = |b| Event::Estim(Some(EstimLive { battery: Some(b), ..Default::default() }));
+        assert_eq!(news(&e.on_integration(live(80), t)), ["E-stim box connected: DG-LAB Coyote"]);
+        assert_eq!(news(&e.on_integration(live(15), t)), ["E-stim battery is low: 15% left"]);
+        assert!(news(&e.on_integration(live(14), t)).is_empty());
+        let zap = |e: &mut Engine, strength| news(&e.on_server(ServerMsg::EstimStrength { channel: 0, strength }, t));
+        assert_eq!(zap(&mut e, 10), ["Viewers use your e-stim: Strength 10"]);
+        assert!(zap(&mut e, 11).is_empty(), "only when it starts");
+
+        let song = |title: &str| Event::Track(Some(Track { title: title.into(), artist: Some("B".into()), cover: None }));
+        assert!(news(&e.on_integration(song("A"), t)).is_empty(), "songs start switched off");
+        s.xsoverlay.topics.insert(Topic::Music, true);
+        s.xsoverlay.topics.insert(Topic::Locks, false);
+        e.set_integrations(s);
+        assert_eq!(news(&e.on_integration(song("C"), t)), ["Now playing: C - B"]);
+        assert!(news(&e.on_lock_time(&id, 300, t + Duration::from_secs(120))).is_empty(), "switched off");
     }
 
     #[test]

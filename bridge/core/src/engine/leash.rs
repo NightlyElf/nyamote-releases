@@ -8,6 +8,7 @@
 use nyamote_protocol::Value;
 
 use super::{Action, Engine, OscOut};
+use crate::integrations::xsoverlay::Topic;
 use crate::integrations::LeashSettings;
 
 /// The prefab's physbone is named `Leash` and its direction contacts `Leash_X+` … `Leash_Z-`.
@@ -84,7 +85,8 @@ impl Engine {
     /// Send the walk the leash asks for, if it changed.
     pub(super) fn drive_leash(&mut self) -> Vec<Action> {
         let want = if self.leash_free() { pull(&self.integ.settings.leash, &self.leash) } else { Walk::default() };
-        self.status.integrations.leashed = want != Walk::default();
+        let pulled = want != Walk::default();
+        let news = !std::mem::replace(&mut self.status.integrations.leashed, pulled) && pulled;
         let was = std::mem::replace(&mut self.leash.sent, want);
         let mut out = Vec::new();
         if (want.vertical, want.horizontal) != (was.vertical, was.horizontal) {
@@ -93,6 +95,9 @@ impl Engine {
         }
         if want.run != was.run {
             out.push(Action::Osc(OscOut::Button { name: "Run", down: want.run }));
+        }
+        if news {
+            self.vr(&mut out, Topic::Leash, 30, "Your leash is pulled", "Nyamote walks you.");
         }
         out
     }

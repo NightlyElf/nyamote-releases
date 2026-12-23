@@ -4,15 +4,52 @@
 use std::net::{SocketAddr, UdpSocket};
 
 use nyamote_protocol::bridge::NoticeLevel;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::engine::UiEvent;
 
+/// What a notification is about. The wearer can switch each one off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Topic {
+    Join,
+    Pregnancy,
+    Kicks,
+    Speech,
+    Sps,
+    Shocks,
+    Toys,
+    Estim,
+    Locks,
+    HeartRate,
+    Music,
+    Sleep,
+    Leash,
+    Counters,
+}
+
+impl Topic {
+    /// The ones that come often start switched off.
+    pub fn usual(self) -> bool {
+        !matches!(self, Topic::Kicks | Topic::Music | Topic::Leash)
+    }
+}
+
 pub const ADDR: ([u8; 4], u16) = ([127, 0, 0, 1], 42069);
 
 /// The notification for an event, or `None` for events not worth showing in VR.
-pub fn notification(ev: &UiEvent) -> Option<Vec<u8>> {
+pub fn notification(ev: &UiEvent, on: impl Fn(Topic) -> bool) -> Option<Vec<u8>> {
+    let mut volume = 0.5;
     let (title, content, timeout) = match ev {
+        UiEvent::Ask { .. } if !on(Topic::Join) => return None,
+        UiEvent::Came if !on(Topic::Pregnancy) => return None,
+        UiEvent::Vr { quiet, title, body } => {
+            if *quiet {
+                volume = 0.0;
+            }
+            (title.clone(), body.clone(), 5.0)
+        }
         UiEvent::Ask { name, panel, .. } => {
             (format!("{name} wants to join"), format!("Panel {panel}. Answer in the Nyamote window."), 8.0)
         }
@@ -26,7 +63,7 @@ pub fn notification(ev: &UiEvent) -> Option<Vec<u8>> {
         "timeout": timeout,
         "height": 175.0,
         "opacity": 1.0,
-        "volume": 0.5,
+        "volume": volume,
         "audioPath": "default",
         "title": title,
         "content": content,
@@ -53,8 +90,8 @@ impl Notifier {
         Ok(Self { sock, to })
     }
 
-    pub fn show(&self, ev: &UiEvent) {
-        if let Some(bytes) = notification(ev) {
+    pub fn show(&self, ev: &UiEvent, on: impl Fn(Topic) -> bool) {
+        if let Some(bytes) = notification(ev, on) {
             // Nobody listening is fine: XSOverlay may not be running.
             let _ = self.sock.send_to(&bytes, self.to);
         }
@@ -68,22 +105,26 @@ mod tests {
     #[test]
     fn asks_and_warnings_only() {
         let ask = UiEvent::Ask { viewer: 1, name: "Mo".into(), panel: "Main".into() };
-        let v: serde_json::Value = serde_json::from_slice(&notification(&ask).unwrap()).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&notification(&ask, |_| true).unwrap()).unwrap();
         assert_eq!(v["messageType"], 1);
         assert_eq!(v["title"], "Mo wants to join");
         assert_eq!(v["sourceApp"], "Nyamote");
-        assert!(notification(&UiEvent::Came).is_some());
+        assert!(notification(&ask, |t| t != Topic::Join).is_none());
+        assert!(notification(&UiEvent::Came, |_| true).is_some() && notification(&UiEvent::Came, |t| t != Topic::Pregnancy).is_none());
+        let quiet = UiEvent::Vr { quiet: true, title: "x".into(), body: "y".into() };
+        let v: serde_json::Value = serde_json::from_slice(&notification(&quiet, |_| true).unwrap()).unwrap();
+        assert_eq!(v["volume"], 0.0);
         let info = UiEvent::Notice { level: NoticeLevel::Info, title: "x".into(), body: "y".into() };
-        assert!(notification(&info).is_none());
+        assert!(notification(&info, |_| true).is_none());
         let warn = UiEvent::Notice { level: NoticeLevel::Warn, title: "x".into(), body: "y".into() };
-        assert!(notification(&warn).is_some());
+        assert!(notification(&warn, |_| true).is_some());
     }
 
     #[test]
     fn sends_udp() {
         let rx = UdpSocket::bind("127.0.0.1:0").unwrap();
         let n = Notifier::to(rx.local_addr().unwrap()).unwrap();
-        n.show(&UiEvent::Ask { viewer: 1, name: "Mo".into(), panel: "Main".into() });
+        n.show(&UiEvent::Ask { viewer: 1, name: "Mo".into(), panel: "Main".into() }, |_| true);
         let mut buf = [0u8; 1024];
         rx.set_read_timeout(Some(std::time::Duration::from_secs(2))).unwrap();
         let (len, _) = rx.recv_from(&mut buf).unwrap();

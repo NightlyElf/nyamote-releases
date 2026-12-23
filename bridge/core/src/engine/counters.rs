@@ -11,6 +11,7 @@ use nyamote_protocol::value::{ParamKind, Value};
 use serde::Serialize;
 
 use super::{Action, Engine};
+use crate::integrations::xsoverlay::Topic;
 
 /// A counter as the window shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -93,6 +94,13 @@ pub(super) struct Counters {
     /// Counted but not sent yet.
     unsent: [u32; 3],
     sent_at: Option<Instant>,
+    /// A round number was just reached: news for XSOverlay.
+    reached: Option<CounterKind>,
+}
+
+/// 10, 25, 50, 100, then every hundred.
+fn milestone(before: u32, now: u32) -> bool {
+    [10, 25, 50].iter().any(|m| before < *m && now >= *m) || before / 100 < now / 100
 }
 
 fn idx(kind: CounterKind) -> usize {
@@ -174,6 +182,17 @@ impl Engine {
         }
     }
 
+    pub(super) fn count_news(&mut self, out: &mut Vec<Action>) {
+        let Some(kind) = self.counters.reached.take() else { return };
+        let title = match kind {
+            CounterKind::Headpat => "Headpats",
+            CounterKind::Boop => "Boops",
+            CounterKind::Thrust => "Thrusts",
+        };
+        let n = self.counters.session[idx(kind)];
+        self.vr(out, Topic::Counters, 5, title, format!("{n} so far"));
+    }
+
     fn counted(&mut self, kind: CounterKind, n: u32, sensor: bool, now: Instant) {
         if n == 0 {
             return;
@@ -186,7 +205,11 @@ impl Engine {
             }
             c.last[idx(kind)] = Some(now);
         }
+        let before = c.session[idx(kind)];
         c.session[idx(kind)] += n;
+        if milestone(before, c.session[idx(kind)]) {
+            c.reached = Some(kind);
+        }
         c.unsent[idx(kind)] += n;
     }
 
@@ -242,6 +265,12 @@ mod tests {
         let depths = [0.0, 0.1, 0.3, 0.32, 0.31, 0.2, 0.1, 0.35, 0.4, 0.38, 0.0, 0.5];
         let counted = depths.iter().filter(|d| s.feed(**d)).count();
         assert_eq!(counted, 3);
+    }
+
+    #[test]
+    fn round_numbers() {
+        assert!(milestone(9, 10) && milestone(24, 27) && milestone(99, 100) && milestone(299, 301));
+        assert!(!milestone(10, 11) && !milestone(100, 199));
     }
 
     #[test]

@@ -124,6 +124,8 @@ pub enum Command {
     ResetSps,
     /// The wearer runs or changes their pregnancy.
     Pregnancy(crate::engine::PregCmd),
+    /// Send a notification to XSOverlay, to see that it works.
+    TestOverlay,
     /// Download the speech recogniser and the picked language.
     DownloadSpeech,
     /// Read the locks of a service again, after the wearer opened one.
@@ -523,6 +525,10 @@ impl Runtime {
             }
             Command::ResetSps => self.engine.sps_reset(),
             Command::Pregnancy(cmd) => self.engine.preg_command(cmd),
+            Command::TestOverlay => {
+                self.running.ui(&UiEvent::Vr { quiet: false, title: "Nyamote".into(), body: "Notifications work.".into() });
+                Vec::new()
+            }
             Command::DownloadSpeech => {
                 self.running.speech_download(self.engine.integrations().adult.pregnancy.speech.lang);
                 Vec::new()

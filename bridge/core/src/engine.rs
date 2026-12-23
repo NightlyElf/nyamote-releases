@@ -3,7 +3,7 @@
 //! rule here can be tested on its own.
 
 use std::collections::{BTreeMap, HashSet};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use nyamote_protocol::bridge::{BridgeMsg, BridgeRelease, LookInfo, NoticeLevel, ServerMsg, ShockAction, StopReason, ViewerId, ViewerInfo};
 use nyamote_protocol::oscquery::AvatarDesc;
@@ -15,6 +15,8 @@ use nyamote_protocol::rules::{
 use nyamote_protocol::value::ParamKind;
 use nyamote_protocol::{ParamInfo, Value, PROTOCOL_VERSION};
 use serde::Serialize;
+
+use crate::integrations::xsoverlay::Topic;
 
 mod apps;
 mod counters;
@@ -89,6 +91,8 @@ pub enum UiEvent {
     Ask { viewer: ViewerId, name: String, panel: String },
     /// It looks like someone finished inside: the pregnancy asks the wearer.
     Came,
+    /// Only for XSOverlay: news of an integration the wearer wants there. `quiet`: without a sound.
+    Vr { quiet: bool, title: String, body: String },
 }
 
 /// The server connection, as the wearer sees it.
@@ -826,6 +830,21 @@ impl Engine {
         let extra = self.status.notices.len().saturating_sub(MAX_NOTICES);
         self.status.notices.drain(..extra);
         out.push(Action::Ui(UiEvent::Notice { level, title, body }));
+    }
+
+    /// News of an integration for XSOverlay, if the wearer wants that kind. The same title comes at most
+    /// once in `gap` seconds.
+    fn vr(&mut self, out: &mut Vec<Action>, topic: Topic, gap: u64, title: &'static str, body: impl Into<String>) {
+        let s = &self.integ.settings.xsoverlay;
+        if !s.enabled || !s.shows(topic) {
+            return;
+        }
+        let now = Instant::now();
+        if self.integ.vr_at.get(title).is_some_and(|t| now.duration_since(*t) < Duration::from_secs(gap)) {
+            return;
+        }
+        self.integ.vr_at.insert(title, now);
+        out.push(Action::Ui(UiEvent::Vr { quiet: topic == Topic::Sleep, title: title.into(), body: body.into() }));
     }
 
     /// Safety mode: the server stops toys, shockers and the Shock Button while it is on.

@@ -409,6 +409,12 @@ async fn sps_stats(state: State<'_, App>) -> CmdResult<nyamote_bridge::spstats::
     state.bridge.sps_view().await.ok_or_else(|| "The bridge is closing.".to_owned())
 }
 
+/// Show a notification in XSOverlay.
+#[tauri::command]
+fn test_overlay(state: State<'_, App>) {
+    state.bridge.send(Command::TestOverlay);
+}
+
 /// The wearer pressed Download on the speech test.
 #[tauri::command]
 fn download_speech(state: State<'_, App>) {
@@ -627,6 +633,7 @@ fn main() {
             sps_stats,
             reset_sps,
             download_speech,
+            test_overlay,
             pregnancy,
             record_targets,
             record_add,

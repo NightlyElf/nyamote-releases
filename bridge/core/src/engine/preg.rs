@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::{Action, Engine, OscOut, UiEvent, Vrc};
 use crate::depth::{Zone, ZoneKind};
 use crate::finish::{Came, Finish};
+use crate::integrations::xsoverlay::Topic;
 use crate::integrations::ToySource;
 use crate::pregnancy::{vaginal, Book, Chance, Happened, Moves, Now, Past, Plan, Slot, LABOR_FROM};
 use crate::speech::{phrases, Heard, Kind, Pack, SpeechEvent, SpeechLive, SpeechSettings};
@@ -351,6 +352,7 @@ impl Engine {
         p.dirty |= labor_only(slot) != labor_only(&before);
         for h in happened {
             let (title, body) = tell(&h);
+            self.vr(out, Topic::Pregnancy, 0, title, body.clone());
             self.notice(out, NoticeLevel::Info, title.into(), body);
         }
     }
@@ -730,11 +732,61 @@ impl Engine {
                     self.preg.said_at = Some(at);
                 }
                 let list = &mut self.status.integrations.speech.heard;
-                list.insert(0, Heard { at, kind, phrase, mic, would });
+                list.insert(0, Heard { at, kind, phrase: phrase.clone(), mic, would });
                 list.truncate(HEARD_KEPT);
+                if would {
+                    self.vr(out, Topic::Speech, 0, "Speech test", format!("Heard \"{phrase}\". It would have counted."));
+                }
             }
         }
         self.push_apps(out);
+    }
+
+    /// What changed in the pregnancy, for XSOverlay. When Nyamote runs it, [`tell`] says the big things.
+    pub(super) fn preg_news(&mut self, out: &mut Vec<Action>, was: &Pregnancy, now: &Pregnancy) {
+        // While an avatar loads, its values are old news.
+        if self.preg.loading || self.preg.now - self.preg.loaded_at < LOAD_GRACE || was.source != now.source {
+            return;
+        }
+        if was.movement == 0 && (1..=3).contains(&now.movement) {
+            self.vr(out, Topic::Kicks, 20, "A kick", "Someone is awake in there.");
+        }
+        if was.pregnant && now.pregnant {
+            let (a, b) = (was.week10.unwrap_or(0), now.week10.unwrap_or(0));
+            // A bigger step is a jump, not time going by.
+            let reached = |w: u16| a < w && b >= w && b - a <= 10;
+            if reached(120) {
+                let body = match (now.children, now.eggs) {
+                    (0, _) => "The first trimester is over.".to_owned(),
+                    (1, true) => "One egg is on the way.".into(),
+                    (n, true) => format!("{n} eggs are on the way."),
+                    (1, _) => "One baby is on the way.".into(),
+                    (n, _) => format!("{n} babies are on the way."),
+                };
+                self.vr(out, Topic::Pregnancy, 60, "Week 12", body);
+            }
+            if reached(280) {
+                self.vr(out, Topic::Pregnancy, 60, "Week 28", "The last trimester begins.");
+            }
+        }
+        if now.source == PregnancySource::Nyamote {
+            return;
+        }
+        if now.pregnant && !was.pregnant {
+            self.vr(out, Topic::Pregnancy, 60, "You're pregnant", "How many is a surprise until week 12.");
+        }
+        if now.waiting && !was.waiting {
+            self.vr(out, Topic::Pregnancy, 60, "Will it take?", "You find out when the wait is over.");
+        }
+        if now.labor > was.labor {
+            let (title, body) = match now.labor {
+                1 => ("Labor has started", "The first contractions are here."),
+                2 => ("Your water broke", "It won't be long now."),
+                3 => ("Time to push", "Almost there."),
+                _ => ("Born", "Congratulations!"),
+            };
+            self.vr(out, Topic::Pregnancy, 60, title, body);
+        }
     }
 
     /// Someone finished inside: the chance they had.

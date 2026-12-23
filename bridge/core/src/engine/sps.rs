@@ -9,7 +9,8 @@ use serde::Serialize;
 
 use super::{Action, Engine, OscOut};
 use crate::depth::{self, Zone, ZoneKind};
-use crate::spstats::{Book, Reading, Sum, Tracker, View};
+use crate::integrations::xsoverlay::Topic;
+use crate::spstats::{Book, Reading, Records, Sum, Tracker, View};
 
 /// The window hears about a change at most this often, the server a little less.
 const SHOW_EVERY: i64 = 500;
@@ -136,6 +137,7 @@ impl Engine {
         self.count_depth(depths.iter().flatten().copied().fold(0.0, f32::max), Instant::now());
         self.preg_watch(&mut out, &zones, &depths, now);
         self.speech_watch(&mut out, now);
+        self.count_news(&mut out);
         if !cfg.enabled {
             self.sps.zones = zones;
             if due {
@@ -155,6 +157,7 @@ impl Engine {
             zones.iter().zip(depths).map(|(z, depth)| Reading { kind: z.kind, name: &z.name, depth }).collect();
         let s = &mut self.sps;
         let idle = i64::from(cfg.idle_min.clamp(1, 60)) * 60_000;
+        let (records, sessions) = (s.book.records.clone(), s.book.total.sessions);
         let closed = s.tracker.step(&mut s.book, now, &readings, idle);
         s.zones = zones;
         if closed {
@@ -164,6 +167,10 @@ impl Engine {
             s.saved_at = now;
             out.push(Action::SaveSps(Box::new(s.book.clone())));
         }
+        if closed && self.sps.book.total.sessions > sessions {
+            self.sps_news(&mut out, &records);
+        }
+        let s = &mut self.sps;
         if !due && !closed {
             return (out, false);
         }
@@ -185,6 +192,23 @@ impl Engine {
         let line = self.sps_line(now);
         self.sps_chat(&mut out, now, line);
         (out, new)
+    }
+
+    /// A session ended: its numbers for XSOverlay, and the records it broke.
+    fn sps_news(&mut self, out: &mut Vec<Action>, before: &Records) {
+        let Some(n) = self.sps.book.sessions.back() else { return };
+        let mut body = format!("{} thrusts in {}", n.sum.thrusts, clock((n.length_ms() / 1000) as u64));
+        let r = &self.sps.book.records;
+        let broke = [
+            (r.longest_ms > before.longest_ms, "longest"),
+            (r.most_thrusts > before.most_thrusts, "most thrusts"),
+            (r.fastest > before.fastest, "fastest"),
+        ];
+        let broke: Vec<&str> = broke.iter().filter(|b| b.0).map(|b| b.1).collect();
+        if !broke.is_empty() && before.most_thrusts > 0 {
+            body = format!("{body}. New record: {}", broke.join(", "));
+        }
+        self.vr(out, Topic::Sps, 0, "Session over", body);
     }
 
     /// Some avatars send their contacts only after this is on.

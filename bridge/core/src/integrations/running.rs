@@ -9,7 +9,7 @@ use super::coyote::EstimCmd;
 use super::locks::{self, LockCmd, LockService};
 use super::openshock::ShockCmd;
 use super::toys::ToyCmd;
-use super::{apps, coyote, heart_rate, lovense, music, openshock, oyasumi, pishock, procs, pulsoid, toys, xsoverlay, Event, HrSource, IntegrationSettings, ToySource};
+use super::{apps, coyote, heart_rate, lovense, music, openshock, oyasumi, pishock, procs, pulsoid, toys, xsoverlay, Event, HrSource, IntegrationSettings, ToySource, XsOverlaySettings};
 use crate::engine::UiEvent;
 use crate::speech::{pack, Lang, Listener, Pack, SpeechEvent, SpeechSettings, State as SpeechState};
 
@@ -45,6 +45,7 @@ pub struct Running {
     chaster: Option<Feed<LockCmd, String>>,
     emlalock: Option<Feed<LockCmd, (String, String)>>,
     xs: Option<xsoverlay::Notifier>,
+    xs_settings: XsOverlaySettings,
     /// Where the speech recogniser and its language packs are; `None`: the speech test never runs.
     speech_dir: Option<PathBuf>,
     speech: Option<(SpeechSettings, Listener)>,
@@ -64,7 +65,7 @@ impl Running {
                 }
             }
         });
-        Self { speech_dir, speech: None, speech_near: false, speech_tx, download: None, events, apps: None, sleep: None, music: None, heart: None, shock: None, pishock: None, intiface: None, lovense: None, coyote: None, chaster: None, emlalock: None, xs: None }
+        Self { speech_dir, speech: None, speech_near: false, speech_tx, download: None, events, apps: None, sleep: None, music: None, heart: None, shock: None, pishock: None, intiface: None, lovense: None, coyote: None, chaster: None, emlalock: None, xs: None, xs_settings: XsOverlaySettings::default() }
     }
 
     /// Start what was turned on, stop what was turned off, restart what changed.
@@ -198,6 +199,7 @@ impl Running {
             let _ = f.tx.send(EstimCmd::Limits(s.adult.coyote.max));
         }
 
+        self.xs_settings = s.xsoverlay.clone();
         if s.xsoverlay.enabled != self.xs.is_some() {
             self.xs = if s.xsoverlay.enabled {
                 xsoverlay::Notifier::new().map_err(|e| tracing::warn!("XSOverlay: {e}")).ok()
@@ -308,7 +310,7 @@ impl Running {
 
     pub fn ui(&self, ev: &UiEvent) {
         if let Some(xs) = &self.xs {
-            xs.show(ev);
+            xs.show(ev, |t| self.xs_settings.shows(t));
         }
     }
 }

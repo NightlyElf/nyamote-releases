@@ -206,8 +206,16 @@ impl Default for LeashSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct XsOverlaySettings {
-    /// Asks and messages also show as XSOverlay notifications.
+    /// Asks, warnings and news of the other integrations show as XSOverlay notifications.
     pub enabled: bool,
+    /// Kinds of news the wearer switched on or off; the rest are as [`xsoverlay::Topic::usual`].
+    pub topics: BTreeMap<xsoverlay::Topic, bool>,
+}
+
+impl XsOverlaySettings {
+    pub fn shows(&self, t: xsoverlay::Topic) -> bool {
+        self.topics.get(&t).copied().unwrap_or_else(|| t.usual())
+    }
 }
 
 /// Shockers and toys. Each one stays off until the wearer turns it on.

@@ -10,6 +10,7 @@ use nyamote_protocol::{cycle, Value};
 
 use super::{Action, Engine, OscOut};
 use crate::integrations::apps::OtherApps;
+use crate::integrations::xsoverlay::Topic;
 use crate::integrations::{MAX_BUTTON_COOLDOWN_S, MIN_BUTTON_COOLDOWN_S};
 
 /// The avatar parameters Pregnancy-OSC writes.
@@ -62,7 +63,10 @@ impl Engine {
         self.push_integrations(out);
         let now = self.pregnancy_status();
         if now != self.status.integrations.pregnancy {
-            self.status.integrations.pregnancy = now.clone();
+            let was = std::mem::replace(&mut self.status.integrations.pregnancy, now.clone());
+            if let (Some(was), Some(now)) = (&was, &now) {
+                self.preg_news(out, was, now);
+            }
             self.server(out, BridgeMsg::Pregnancy { status: now });
         }
     }
@@ -118,7 +122,9 @@ impl Engine {
             return Vec::new();
         }
         self.integ.last_button = Some(now);
-        vec![Action::PressShockButton]
+        let mut out = vec![Action::PressShockButton];
+        self.vr(&mut out, Topic::Shocks, 2, "Shock Button", "A viewer pressed it.");
+        out
     }
 }
 
@@ -127,7 +133,8 @@ mod tests {
     use super::*;
     use crate::engine::tests::{desc_with, ready};
     use crate::integrations::{Event, IntegrationSettings};
-    use nyamote_protocol::bridge::{IntegrationState, ServerMsg};
+    use crate::engine::UiEvent;
+    use nyamote_protocol::bridge::{IntegrationState, PregnancySource, ServerMsg};
     use nyamote_protocol::rules::VPS_STAGE;
     use nyamote_protocol::ParamKind;
 
@@ -163,6 +170,33 @@ mod tests {
         assert!(sent_state(&out).is_some_and(|s| s.shock_button));
         let out = e.set_integrations(adult(false, false));
         assert!(sent_state(&out).is_some_and(|s| !s.shock_button));
+    }
+
+    #[test]
+    fn another_apps_pregnancy_tells_xsoverlay() {
+        let mut e = ready();
+        e.preg_tick(100_000);
+        let mut s = IntegrationSettings::default();
+        s.xsoverlay.enabled = true;
+        e.set_integrations(s);
+        let app = Pregnancy { source: PregnancySource::Companion, ..Default::default() };
+        let told = |e: &mut Engine, was: &Pregnancy, now: &Pregnancy| {
+            let mut out = Vec::new();
+            e.preg_news(&mut out, was, now);
+            out.iter().filter_map(|a| if let Action::Ui(UiEvent::Vr { title, .. }) = a { Some(title.clone()) } else { None }).collect::<Vec<_>>()
+        };
+        let on = Pregnancy { pregnant: true, week10: Some(1), ..app.clone() };
+        assert_eq!(told(&mut e, &app, &on), ["You're pregnant"]);
+        let at = |week10, labor, movement| Pregnancy { week10: Some(week10), labor, movement, ..on.clone() };
+        assert_eq!(told(&mut e, &at(119, 0, 0), &at(121, 0, 0)), ["Week 12"]);
+        assert!(told(&mut e, &at(121, 0, 0), &at(122, 0, 0)).is_empty());
+        assert!(told(&mut e, &at(10, 0, 0), &at(300, 0, 0)).is_empty(), "a jump is not time going by");
+        assert_eq!(told(&mut e, &at(390, 0, 0), &at(390, 1, 0)), ["Labor has started"]);
+        assert!(told(&mut e, &at(200, 0, 0), &at(200, 0, 2)).is_empty(), "kicks start switched off");
+        let own = |labor| Pregnancy { source: PregnancySource::Nyamote, ..at(390, labor, 0) };
+        assert!(told(&mut e, &own(0), &own(1)).is_empty(), "Nyamote's own is told once, elsewhere");
+        e.preg_leaving();
+        assert!(told(&mut e, &app, &on).is_empty(), "an avatar that loads says nothing new");
     }
 
     #[test]

@@ -31,6 +31,7 @@ pub struct LiveIntegrations {
     pub pregnancy: Option<Pregnancy>,
     pub preg: super::PregView,
     pub sps: super::SpsLive,
+    pub speech: crate::speech::SpeechLive,
     /// The Coyote e-stim box, while connected.
     pub estim: Option<EstimLive>,
     /// Switched-on counters (headpats, boops, thrusts).
@@ -271,6 +272,7 @@ impl Engine {
                     self.push_integrations(&mut out);
                 }
             }
+            Event::Speech(ev) => self.on_speech(ev, &mut out),
             Event::Problem { title, body } => self.notice(&mut out, NoticeLevel::Warn, title, body),
         }
         out

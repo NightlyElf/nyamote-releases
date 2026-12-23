@@ -21,6 +21,7 @@ use crate::engine::{Action, Engine, Link, OscOut, PickParam, Status, UiEvent, Vr
 use crate::integrations::openshock::ShockCmd;
 use crate::integrations::running::Running;
 use crate::integrations::{Event, IntegrationSettings};
+use crate::speech::{Pack, SpeechEvent};
 use crate::link::{self, LinkEvent};
 use crate::oscquery_host;
 use crate::vrclog;
@@ -61,6 +62,8 @@ pub struct Options {
     pub locks_file: Option<PathBuf>,
     /// Where the SPS stats are kept.
     pub sps_file: Option<PathBuf>,
+    /// Where the speech test keeps its language packs; `None` turns it off.
+    pub speech_dir: Option<PathBuf>,
     /// The wearer's integrations (all off by default).
     pub integrations: IntegrationSettings,
 }
@@ -83,6 +86,7 @@ impl Default for Options {
             pregnancy_file: None,
             locks_file: None,
             sps_file: None,
+            speech_dir: None,
             integrations: IntegrationSettings::default(),
         }
     }
@@ -120,6 +124,8 @@ pub enum Command {
     ResetSps,
     /// The wearer runs or changes their pregnancy.
     Pregnancy(crate::engine::PregCmd),
+    /// Download the speech recogniser and the picked language.
+    DownloadSpeech,
     /// Read the locks of a service again, after the wearer opened one.
     ReadLocks(crate::integrations::locks::LockService),
     /// The wearer changed the Integrations page.
@@ -253,7 +259,7 @@ pub async fn start(opts: Options) -> Result<Handle> {
         status_tx,
         events_tx: events_tx.clone(),
         mdns,
-        running: Running::new(integ_tx),
+        running: Running::new(integ_tx, opts.speech_dir.clone()),
         shock_button_port: None,
         pregnancy_file: opts.pregnancy_file.clone(),
         locks_file: opts.locks_file.clone(),
@@ -382,6 +388,9 @@ impl Runtime {
                     }
                 }
                 Some(ev) = integ.recv() => {
+                    if matches!(ev, Event::Speech(SpeechEvent::Pack(Pack::Ready, _))) && self.engine.speech_waits_for_pack() {
+                        self.running.speech_ready();
+                    }
                     let actions = self.engine.on_integration(ev, Instant::now());
                     self.apply(actions);
                 }
@@ -448,6 +457,7 @@ impl Runtime {
                 Action::PressShockButton => self.press_shock_button(),
                 Action::Estim(cmd) => self.running.estim(cmd),
                 Action::Lock(cmd) => self.running.lock(cmd),
+                Action::Speech { settings, near } => self.running.speech(settings, near),
                 Action::SaveLocks(list) => {
                     if let Some(f) = &self.locks_file {
                         if let Err(e) = crate::integrations::locks::save_added(f, &list) {
@@ -513,6 +523,10 @@ impl Runtime {
             }
             Command::ResetSps => self.engine.sps_reset(),
             Command::Pregnancy(cmd) => self.engine.preg_command(cmd),
+            Command::DownloadSpeech => {
+                self.running.speech_download(self.engine.integrations().adult.pregnancy.speech.lang);
+                Vec::new()
+            }
             Command::ReadLocks(service) => {
                 self.running.lock(crate::integrations::locks::LockCmd { service, id: String::new(), seconds: 0 });
                 Vec::new()

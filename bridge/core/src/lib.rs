@@ -6,6 +6,7 @@
 pub mod console;
 pub mod depth;
 pub mod engine;
+pub mod finish;
 pub mod integrations;
 pub mod link;
 pub mod oscquery_host;
@@ -16,6 +17,7 @@ pub mod reports;
 pub mod runtime;
 pub mod secret;
 pub mod settings;
+pub mod speech;
 pub mod spstats;
 pub mod vrchat;
 pub mod vrclog;

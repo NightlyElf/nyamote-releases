@@ -180,7 +180,14 @@ function render() {
   $('safe').checked = s.safe_mode;
 
   // asks
-  $('asks').replaceChildren(...s.asks.map((a) => el('div', { class: 'card join' },
+  const came = s.integrations?.preg?.asking && el('div', { class: 'card join' },
+    el('span', { class: 'grow' }, el('b', {}, 'Did they finish inside?'), ' No answer doesn\'t count.'),
+    el('button', { class: 'small primary', onclick: () => preg({ do: 'came', yes: true }) }, 'Yes'),
+    el('button', { class: 'small', onclick: () => preg({ do: 'came', yes: false }) }, 'No'));
+  const hears = s.integrations?.speech?.state?.is === 'listening' && el('div', { class: 'card join' },
+    el('span', { class: 'grow' }, el('b', {}, 'Speech test is listening'), ' Only on this PC, and only while someone is in.'),
+    el('button', { class: 'small', onclick: () => saveInteg((n) => { n.adult.pregnancy.speech.enabled = false; }) }, 'Turn off'));
+  $('asks').replaceChildren(...[came, hears].filter(Boolean), ...s.asks.map((a) => el('div', { class: 'card join' },
     el('span', { class: 'grow' }, el('b', {}, a.name), ` wants to join ${a.panel}`),
     el('button', { class: 'small primary', onclick: () => invoke('answer_ask', { viewer: a.viewer, admit: true }) }, 'Let in'),
     el('button', { class: 'small', onclick: () => invoke('answer_ask', { viewer: a.viewer, admit: false }) }, 'No'))));
@@ -950,7 +957,7 @@ function lockCards(service, i, live) {
 
 /** What the settings pane is built from besides the settings. */
 function integShape(live) {
-  return JSON.stringify([live.shockers_found ?? [], (live.toys ?? []).map((t) => t.id), live.locks ?? [], integSel === 'pregnancy' && pregShape(live)]);
+  return JSON.stringify([live.shockers_found ?? [], (live.toys ?? []).map((t) => t.id), live.locks ?? [], integSel === 'pregnancy' && [pregShape(live), speechShape(live)]]);
 }
 
 /** The list of tiles and the picked integration's settings. Rebuilt when the settings, the pick,
@@ -1011,7 +1018,7 @@ function onStatusInteg() {
   const key = integShape(live);
   if (!$('tab-integrations').hidden && paramsKey !== avatarKey()) loadParams();
   // A redraw would throw away what is being typed; it waits until the field is left.
-  const typing = $('integ-detail').contains(document.activeElement) && document.activeElement.matches('input[type="text"], input[type="number"], input[type="password"]');
+  const typing = $('integ-detail').contains(document.activeElement) && document.activeElement.matches('textarea, input[type="text"], input[type="number"], input[type="password"]');
   if (key !== integKey && !typing) renderInteg();
   else { renderTiles(); renderLive(); }
   renderStatsLive();
@@ -1235,13 +1242,21 @@ function pregnancyCards(i, live) {
     toggle('Eggs', 'Eggs are laid, then hatch.', plan.eggs, set('eggs')),
     plan.eggs && selectRow('Eggs hatch after', String(plan.hatch_h), [['1', '1 hour'], ['24', '1 day'], ['72', '3 days'], ['168', '1 week']], set('hatch_h', true))));
   cards.push(card(el('div', { class: 'row head' }, 'Getting pregnant'),
-    toggle('From SPS sockets', 'Someone deep enough for long enough counts as a try, once per session.', plan.sps, set('sps')),
+    toggle('From SPS sockets', 'Someone finishing inside counts as a try.', plan.sps, set('sps')),
     plan.sps && liveRow('Sockets that count', 'live-preg-sockets'),
     plan.sps && toggle('Any socket counts', 'Off: only sockets named like a vagina.', plan.any_socket, set('any_socket')),
-    plan.sps && numberRow('How deep', plan.depth, 5, 100, set('depth'), '%'),
-    plan.sps && numberRow('For how long', plan.hold_s, 1, 600, set('hold_s'), 's'),
+    plan.sps && selectRow('When they finish inside', plan.came, [['auto', 'Count it automatically'], ['ask', 'Ask me'], ['param', 'Only my parameter']], set('came')),
+    plan.sps && el('div', { class: 'row' }, el('span', { class: 'grow' }, el('b', {}, 'My parameter'),
+      el('span', { class: 'hint' }, paramNote(plan.came_param) || 'A toggle on your avatar that means they came inside. Turning it on counts right away.')),
+      pickButton(plan.came_param, 'None', { title: 'They came inside', auto: 'None' }, (v) => saveInteg((n) => set('came_param')(n, v.slice(0, 128))))),
+    plan.sps && plan.came !== 'param' && selectRow('How Nyamote can tell', plan.guess, [['ending', 'How it ends'], ['hold', 'Deep for a while']], set('guess')),
+    plan.sps && plan.came !== 'param' && el('p', { class: 'hint foot-note' }, plan.guess === 'hold' ? 'Counts once per session.' : 'Thrusts, often faster at the end, then deep and still, then out.'),
+    plan.sps && plan.came !== 'param' && numberRow('How deep', plan.depth, 5, 100, set('depth'), '%'),
+    plan.sps && plan.came !== 'param' && plan.guess === 'hold' && numberRow('For how long', plan.hold_s, 1, 600, set('hold_s'), 's'),
     plan.sps && selectRow('Chance', plan.chance, [['cycle', 'From my cycle (2–60%)'], ['always', 'Always'], ['never', 'Never']], set('chance')),
     plan.sps && selectRow('Find out after', String(plan.wait_min), [['0', '5% of the length'], ['10', '10 minutes'], ['60', '1 hour'], ['1440', '1 day']], set('wait_min', true))));
+  const speech = plan.sps && speechCard(c, live);
+  if (speech) cards.push(speech);
   cards.push(card(el('div', { class: 'row head' }, 'Labor'),
     selectRow('Starts', plan.labor, [['surprise', 'Surprise, week 37–42'], ['due', 'On the due date'], ['manual', 'When I say']], set('labor')),
     numberRow('Takes', plan.labor_min, 1, 1440, set('labor_min'), 'min')));
@@ -1257,6 +1272,76 @@ function pregnancyCards(i, live) {
       el('span', { class: 'ellipsis' }, `${plural(x.babies, x.eggs ? 'egg' : 'baby', x.eggs ? 'eggs' : 'babies')}, week ${Math.floor(x.week10 / 10)}${x.partner ? `, with ${x.partner}` : ''}`)))));
   }
   return cards;
+}
+
+const SPEECH_LANGS = [['en', 'English'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish']];
+
+function speechText(s) {
+  switch (s?.state?.is) {
+    case 'unsupported': return 'Only on Windows for now';
+    case 'waiting': return s.pack?.is === 'ready' ? 'Not listening: nobody is in' : 'Needs the language pack';
+    case 'loading': return 'Starting';
+    case 'no_vrchat': return 'VRChat isn\'t running';
+    case 'listening': return 'Listening';
+    case 'failed': return s.state.why;
+    default: return 'Off';
+  }
+}
+
+function packText(s) {
+  const p = s?.pack ?? {};
+  if (p.is === 'ready') return 'Downloaded';
+  if (p.is === 'downloading') return `Downloading, ${p.n}%`;
+  return p.is === 'failed' ? `Didn't work: ${p.n}` : 'Not downloaded';
+}
+
+/** What rebuilds the speech card; the percent only changes its text. */
+function speechShape(live) {
+  const s = live?.speech ?? {};
+  return [status?.experiment, s.state?.is === 'unsupported', s.pack?.is, s.mb, s.unknown, s.heard?.[0]?.at, s.heard?.length];
+}
+
+/** The speech test, only for accounts whose group may try new features. */
+function speechCard(c, live) {
+  if (!status?.experiment) return null;
+  const s = live.speech ?? {}, cfg = c.speech ?? {};
+  const on = el('input', { type: 'checkbox', onchange: async (e) => {
+    const yes = e.target.checked;
+    if (yes && !await ask('While someone is in one of your sockets, and 15 seconds after, Nyamote listens to VRChat\'s sound on this PC. That includes everyone you can hear. The sound is never saved or sent; only your own phrases are listed here until you close Nyamote. In some places you need people\'s permission to listen like this, so tell the people you\'re with.',
+      { title: 'Listen for phrases?', ok: 'Turn on' })) { e.target.checked = false; return; }
+    saveInteg((n) => { n.adult.pregnancy.speech.enabled = yes; });
+  } });
+  on.checked = !!cfg.enabled;
+  const head = el('label', { class: 'row switch' }, el('span', {}, 'Speech test (experimental)',
+    el('span', { class: 'hint' }, 'Listens for phrases like "I\'m cumming". It only shows what it would have counted; your pregnancy doesn\'t change.')), on, el('span', { class: 'knob' }));
+  if (!cfg.enabled) return card(head);
+  const set = (f) => saveInteg((n) => f(n.adult.pregnancy.speech));
+  const phrases = (title, key, usual) => {
+    const box = el('textarea', { rows: '3', spellcheck: 'false', maxlength: '2400', placeholder: (usual ?? []).join('\n'), 'aria-label': title,
+      onchange: (e) => set((x) => { x[key] = e.target.value.split('\n').map((l) => l.trim().slice(0, 60)).filter(Boolean).slice(0, 40); }) });
+    box.value = (cfg[key] ?? []).join('\n');
+    return el('div', { class: 'row field' }, el('span', {}, title, el('span', { class: 'hint' }, 'One per line. Leave empty for the usual ones.')), box);
+  };
+  const ready = s.pack?.is === 'ready', busy = s.pack?.is === 'downloading';
+  if (s.state?.is === 'unsupported') return card(head, liveRow('Status', 'live-speech'));
+  return card(head,
+    liveRow('Status', 'live-speech'),
+    selectRow('Language', cfg.lang, SPEECH_LANGS, (n, v) => {
+      Object.assign(n.adult.pregnancy.speech, { lang: v, count: [], close: [] });
+    }),
+    el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Language pack'), el('span', { id: 'live-speech-pack' }, packText(s))),
+    !ready && !busy && el('div', { class: 'row wrap' },
+      el('button', { class: 'small primary', onclick: () => invoke('download_speech').catch(showIntegError) }, `Download (${s.mb} MB)`)),
+    !ready && el('p', { class: 'hint foot-note' }, 'From github.com and alphacephei.com, the makers of Vosk, the free speech recogniser Nyamote uses.'),
+    toggle('My microphone too', 'Off: only what you hear in VRChat.', cfg.mic, (n, v) => { n.adult.pregnancy.speech.mic = v; }),
+    phrases('These count', 'count', s.count),
+    phrases('These mean they are close', 'close', s.close),
+    s.unknown?.length > 0 && el('p', { class: 'hint warn foot-note' }, `This language pack doesn't know: ${s.unknown.join(', ')}`),
+    el('div', { class: 'row head' }, 'Heard since Nyamote started'),
+    ...(s.heard?.length ? s.heard.map((h) => el('div', { class: 'row' },
+      el('span', { class: 'ellipsis' }, el('span', { class: 'dim mono' }, new Date(h.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })), ` ${h.phrase}${h.mic ? ' (you)' : ''}`),
+      el('span', { class: 'dim' }, h.would ? 'Would count' : h.kind === 'close' ? 'Close' : 'Wouldn\'t count')))
+      : [el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Nothing yet.'))]));
 }
 
 function renderLive() {
@@ -1275,6 +1360,8 @@ function renderLive() {
   }
   set('live-pregnancy', live.pregnancy ? pregText(live.pregnancy) : 'No pregnancy system on this avatar');
   set('live-preg-by', pregBy(live));
+  set('live-speech', speechText(live.speech));
+  set('live-speech-pack', packText(live.speech));
   const sockets = live.preg?.sockets ?? 0;
   set('live-preg-sockets', sockets ? plural(sockets, 'socket', 'sockets') : 'None on this avatar');
 }
@@ -1802,7 +1889,7 @@ tauri.event.listen('status', (e) => {
   render();
 });
 tauri.event.listen('bridge-event', (e) => {
-  if (e.payload.kind === 'ask') showTab('home');
+  if (e.payload.kind === 'ask' || e.payload.kind === 'came') showTab('home');
 });
 $('pair-again').addEventListener('click', () => {
   paired = false;

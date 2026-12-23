@@ -16,6 +16,7 @@ pub fn notification(ev: &UiEvent) -> Option<Vec<u8>> {
         UiEvent::Ask { name, panel, .. } => {
             (format!("{name} wants to join"), format!("Panel {panel}. Answer in the Nyamote window."), 8.0)
         }
+        UiEvent::Came => ("Did they finish inside?".into(), "Answer in the Nyamote window. No answer doesn't count.".into(), 8.0),
         UiEvent::Notice { level: NoticeLevel::Info, .. } => return None,
         UiEvent::Notice { title, body, .. } => (title.clone(), body.clone(), 5.0),
     };
@@ -71,6 +72,7 @@ mod tests {
         assert_eq!(v["messageType"], 1);
         assert_eq!(v["title"], "Mo wants to join");
         assert_eq!(v["sourceApp"], "Nyamote");
+        assert!(notification(&UiEvent::Came).is_some());
         let info = UiEvent::Notice { level: NoticeLevel::Info, title: "x".into(), body: "y".into() };
         assert!(notification(&info).is_none());
         let warn = UiEvent::Notice { level: NoticeLevel::Warn, title: "x".into(), body: "y".into() };

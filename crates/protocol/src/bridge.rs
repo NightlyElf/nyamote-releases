@@ -443,6 +443,11 @@ pub enum ServerMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         latest: Option<BridgeRelease>,
     },
+    /// What the wearer's groups let this bridge do. Older bridges ignore it.
+    Features {
+        /// Features still being tried out.
+        experiment: bool,
+    },
     /// The wearer's own extra blocklist patterns, and the names of their safety triggers (index 0 is
     /// `Nyamote/Safety/1`; empty means the four default ones). Older bridges ignore the names.
     Config {

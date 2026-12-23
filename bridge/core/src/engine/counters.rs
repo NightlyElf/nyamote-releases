@@ -29,8 +29,6 @@ enum Feed {
     Edge(CounterKind),
     /// A counter number (int): each step up is a count.
     Number(CounterKind),
-    /// SPS depth: strokes are found in the deepest zone's value.
-    Depth,
 }
 
 /// Counts at most this many from one jump of a counter number, so a reset or a wrap is not a burst.
@@ -43,21 +41,6 @@ const MIN_DEPTH: f32 = 0.05;
 const FALL: f32 = 0.06;
 /// Counts go to the server at most this often.
 const SEND_EVERY: Duration = Duration::from_secs(1);
-
-/// SPS contacts whose value rises with depth. Touch and frot contacts are not depth.
-const DEPTH_CONTACTS: &[&str] = &[
-    "PenOthers",
-    "PenSelf",
-    "PenOthersNewRoot",
-    "PenSelfNewRoot",
-    "DepthOthers",
-    "DepthSelf",
-    "Depth_In",
-];
-
-fn is_depth(name: &str) -> bool {
-    prefabs::is_sps(name) && name.rsplit('/').next().is_some_and(|c| DEPTH_CONTACTS.contains(&c))
-}
 
 /// Finds strokes in a depth signal: one count per rise, with hysteresis so jitter is not a stroke.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -102,8 +85,8 @@ pub(super) struct Counters {
     watch: HashMap<String, Feed>,
     /// Where each counter reads from on this avatar, by `CounterKind as usize`.
     sources: [Option<String>; 3],
-    /// SPS depth contacts and their last values; the deepest one is the signal.
-    depths: HashMap<String, f32>,
+    /// Thrusts come from the depth of the deepest SPS zone.
+    sps: bool,
     strokes: Strokes,
     last: [Option<Instant>; 3],
     session: [u32; 3],
@@ -122,7 +105,7 @@ impl Engine {
     pub(super) fn refresh_counters(&mut self) {
         let c = &mut self.counters;
         c.watch.clear();
-        c.depths.clear();
+        c.sps = false;
         c.strokes = Strokes::default();
         c.sources = Default::default();
         self.refresh_sps();
@@ -153,11 +136,8 @@ impl Engine {
                     c.sources[idx(kind)] = Some(p.name.clone());
                     continue;
                 }
-                let depths: Vec<_> = a.params.keys().filter(|n| is_depth(n)).cloned().collect();
-                if !depths.is_empty() {
-                    for n in depths {
-                        c.watch.insert(n, Feed::Depth);
-                    }
+                if !self.sps.zones.is_empty() {
+                    c.sps = true;
                     c.sources[idx(kind)] = Some("SPS".into());
                 }
                 continue;
@@ -173,7 +153,6 @@ impl Engine {
     /// A parameter changed: count it if it feeds a counter.
     pub(super) fn count_param(&mut self, name: &str, before: Option<Value>, value: Value, now: Instant) {
         let Some(feed) = self.counters.watch.get(name).copied() else { return };
-        let c = &mut self.counters;
         let (kind, n) = match feed {
             Feed::Number(kind) => {
                 let (Some(Value::Int(b)), Value::Int(v)) = (before, value) else { return };
@@ -183,17 +162,24 @@ impl Engine {
                 let was = before.map_or(0.0, Value::as_f32);
                 (kind, u32::from(was <= 0.5 && value.as_f32() > 0.5))
             }
-            Feed::Depth => {
-                c.depths.insert(name.to_owned(), value.as_f32());
-                let deepest = c.depths.values().copied().fold(0.0, f32::max);
-                (CounterKind::Thrust, u32::from(c.strokes.feed(deepest)))
-            }
         };
+        // A counter number already counts once per touch; a sensor may flicker.
+        self.counted(kind, n, !matches!(feed, Feed::Number(_)), now);
+    }
+
+    /// The depth of the deepest SPS zone now, read on every tick.
+    pub(super) fn count_depth(&mut self, deepest: f32, now: Instant) {
+        if self.counters.sps && self.counters.strokes.feed(deepest) {
+            self.counted(CounterKind::Thrust, 1, true, now);
+        }
+    }
+
+    fn counted(&mut self, kind: CounterKind, n: u32, sensor: bool, now: Instant) {
         if n == 0 {
             return;
         }
-        // A counter number already counts once per touch; a sensor may flicker.
-        if !matches!(feed, Feed::Number(_)) {
+        let c = &mut self.counters;
+        if sensor {
             let gap = Duration::from_millis(kind.cooldown_ms());
             if c.last[idx(kind)].is_some_and(|t| now.duration_since(t) < gap) {
                 return;
@@ -265,14 +251,6 @@ mod tests {
         let jitter = [0.48, 0.5, 0.47, 0.51, 0.49];
         assert!(!jitter.iter().any(|d| s.feed(*d)));
     }
-
-    #[test]
-    fn depth_contacts() {
-        assert!(is_depth("OGB/Orf/Vag/PenOthers"));
-        assert!(is_depth("VFH/Zone/Socket/Mouth/DepthOthers"));
-        assert!(!is_depth("OGB/Orf/Vag/TouchOthers"));
-        assert!(!is_depth("Tail/PenOthers"));
-    }
 }
 
 #[cfg(test)]
@@ -317,15 +295,35 @@ mod engine_tests {
         let mut e = engine(&params, &[CounterKind::Thrust]);
         e.on_param("ThrustCount", Value::Int(3));
         e.on_param("OGB/Orf/Vag/PenOthers", Value::Float(0.6));
+        e.sps_tick(1_000);
         assert_eq!(session(&e, CounterKind::Thrust), (3, Some("ThrustCount".into())));
     }
 
     #[test]
     fn thrusts_from_sps_depth() {
         let mut e = engine(&[("OGB/Orf/Vag/PenOthers", ParamKind::Float)], &[CounterKind::Thrust]);
-        e.on_param("OGB/Orf/Vag/PenOthers", Value::Float(0.4));
-        e.on_param("OGB/Orf/Vag/PenOthers", Value::Float(0.42));
+        for (i, d) in [0.4, 0.42].into_iter().enumerate() {
+            e.on_param("OGB/Orf/Vag/PenOthers", Value::Float(d));
+            e.sps_tick(1_000 + i as i64 * 50);
+        }
         assert_eq!(session(&e, CounterKind::Thrust), (1, Some("SPS".into())));
+    }
+
+    #[test]
+    fn someone_near_is_not_a_thrust() {
+        let (root, tip) = ("OGB/Orf/Vag/PenOthersNewRoot", "OGB/Orf/Vag/PenOthersNewTip");
+        let mut e = engine(&[(root, ParamKind::Float), (tip, ParamKind::Float)], &[CounterKind::Thrust]);
+        // A 20 cm plug comes and goes in front of the socket, then goes in.
+        for (i, t) in [0.3f32, 0.5, 0.7, 0.9, 0.5, 0.9, 0.6, 0.9].into_iter().enumerate() {
+            e.on_param(root, Value::Float(t - 0.2 - 0.001 * (i % 3) as f32));
+            e.on_param(tip, Value::Float(t));
+            e.sps_tick(1_000 + i as i64 * 50);
+        }
+        assert_eq!(session(&e, CounterKind::Thrust).0, 0);
+        e.on_param(root, Value::Float(0.95));
+        e.on_param(tip, Value::Float(1.0));
+        e.sps_tick(2_000);
+        assert_eq!(session(&e, CounterKind::Thrust).0, 1);
     }
 
     #[test]

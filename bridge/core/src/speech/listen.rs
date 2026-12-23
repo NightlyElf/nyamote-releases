@@ -1,0 +1,422 @@
+//! The listening thread. It opens VRChat's sound only while someone is in, and lets go of it right after.
+
+use std::path::PathBuf;
+use std::sync::mpsc as std_mpsc;
+
+use tokio::sync::mpsc;
+
+use super::{SpeechEvent, SpeechSettings};
+
+/// What the recogniser takes: one channel at this rate, 16 bits.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const RATE: usize = 16_000;
+
+/// Runs until dropped.
+pub struct Listener {
+    near: std_mpsc::Sender<bool>,
+}
+
+impl Listener {
+    pub fn start(settings: SpeechSettings, root: PathBuf, events: mpsc::UnboundedSender<SpeechEvent>) -> Self {
+        let (near, rx) = std_mpsc::channel();
+        #[cfg(windows)]
+        std::thread::Builder::new()
+            .name("speech".into())
+            .spawn(move || win::run(&settings, &root, &rx, &events))
+            .map_or_else(|e| tracing::warn!("speech: {e}"), drop);
+        #[cfg(not(windows))]
+        {
+            let _ = (settings, root, rx);
+            let _ = events.send(SpeechEvent::State(super::State::Unsupported));
+        }
+        Self { near }
+    }
+
+    /// Someone is in, or not any more.
+    pub fn near(&self, near: bool) {
+        let _ = self.near.send(near);
+    }
+}
+
+/// Follows one stream of text: a phrase counts once per thing said.
+#[derive(Default)]
+#[cfg_attr(not(windows), allow(dead_code))]
+struct Said {
+    /// In the text so far, since then. Words still to come could change what it means.
+    seen: Option<(super::Kind, u64)>,
+    told: Option<super::Kind>,
+}
+
+/// A phrase that stands this long needs no end of the sentence: VRChat is rarely quiet.
+#[cfg_attr(not(windows), allow(dead_code))]
+const STANDS_MS: u64 = 1200;
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl Said {
+    /// True when this is news. `now`: milliseconds of sound.
+    fn step(&mut self, found: Option<super::Kind>, end: bool, now: u64) -> bool {
+        if self.seen.map(|s| s.0) != found {
+            self.seen = found.map(|k| (k, now));
+        }
+        let stands = self.seen.is_some_and(|(_, since)| end || now - since >= STANDS_MS);
+        // After "close" the real thing is still news; after the real thing nothing is.
+        let news = stands && self.told != found && self.told != Some(super::Kind::Count);
+        if news {
+            self.told = found;
+        }
+        if end {
+            *self = Self::default();
+        }
+        news
+    }
+}
+
+#[cfg(windows)]
+mod win {
+    use std::collections::VecDeque;
+    use std::path::Path;
+    use std::sync::mpsc as std_mpsc;
+    use std::time::{Duration, Instant};
+
+    use anyhow::Result;
+    use tokio::sync::mpsc;
+    use wasapi::{AudioCaptureClient, AudioClient, DeviceEnumerator, Direction, Handle, SampleType, StreamMode, WaveFormat};
+
+    use super::super::phrases::Phrases;
+    use super::super::vosk::{Model, Recognizer};
+    use super::super::{pack, SpeechEvent, SpeechSettings, State};
+    use super::{Said, RATE};
+
+    /// The language stays in memory this long after the last use.
+    const KEEP: Duration = Duration::from_secs(300);
+    /// The recogniser gets this much sound at a time.
+    const STEP: usize = RATE / 10;
+    /// Windows keeps only about 30 ms of one program's sound, however much is asked for, so it is fetched
+    /// as soon as Windows says there is some, or after this long.
+    const WAIT_MS: u32 = 20;
+    const RETRY: Duration = Duration::from_secs(3);
+
+    struct Ready {
+        model: Model,
+        phrases: Phrases,
+        grammar: String,
+    }
+
+    fn load(s: &SpeechSettings, root: &Path) -> Result<Ready> {
+        let Some((dll, dir)) = pack::installed(root, s.lang) else { anyhow::bail!("Download the language pack first.") };
+        let model = Model::load(&dll, &dir)?;
+        let phrases = Phrases::new(s, |w| model.knows(w));
+        let grammar = phrases.grammar(|w| model.knows(w));
+        Ok(Ready { model, phrases, grammar })
+    }
+
+    pub fn run(s: &SpeechSettings, root: &Path, near: &std_mpsc::Receiver<bool>, events: &mpsc::UnboundedSender<SpeechEvent>) {
+        let _ = wasapi::initialize_mta();
+        let mut now = State::Off;
+        let mut tell = |state: State| {
+            if now != state {
+                now = state.clone();
+                let _ = events.send(SpeechEvent::State(state));
+            }
+        };
+        let mut ready: Option<Ready> = None;
+        tell(State::Waiting);
+        loop {
+            // Nobody is in: wait, and forget the language after a while.
+            let wait = if ready.is_some() { near.recv_timeout(KEEP) } else { near.recv().map_err(|_| std_mpsc::RecvTimeoutError::Disconnected) };
+            match wait {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(std_mpsc::RecvTimeoutError::Timeout) => {
+                    ready = None;
+                    continue;
+                }
+                Err(std_mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+            if ready.is_none() {
+                tell(State::Loading);
+                match load(s, root) {
+                    Ok(r) => {
+                        let _ = events.send(SpeechEvent::Unknown(r.phrases.unknown.clone()));
+                        ready = Some(r);
+                    }
+                    Err(e) => {
+                        tell(State::Failed(format!("{e:#}")));
+                        continue;
+                    }
+                }
+            }
+            let Some(r) = &ready else { continue };
+            loop {
+                match session(s, r, near, events, &mut tell) {
+                    Ok(true) => break,
+                    Ok(false) => return,
+                    Err(e) => tell(State::Failed(format!("{e:#}"))),
+                }
+                // VRChat closed, or the sound changed: try again while someone is in.
+                match near.recv_timeout(RETRY) {
+                    Ok(true) | Err(std_mpsc::RecvTimeoutError::Timeout) => {}
+                    Ok(false) => break,
+                    Err(std_mpsc::RecvTimeoutError::Disconnected) => return,
+                }
+            }
+            tell(State::Waiting);
+        }
+    }
+
+    /// Listens until nobody is in any more (true) or the listener is dropped (false).
+    fn session(
+        s: &SpeechSettings,
+        r: &Ready,
+        near: &std_mpsc::Receiver<bool>,
+        events: &mpsc::UnboundedSender<SpeechEvent>,
+        tell: &mut impl FnMut(State),
+    ) -> Result<bool> {
+        let mut looked: Option<Instant> = None;
+        let mut game: Option<(u32, Ear)> = None;
+        let mut mic = if s.mic { Some(Ear::new(r, Source::Mic)?) } else { None };
+        loop {
+            // VRChat may start, or start again.
+            if looked.is_none_or(|t| t.elapsed() >= RETRY) {
+                looked = Some(Instant::now());
+                let pid = crate::integrations::procs::pid_of("vrchat.exe");
+                if pid != game.as_ref().map(|g| g.0) {
+                    game = match pid {
+                        Some(pid) => Some((pid, Ear::new(r, Source::Game(pid))?)),
+                        None => None,
+                    };
+                }
+                tell(if game.is_some() || mic.is_some() { State::Listening } else { State::NoVrchat });
+            }
+            for ear in game.iter_mut().map(|g| &mut g.1).chain(mic.as_mut()) {
+                ear.hear(r, events)?;
+            }
+            match game.as_ref().map(|g| &g.1).or(mic.as_ref()) {
+                // Nothing new in time is fine: silence sends nothing.
+                Some(ear) => drop(ear.more.wait_for_event(WAIT_MS)),
+                None => std::thread::sleep(Duration::from_millis(500)),
+            }
+            match near.try_recv() {
+                Ok(true) | Err(std_mpsc::TryRecvError::Empty) => {}
+                Ok(false) => {
+                    for ear in game.iter_mut().map(|g| &mut g.1).chain(mic.as_mut()) {
+                        ear.rest(r, events);
+                    }
+                    return Ok(true);
+                }
+                Err(std_mpsc::TryRecvError::Disconnected) => return Ok(false),
+            }
+        }
+    }
+
+    enum Source {
+        Game(u32),
+        Mic,
+    }
+
+    /// One source of sound with its own recogniser.
+    struct Ear {
+        client: AudioClient,
+        capture: AudioCaptureClient,
+        /// Windows sets it when there is sound to fetch.
+        more: Handle,
+        bytes: VecDeque<u8>,
+        text: Reader,
+        mic: bool,
+    }
+
+    impl Drop for Ear {
+        fn drop(&mut self) {
+            let _ = self.client.stop_stream();
+        }
+    }
+
+    impl Ear {
+        fn new(r: &Ready, source: Source) -> Result<Self> {
+            let mut client = match source {
+                Source::Game(pid) => AudioClient::new_application_loopback_client(pid, true)?,
+                Source::Mic => DeviceEnumerator::new()?.get_default_device(Direction::Capture)?.get_iaudioclient()?,
+            };
+            let format = WaveFormat::new(16, 16, SampleType::Int, RATE, 1, None);
+            let mode = StreamMode::EventsShared { autoconvert: true, buffer_duration_hns: 2_000_000 };
+            client.initialize_client(&format, Direction::Capture, mode, None)?;
+            let more = client.set_get_eventhandle()?;
+            let capture = client.get_audiocaptureclient()?;
+            client.start_stream()?;
+            Ok(Self { client, capture, more, bytes: VecDeque::new(), text: Reader::new(r.model.recognizer(&r.grammar)?), mic: matches!(source, Source::Mic) })
+        }
+
+        /// The sound since the last time, once there is enough of it.
+        fn pull(&mut self) -> Result<Vec<i16>> {
+            while self.capture.get_next_packet_size()?.unwrap_or(0) > 0 {
+                self.capture.read_from_device_to_deque(&mut self.bytes)?;
+            }
+            if self.bytes.len() < STEP * 2 {
+                return Ok(Vec::new());
+            }
+            let n = self.bytes.len() / 2;
+            let raw: Vec<u8> = self.bytes.drain(..n * 2).collect();
+            Ok(raw.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect())
+        }
+
+        fn hear(&mut self, r: &Ready, events: &mpsc::UnboundedSender<SpeechEvent>) -> Result<()> {
+            let pcm = self.pull()?;
+            let found = self.text.read(&r.phrases, &pcm);
+            self.say(found, events);
+            Ok(())
+        }
+
+        fn rest(&mut self, r: &Ready, events: &mpsc::UnboundedSender<SpeechEvent>) {
+            let found = self.text.end(&r.phrases);
+            self.say(found, events);
+        }
+
+        fn say(&self, found: Option<(super::super::Kind, String)>, events: &mpsc::UnboundedSender<SpeechEvent>) {
+            if let Some((kind, phrase)) = found {
+                let _ = events.send(SpeechEvent::Heard { kind, phrase, mic: self.mic });
+            }
+        }
+    }
+
+    /// Sound in, the wearer's phrases out.
+    struct Reader {
+        rec: Recognizer,
+        said: Said,
+        samples: u64,
+    }
+
+    impl Reader {
+        fn new(rec: Recognizer) -> Self {
+            Self { rec, said: Said::default(), samples: 0 }
+        }
+
+        fn read(&mut self, phrases: &Phrases, pcm: &[i16]) -> Option<(super::super::Kind, String)> {
+            if pcm.is_empty() {
+                return None;
+            }
+            self.samples += pcm.len() as u64;
+            let end = self.rec.accept(pcm);
+            let text = if end { self.rec.result() } else { self.rec.partial() };
+            self.found(phrases, &text, end)
+        }
+
+        fn end(&mut self, phrases: &Phrases) -> Option<(super::super::Kind, String)> {
+            let text = self.rec.finish();
+            self.found(phrases, &text, true)
+        }
+
+        fn found(&mut self, phrases: &Phrases, text: &str, end: bool) -> Option<(super::super::Kind, String)> {
+            let found = phrases.find(text);
+            let news = self.said.step(found.map(|f| f.0), end, self.samples * 1000 / RATE as u64);
+            found.filter(|_| news).map(|(k, p)| (k, p.to_owned()))
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::super::super::{Kind, Lang};
+        use super::*;
+
+        /// Needs the downloaded packs and spoken files (`NYAMOTE_SPEECH_DIR` with `packs/` and
+        /// `wavs/<lang>-<voice>-<nn>.wav`, 16 kHz, one channel): cargo test speech -- --ignored
+        #[test]
+        #[ignore = "needs the language packs"]
+        fn spoken_phrases() {
+            let dir = std::path::PathBuf::from(std::env::var("NYAMOTE_SPEECH_DIR").unwrap());
+            for lang in Lang::ALL {
+                let r = load(&SpeechSettings { lang, ..Default::default() }, &dir.join("packs")).unwrap();
+                println!("{lang:?}: unknown {:?}", r.phrases.unknown);
+            }
+            let r = load(&SpeechSettings::default(), &dir.join("packs")).unwrap();
+            let (count, close) = (Some(Kind::Count), Some(Kind::Close));
+            let want = [
+                count, count, count, count, close, close, None, None, count, count, count, None, None, None, None, None, None, None, None, None,
+            ];
+            let (mut sound, start) = (0, Instant::now());
+            for f in std::fs::read_dir(dir.join("wavs")).unwrap() {
+                let f = f.unwrap().path();
+                let name = f.file_stem().unwrap().to_str().unwrap().to_owned();
+                if !name.starts_with("en-") {
+                    continue;
+                }
+                let data = std::fs::read(&f).unwrap();
+                let at = data.windows(4).position(|w| w == b"data").unwrap() + 8;
+                let mut pcm: Vec<i16> = data[at..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+                pcm.extend([0; RATE]);
+                sound += pcm.len();
+                let mut t = Reader::new(r.model.recognizer(&r.grammar).unwrap());
+                let mut got: Vec<_> = pcm.chunks(RATE / 10).filter_map(|c| t.read(&r.phrases, c)).collect();
+                got.extend(t.end(&r.phrases));
+                let i: usize = name[name.len() - 2..].parse().unwrap();
+                assert_eq!(got.last().map(|g| g.0), want[i], "{name}: {got:?}");
+                assert!(got.len() <= 2, "{name}: {got:?}");
+            }
+            println!("{} s of sound in {:?}", sound / RATE, start.elapsed());
+        }
+
+        /// Another program plays "I'm coming over later" at 1% volume; only its sound is heard here.
+        #[test]
+        #[ignore = "needs a sound card, the language packs and the spoken files"]
+        fn another_programs_sound_is_heard() {
+            let dir = std::path::PathBuf::from(std::env::var("NYAMOTE_SPEECH_DIR").unwrap());
+            let _ = wasapi::initialize_mta();
+            let r = load(&SpeechSettings::default(), &dir.join("packs")).unwrap();
+            let (tx, _rx) = mpsc::unbounded_channel();
+            let mut wav = std::fs::read(dir.join("wavs/en-MicrosoftZiraDesktop-12.wav")).unwrap();
+            let at = wav.windows(4).position(|w| w == b"data").unwrap() + 8;
+            for b in wav[at..].chunks_exact_mut(2) {
+                b.copy_from_slice(&(i16::from_le_bytes([b[0], b[1]]) / 100).to_le_bytes());
+            }
+            let quiet = std::env::temp_dir().join("nyamote-quiet.wav");
+            std::fs::write(&quiet, wav).unwrap();
+            let play = format!("Start-Sleep 2; (New-Object Media.SoundPlayer '{}').PlaySync(); Start-Sleep 1", quiet.display());
+            let mut other = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &play]).spawn().unwrap();
+            let mut ear = Ear::new(&r, Source::Game(other.id())).unwrap();
+            let mut own = Ear::new(&r, Source::Game(std::process::id())).unwrap();
+            let mut pcm = Vec::new();
+            while other.try_wait().unwrap().is_none() {
+                let _ = ear.more.wait_for_event(WAIT_MS);
+                pcm.extend(ear.pull().unwrap());
+                own.hear(&r, &tx).unwrap();
+            }
+            std::fs::remove_file(quiet).unwrap();
+            for s in &mut pcm {
+                *s = s.saturating_mul(80);
+            }
+            let mut rec = r.model.recognizer(&r.grammar).unwrap();
+            let mut said = String::new();
+            for c in pcm.chunks(RATE / 10) {
+                if rec.accept(c) {
+                    said += &rec.result();
+                }
+            }
+            said += &rec.finish();
+            println!("{} s: {said:?}", pcm.len() / RATE);
+            assert!(said.contains("i'm coming over"));
+            assert_eq!(r.phrases.find(&said), None);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Kind::{Close, Count};
+    use super::*;
+
+    #[test]
+    fn a_phrase_is_news_once() {
+        let mut s = Said::default();
+        assert!(!s.step(Some(Count), false, 100), "more words may come");
+        assert!(!s.step(None, false, 400), "and they changed it");
+        assert!(!s.step(Some(Count), false, 500));
+        assert!(s.step(Some(Count), false, 1800));
+        assert!(!s.step(Some(Count), false, 5000) && !s.step(Some(Count), true, 6000));
+        assert!(s.step(Some(Count), true, 7000), "said again");
+
+        assert!(!s.step(Some(Close), false, 8000));
+        assert!(s.step(Some(Close), false, 9300));
+        assert!(!s.step(Some(Count), false, 9400));
+        assert!(s.step(Some(Count), true, 9500), "from close to there");
+        assert!(!s.step(None, true, 9600));
+    }
+}

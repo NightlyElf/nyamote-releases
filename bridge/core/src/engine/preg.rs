@@ -10,9 +10,12 @@ use nyamote_protocol::rules::*;
 use nyamote_protocol::{cycle, Value};
 use serde::{Deserialize, Serialize};
 
-use super::{Action, Engine, OscOut, Vrc};
+use super::{Action, Engine, OscOut, UiEvent, Vrc};
+use crate::depth::{Zone, ZoneKind};
+use crate::finish::{Came, Finish};
 use crate::integrations::ToySource;
-use crate::pregnancy::{vaginal, Book, Happened, Moves, Now, Past, Plan, Slot, Tries, LABOR_FROM};
+use crate::pregnancy::{vaginal, Book, Chance, Happened, Moves, Now, Past, Plan, Slot, LABOR_FROM};
+use crate::speech::{phrases, Heard, Kind, Pack, SpeechEvent, SpeechLive, SpeechSettings};
 use crate::vrclog::Instance;
 
 /// The app's sign of life counts for this long.
@@ -28,6 +31,14 @@ const RESEND: [i64; 2] = [3000, 10_000];
 const HOLD: i64 = 2000;
 /// The baby count stays a surprise until this week.
 const COUNT_FROM: f64 = 12.0;
+/// The question whether someone finished inside goes away after this.
+const ASK_FOR: i64 = 30 * 60_000;
+/// The speech test listens this long after the last contact.
+const LISTEN_FOR: i64 = 15_000;
+/// Two phrases that count are at least this far apart.
+const SAID_AGAIN: i64 = 60_000;
+/// Phrases the window lists.
+const HEARD_KEPT: usize = 20;
 
 /// What the wearer can do from the window.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -43,6 +54,8 @@ pub enum PregCmd {
     Birth,
     FindOut,
     Protected,
+    /// The answer to "Did they finish inside?".
+    Came { yes: bool },
     Hatch,
     Partner { name: String },
     /// Show the belly in this public instance after all.
@@ -64,6 +77,8 @@ pub struct PregView {
     pub sockets: usize,
     /// In a public instance, with the belly hidden for it.
     pub hiding: bool,
+    /// Waiting for an answer: did they finish inside?
+    pub asking: bool,
     pub partner: Option<String>,
     pub past: Vec<Past>,
 }
@@ -72,7 +87,13 @@ pub struct PregView {
 pub(super) struct Preg {
     pub book: Book,
     moves: Moves,
-    tries: Tries,
+    finish: Finish,
+    /// Asked the wearer whether someone finished inside, then.
+    asked: Option<i64>,
+    /// What the speech listener was last told.
+    speech: (Option<SpeechSettings>, bool),
+    /// When a phrase last would have counted.
+    said_at: Option<i64>,
     now: i64,
     beat: bool,
     beat_at: i64,
@@ -169,7 +190,7 @@ impl Engine {
         p.foreign.clear();
         p.pressing.clear();
         (p.start_held, p.stop_held) = (None, None);
-        p.tries = Tries::default();
+        p.finish = Finish::default();
         // The birth was the other avatar's.
         p.moves.birth = None;
     }
@@ -275,6 +296,13 @@ impl Engine {
             }
             return;
         }
+        // Their own sign that someone finished inside: a menu toggle, or the partner's contact.
+        if name == self.plan().came_param && is && !on(before) && !self.preg.loading && now - self.preg.loaded_at > LOAD_GRACE {
+            let sensed = self.avatar_has(PREG_DEPTH) || self.sps.zones.iter().any(|z| self.counts(z));
+            if self.plan().sps && self.preg.finish.told(sensed, now) {
+                self.preg_came(out);
+            }
+        }
         for own in [PREG_HIDE, PREG_SOUNDS, PREG_VISIBILITY] {
             if name == own && !self.preg.loading && now - self.preg.loaded_at > LOAD_GRACE {
                 self.preg.changed.retain(|(n, ..)| *n != own);
@@ -370,6 +398,11 @@ impl Engine {
                     Vec::new()
                 });
             }
+            PregCmd::Came { yes } => {
+                if self.preg.asked.take().is_some() && yes {
+                    self.preg_came(&mut out);
+                }
+            }
             cmd => self.with_slot(&mut out, |s, plan, m, now, rng| match cmd {
                 PregCmd::Start { week } => s.start(plan, if week.is_finite() { week } else { 0.0 }, None, now, rng).into_iter().collect(),
                 PregCmd::Pause => {
@@ -456,19 +489,17 @@ impl Engine {
             });
         }
 
-        // A try on a socket.
+        // Some avatars tell how deep someone is only after this is on.
         if self.plan().sps {
             for flag in ["OGB_ENABLED", "OGB/Enabled"] {
                 if self.avatar_has(flag) && !on(self.avatar_value(flag)) {
                     self.preg_write(&mut out, flag, Value::Bool(true), true);
                 }
             }
-            let depth = self.deepest();
-            let plan = self.plan().clone();
-            if self.preg.tries.step(depth, &plan, now, dt) {
-                let fertile = self.fertile_now();
-                self.with_slot(&mut out, |s, plan, _, now, rng| s.try_now(plan, fertile, now, rng).into_iter().collect());
-            }
+        }
+        let moot = self.slot().is_some_and(|s| s.now.is_some());
+        if self.preg.asked.is_some_and(|t| moot || now - t > ASK_FOR) {
+            self.preg.asked = None;
         }
 
         let hidden = on(self.avatar_value(PREG_HIDE)) || self.preg.loading;
@@ -620,45 +651,109 @@ impl Engine {
         }
     }
 
-    /// Sockets that count, by name.
-    fn sockets(&self) -> Vec<String> {
-        let Some(a) = &self.avatar else { return Vec::new() };
-        let any = self.plan().any_socket;
-        let mut out: Vec<String> = a
-            .params
-            .keys()
-            .filter_map(|n| n.strip_prefix("OGB/Orf/").or_else(|| n.strip_prefix("OGB/Socket/")))
-            .filter_map(|n| n.split_once('/').map(|(s, _)| s.to_owned()))
-            .filter(|s| any || vaginal(s))
-            .collect();
-        out.sort();
-        out.dedup();
-        out
+    /// The avatar's zones are read for a pregnancy.
+    pub(super) fn preg_wants_zones(&self) -> bool {
+        self.integ.settings.pregnancy_on() && self.plan().run && self.plan().sps
     }
 
-    /// How deep someone else is now, 0..1, in the deepest socket that counts.
-    fn deepest(&self) -> f32 {
-        let get = |n: String| self.avatar_value(&n).map(|v| v.as_f32()).filter(|v| v.is_finite());
-        self.sockets()
-            .iter()
-            .map(|s| {
-                let old = ["PenOthersNewRoot", "PenOthers", "PenOthersNewTip"]
-                    .iter()
-                    .find(|c| self.avatar_has(&format!("OGB/Orf/{s}/{c}")))
-                    .and_then(|c| get(format!("OGB/Orf/{s}/{c}")));
-                if let Some(d) = old {
-                    return d;
+    /// A socket that counts.
+    fn counts(&self, z: &Zone) -> bool {
+        z.kind == ZoneKind::Socket && (self.plan().any_socket || vaginal(&z.name))
+    }
+
+    /// Called every ~50 ms with the depth of every zone: did someone finish inside?
+    pub(super) fn preg_watch(&mut self, out: &mut Vec<Action>, zones: &[Zone], depths: &[[f32; 2]], now: i64) {
+        if !self.preg_wants_zones() || !self.running() || self.preg.loading {
+            return;
+        }
+        let own = self.avatar_value(PREG_DEPTH).map(|v| v.as_f32()).filter(|v| v.is_finite()).unwrap_or(0.0);
+        let depth = zones.iter().zip(depths).filter(|(z, _)| self.counts(z)).map(|(_, d)| d[1]).fold(own, f32::max).clamp(0.0, 1.0);
+        let plan = self.plan().clone();
+        if !self.preg.finish.step(depth, &plan, now) {
+            return;
+        }
+        match plan.came {
+            Came::Auto => self.preg_came(out),
+            Came::Ask => self.preg_ask(out),
+            Came::Param => {}
+        }
+    }
+
+    /// The speech test may run: switched on, allowed, and the bridge runs the pregnancy.
+    fn speech_on(&self) -> bool {
+        self.integ.settings.adult.pregnancy.speech.enabled && self.status.experiment && self.integ.settings.pregnancy_on()
+    }
+
+    /// Tell the listener when it is wanted, and when someone is in.
+    pub(super) fn speech_watch(&mut self, out: &mut Vec<Action>, now: i64) {
+        let settings = self.speech_on().then(|| self.integ.settings.adult.pregnancy.speech.clone());
+        let near = settings.is_some() && self.preg_wants_zones() && self.running() && !self.preg.loading && self.preg.finish.near(LISTEN_FOR, now);
+        if self.preg.speech != (settings.clone(), near) {
+            self.preg.speech = (settings.clone(), near);
+            if settings.is_none() {
+                self.status.integrations.speech = SpeechLive::default();
+            }
+            out.push(Action::Speech { settings, near });
+        }
+    }
+
+    /// The speech test for the window, with the usual phrases of the picked language.
+    pub(super) fn speech_view(&self) -> SpeechLive {
+        let lang = self.integ.settings.adult.pregnancy.speech.lang;
+        SpeechLive {
+            count: phrases::usual(lang, Kind::Count).to_vec(),
+            close: phrases::usual(lang, Kind::Close).to_vec(),
+            ..self.status.integrations.speech.clone()
+        }
+    }
+
+    /// The listener has nothing to work with yet, or gave up.
+    pub fn speech_waits_for_pack(&self) -> bool {
+        self.preg.speech.0.is_some() && !matches!(self.status.integrations.speech.pack, Pack::Ready)
+    }
+
+    pub(super) fn on_speech(&mut self, ev: SpeechEvent, out: &mut Vec<Action>) {
+        match ev {
+            SpeechEvent::State(s) => self.status.integrations.speech.state = s,
+            SpeechEvent::Pack(p, mb) => (self.status.integrations.speech.pack, self.status.integrations.speech.mb) = (p, mb),
+            SpeechEvent::Unknown(list) => self.status.integrations.speech.unknown = list,
+            SpeechEvent::Heard { kind, phrase, mic } => {
+                if !self.speech_on() {
+                    return;
                 }
-                // SPS3 has no ready depth: how far the tip still is, against the plug's length.
-                let base = format!("OGB/Socket/{s}/DepthOthers");
-                if get(base.clone()).unwrap_or(0.0) <= 0.0 {
-                    return 0.0;
+                let at = self.preg.now;
+                // The test changes nothing: this only says what it would have done.
+                let would = kind == Kind::Count
+                    && self.slot().is_none_or(|s| s.now.is_none())
+                    && self.preg.said_at.is_none_or(|t| at - t >= SAID_AGAIN);
+                if would {
+                    self.preg.said_at = Some(at);
                 }
-                let len = get(format!("{base}_SenderLossyScaleZ")).filter(|l| *l > 0.01).unwrap_or(0.16);
-                get(format!("{base}_PointSeparation")).map_or(0.0, |gap| 1.0 - gap / len)
-            })
-            .fold(0.0, f32::max)
-            .clamp(0.0, 1.0)
+                let list = &mut self.status.integrations.speech.heard;
+                list.insert(0, Heard { at, kind, phrase, mic, would });
+                list.truncate(HEARD_KEPT);
+            }
+        }
+        self.push_apps(out);
+    }
+
+    /// Someone finished inside: the chance they had.
+    fn preg_came(&mut self, out: &mut Vec<Action>) {
+        self.preg.asked = None;
+        let fertile = self.fertile_now();
+        self.with_slot(out, |s, plan, _, now, rng| s.try_now(plan, fertile, now, rng).into_iter().collect());
+        self.preg_save(out);
+        self.push_apps(out);
+    }
+
+    fn preg_ask(&mut self, out: &mut Vec<Action>) {
+        // Nothing would come of a yes.
+        if self.slot().is_some_and(|s| s.now.is_some()) || self.plan().chance == Chance::Never {
+            return;
+        }
+        self.preg.asked = Some(self.preg.now);
+        out.push(Action::Ui(UiEvent::Came));
+        self.push_apps(out);
     }
 
     /// What the panels show for an avatar with the Pregnancy System.
@@ -739,8 +834,9 @@ impl Engine {
             companion: self.companion(),
             running: self.running(),
             buttons: self.avatar_has(PREG_START) && self.avatar_has(PREG_STOP),
-            sockets: self.sockets().len(),
+            sockets: self.sps.zones.iter().filter(|z| self.counts(z)).count(),
             hiding: self.running() && self.hide_here(),
+            asking: self.running() && self.preg.asked.is_some(),
             partner: slot.and_then(|s| s.now.as_ref()?.partner.clone()),
             past: slot.map(|s| s.past.iter().rev().take(20).cloned().collect()).unwrap_or_default(),
         }
@@ -765,6 +861,7 @@ fn tell(h: &Happened) -> (&'static str, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::finish::Guess;
     use crate::engine::tests::{desc_with, ready};
     use crate::integrations::{apps::OtherApps, Event, IntegrationSettings};
     use nyamote_protocol::bridge::BridgeMsg;
@@ -822,8 +919,13 @@ mod tests {
         fn run(&mut self, secs: i64) -> Vec<Action> {
             (0..secs * 2)
                 .flat_map(|_| {
-                    self.now += 500;
-                    self.e.preg_tick(self.now)
+                    let mut out = Vec::new();
+                    for _ in 0..10 {
+                        self.now += 50;
+                        out.extend(self.e.sps_tick(self.now).0);
+                    }
+                    out.extend(self.e.preg_tick(self.now));
+                    out
                 })
                 .collect()
         }
@@ -929,9 +1031,134 @@ mod tests {
         assert!(r.e.running(), "it closed: ours again");
     }
 
+    fn change(r: &mut Rig, f: impl Fn(&mut Plan)) {
+        let mut s = r.e.integrations().clone();
+        f(&mut s.adult.pregnancy.plan);
+        r.e.set_integrations(s);
+    }
+
+    /// Thrusts into the socket, the last ones faster, then deep and still.
+    fn finish_inside(r: &mut Rig) -> Vec<Action> {
+        let mut out = Vec::new();
+        for ms in std::iter::repeat_n(500, 20).chain(std::iter::repeat_n(250, 16)) {
+            for d in [0.9, 0.3] {
+                r.e.on_param("OGB/Orf/Pussy/PenOthers", Value::Float(d));
+                for _ in 0..ms / 50 {
+                    r.now += 50;
+                    out.extend(r.e.sps_tick(r.now).0);
+                }
+                out.extend(r.e.preg_tick(r.now));
+            }
+        }
+        r.e.on_param("OGB/Orf/Pussy/PenOthers", Value::Float(0.9));
+        out.extend(r.run(8));
+        r.e.on_param("OGB/Orf/Pussy/PenOthers", Value::Float(0.0));
+        out.extend(r.run(3));
+        out
+    }
+
+    #[test]
+    fn the_ending_counts_or_asks() {
+        let mut r = Rig::new(true, FULL);
+        finish_inside(&mut r);
+        assert!(r.status().waiting);
+
+        let asks = |out: &[Action]| out.iter().filter(|a| matches!(a, Action::Ui(UiEvent::Came))).count();
+        let mut r = Rig::new(true, FULL);
+        change(&mut r, |p| p.came = Came::Ask);
+        assert_eq!(asks(&finish_inside(&mut r)), 1);
+        assert!(r.e.preg_view().asking && !r.status().waiting);
+        r.e.preg_command(PregCmd::Came { yes: false });
+        assert!(!r.e.preg_view().asking && !r.status().waiting);
+        r.e.preg_command(PregCmd::Came { yes: true });
+        assert!(!r.status().waiting, "only an answer to a question");
+        r.run(60);
+        assert_eq!(asks(&finish_inside(&mut r)), 1);
+        r.e.preg_command(PregCmd::Came { yes: true });
+        assert!(r.status().waiting);
+
+        let mut r = Rig::new(true, FULL);
+        change(&mut r, |p| p.came = Came::Ask);
+        finish_inside(&mut r);
+        r.run(31 * 60);
+        assert!(!r.e.preg_view().asking && !r.status().waiting, "no answer doesn't count");
+
+        let mut r = Rig::new(true, FULL);
+        change(&mut r, |p| p.came = Came::Param);
+        finish_inside(&mut r);
+        assert!(!r.status().waiting && !r.e.preg_view().asking);
+    }
+
+    #[test]
+    fn the_wearers_own_parameter_counts_at_once() {
+        let with: Vec<_> = FULL.iter().copied().chain([("Cum", Bool)]).collect();
+        let mut r = Rig::new(true, &with);
+        change(&mut r, |p| (p.came, p.came_param) = (Came::Param, "Cum".into()));
+        r.e.on_param("Cum", Value::Bool(true));
+        r.run(1);
+        assert!(!r.status().waiting, "nobody is there");
+        r.e.on_param("Cum", Value::Bool(false));
+        r.e.on_param("OGB/Orf/Pussy/PenOthers", Value::Float(0.5));
+        r.run(2);
+        r.e.on_param("Cum", Value::Bool(true));
+        assert!(r.status().waiting);
+    }
+
+    #[test]
+    fn the_speech_test_listens_only_while_someone_is_in() {
+        let mut r = Rig::new(true, FULL);
+        let told = |out: &[Action]| {
+            out.iter().filter_map(|a| if let Action::Speech { settings, near } = a { Some((settings.is_some(), *near)) } else { None }).collect::<Vec<_>>()
+        };
+        let mut s = r.e.integrations().clone();
+        s.adult.pregnancy.speech.enabled = true;
+        r.e.set_integrations(s);
+        assert!(told(&r.run(1)).is_empty(), "their group may not");
+        r.e.on_server(nyamote_protocol::bridge::ServerMsg::Features { experiment: true }, Instant::now());
+        assert_eq!(told(&r.run(1)), [(true, false)]);
+        r.e.on_param("OGB/Orf/Pussy/PenOthers", Value::Float(0.5));
+        assert_eq!(told(&r.run(5)), [(true, true)]);
+
+        let say = |r: &mut Rig, kind| {
+            let ev = SpeechEvent::Heard { kind, phrase: "I came".into(), mic: false };
+            r.e.on_integration(Event::Speech(ev), Instant::now());
+            r.e.status.integrations.speech.heard[0].would
+        };
+        assert!(!say(&mut r, Kind::Close));
+        assert!(say(&mut r, Kind::Count));
+        assert!(!say(&mut r, Kind::Count), "the same one");
+        assert!(!r.status().waiting && !r.e.preg_view().asking, "only a test");
+
+        r.e.on_param("OGB/Orf/Pussy/PenOthers", Value::Float(0.0));
+        assert!(told(&r.run(10)).is_empty());
+        assert_eq!(told(&r.run(10)), [(true, false)]);
+        r.e.on_server(nyamote_protocol::bridge::ServerMsg::Features { experiment: false }, Instant::now());
+        assert_eq!(told(&r.run(1)), [(false, false)]);
+    }
+
+    #[test]
+    fn near_is_not_in_on_newer_sps() {
+        let (root, tip) = ("OGB/Orf/Pussy/PenOthersNewRoot", "OGB/Orf/Pussy/PenOthersNewTip");
+        let with: Vec<_> = FULL.iter().copied().chain([(root, Float), (tip, Float)]).collect();
+        let mut r = Rig::new(true, &with);
+        change(&mut r, |p| p.guess = Guess::Hold);
+        for (t, len) in [(0.7, 0.2), (0.75, 0.201), (0.8, 0.199), (0.9, 0.2)] {
+            r.e.on_param(root, Value::Float(t - len));
+            r.e.on_param(tip, Value::Float(t));
+            r.run(1);
+        }
+        r.run(60);
+        assert!(!r.status().waiting, "in front of it");
+        r.e.on_param(root, Value::Float(0.95));
+        r.e.on_param(tip, Value::Float(1.0));
+        r.run(25);
+        assert!(r.status().waiting);
+    }
+
     #[test]
     fn a_try_on_a_socket_starts_the_wait() {
         let mut r = Rig::new(true, FULL);
+        change(&mut r, |p| p.guess = Guess::Hold);
         assert_eq!(r.val("OGB_ENABLED"), 1.0, "SPS reports only when asked");
         r.e.on_param("OGB/Orf/Anal/PenOthers", Value::Float(0.9));
         r.run(30);

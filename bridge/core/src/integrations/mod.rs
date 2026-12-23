@@ -366,6 +366,8 @@ impl Default for ShockButtonSettings {
 pub struct PregnancySettings {
     pub enabled: bool,
     pub plan: crate::pregnancy::Plan,
+    /// The speech test (only for groups that may try new features).
+    pub speech: crate::speech::SpeechSettings,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -616,6 +618,8 @@ pub enum Event {
     Locks { service: locks::LockService, locks: Vec<locks::LockFound> },
     /// The service did not take a change of the timer.
     LockRefused { service: locks::LockService, seconds: i32 },
+    /// The speech test.
+    Speech(crate::speech::SpeechEvent),
     /// Something the wearer should know (a device refused, a token is wrong).
     Problem { title: String, body: String },
 }

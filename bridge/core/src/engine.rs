@@ -57,6 +57,8 @@ pub enum Action {
     Estim(crate::integrations::coyote::EstimCmd),
     /// Change a lock's timer, already checked and capped.
     Lock(crate::integrations::locks::LockCmd),
+    /// The speech test: its settings (`None`: off), and whether someone is in.
+    Speech { settings: Option<crate::speech::SpeechSettings>, near: bool },
     /// Write the file with the time viewers added.
     SaveLocks(Vec<crate::integrations::locks::Added>),
     /// Write the pregnancy file.
@@ -85,6 +87,8 @@ pub enum OscOut {
 pub enum UiEvent {
     Notice { level: NoticeLevel, title: String, body: String },
     Ask { viewer: ViewerId, name: String, panel: String },
+    /// It looks like someone finished inside: the pregnancy asks the wearer.
+    Came,
 }
 
 /// The server connection, as the wearer sees it.
@@ -122,6 +126,8 @@ pub struct Status {
     /// Account display name and device name from the server's welcome.
     pub user: Option<String>,
     pub device: Option<String>,
+    /// The account's groups let it try new features.
+    pub experiment: bool,
     pub vrchat: Vrc,
     pub vrc_user: Option<String>,
     pub avatar_id: Option<String>,
@@ -302,6 +308,7 @@ impl Engine {
         s.record = self.rec.view();
         s.integrations.counters = self.counters_live();
         s.integrations.preg = self.preg_view();
+        s.integrations.speech = self.speech_view();
         s.integrations.sps = self.sps.live.clone();
         s.safety = (1..=self.safety_count())
             .map(|n| {
@@ -399,6 +406,9 @@ impl Engine {
     pub fn set_link(&mut self, link: Link, server_url: Option<String>) {
         self.status.link = link;
         self.status.server_url = server_url;
+        if matches!(link, Link::Unpaired | Link::Rejected) {
+            self.status.experiment = false;
+        }
         if link != Link::Maintenance {
             self.status.maintenance = None;
         }
@@ -659,6 +669,7 @@ impl Engine {
                 self.status.update =
                     latest.filter(|r| r.url.starts_with(RELEASES_URL) && is_newer(&r.version, &self.app_version));
             }
+            ServerMsg::Features { experiment } => self.status.experiment = experiment,
             ServerMsg::Config { blocklist, safety_names } => {
                 self.extra_blocklist = blocklist;
                 self.safety_names = safety_names.into_iter().take(usize::from(MAX_SAFETY_TRIGGERS)).collect();

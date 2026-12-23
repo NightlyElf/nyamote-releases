@@ -1,5 +1,7 @@
 //! The integration tasks that run now, started and stopped as the settings change.
 
+use std::path::PathBuf;
+
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
@@ -9,6 +11,7 @@ use super::openshock::ShockCmd;
 use super::toys::ToyCmd;
 use super::{apps, coyote, heart_rate, lovense, music, openshock, oyasumi, pishock, procs, pulsoid, toys, xsoverlay, Event, HrSource, IntegrationSettings, ToySource};
 use crate::engine::UiEvent;
+use crate::speech::{pack, Lang, Listener, Pack, SpeechEvent, SpeechSettings, State as SpeechState};
 
 /// A task that ends when its sender is dropped (so it can stop its devices first).
 struct Feed<T, K> {
@@ -42,11 +45,26 @@ pub struct Running {
     chaster: Option<Feed<LockCmd, String>>,
     emlalock: Option<Feed<LockCmd, (String, String)>>,
     xs: Option<xsoverlay::Notifier>,
+    /// Where the speech recogniser and its language packs are; `None`: the speech test never runs.
+    speech_dir: Option<PathBuf>,
+    speech: Option<(SpeechSettings, Listener)>,
+    speech_near: bool,
+    speech_tx: mpsc::UnboundedSender<SpeechEvent>,
+    download: Option<Task<Lang>>,
 }
 
 impl Running {
-    pub fn new(events: mpsc::UnboundedSender<Event>) -> Self {
-        Self { events, apps: None, sleep: None, music: None, heart: None, shock: None, pishock: None, intiface: None, lovense: None, coyote: None, chaster: None, emlalock: None, xs: None }
+    pub fn new(events: mpsc::UnboundedSender<Event>, speech_dir: Option<PathBuf>) -> Self {
+        let (speech_tx, mut rx) = mpsc::unbounded_channel();
+        let ev = events.clone();
+        tokio::spawn(async move {
+            while let Some(e) = rx.recv().await {
+                if ev.send(Event::Speech(e)).is_err() {
+                    break;
+                }
+            }
+        });
+        Self { speech_dir, speech: None, speech_near: false, speech_tx, download: None, events, apps: None, sleep: None, music: None, heart: None, shock: None, pishock: None, intiface: None, lovense: None, coyote: None, chaster: None, emlalock: None, xs: None }
     }
 
     /// Start what was turned on, stop what was turned off, restart what changed.
@@ -186,6 +204,71 @@ impl Running {
             } else {
                 None
             };
+        }
+    }
+
+    /// The speech test: with these settings, or off, and whether someone is in.
+    pub fn speech(&mut self, want: Option<SpeechSettings>, near: bool) {
+        self.speech_near = near;
+        if self.speech.as_ref().map(|s| &s.0) != want.as_ref() {
+            self.speech = None;
+            self.speech_state(SpeechState::Off);
+            let Some(s) = want else { return };
+            self.speech_start(s);
+        }
+        if let Some((_, l)) = &self.speech {
+            l.near(near);
+        }
+    }
+
+    fn speech_state(&self, s: SpeechState) {
+        let _ = self.speech_tx.send(SpeechEvent::State(s));
+    }
+
+    fn speech_start(&mut self, s: SpeechSettings) {
+        if !cfg!(windows) {
+            self.speech_state(SpeechState::Unsupported);
+            return;
+        }
+        let Some(dir) = self.speech_dir.clone() else { return };
+        if self.download.as_ref().is_none_or(|d| d.handle.is_finished()) {
+            let there = pack::installed(&dir, s.lang).is_some();
+            let _ = self.speech_tx.send(SpeechEvent::Pack(if there { Pack::Ready } else { Pack::Missing }, pack::size_mb(&dir, s.lang)));
+        }
+        let l = Listener::start(s.clone(), dir, self.speech_tx.clone());
+        self.speech = Some((s, l));
+    }
+
+    /// The wearer pressed Download.
+    pub fn speech_download(&mut self, lang: Lang) {
+        let Some(dir) = self.speech_dir.clone().filter(|_| cfg!(windows)) else { return };
+        if self.download.as_ref().is_some_and(|d| !d.handle.is_finished()) {
+            return;
+        }
+        let tx = self.speech_tx.clone();
+        let handle = tokio::spawn(async move {
+            let tell = |p| {
+                let _ = tx.send(SpeechEvent::Pack(p, pack::size_mb(&dir, lang)));
+            };
+            match pack::download(&dir, lang, |n| tell(Pack::Downloading(n))).await {
+                Ok(()) => tell(Pack::Ready),
+                Err(e) => {
+                    tracing::warn!("speech pack: {e:#}");
+                    tell(Pack::Failed(format!("{e:#}")));
+                }
+            }
+        });
+        self.download = Some(Task { key: lang, handle });
+    }
+
+    /// The pack is there now: a listener that already gave up starts over.
+    pub fn speech_ready(&mut self) {
+        if let Some((s, l)) = self.speech.take() {
+            drop(l);
+            self.speech_start(s);
+            if let Some((_, l)) = &self.speech {
+                l.near(self.speech_near);
+            }
         }
     }
 

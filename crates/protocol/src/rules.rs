@@ -161,6 +161,8 @@ pub const PREG_BABIES: &str = "Pregnancy/BabyCount";
 /// 0 low … 3 peak.
 pub const PREG_FERTILE_LEVEL: &str = "Pregnancy/FertileLevel";
 pub const PREG_WAITING: &str = "Pregnancy/Waiting";
+/// How deep someone is, 0..1: an animation on the avatar sets it, no app does.
+pub const PREG_DEPTH: &str = "Pregnancy/PenetrationDepth";
 /// Menu buttons the app listens to.
 pub const PREG_START: &str = "Pregnancy/Control/Start";
 pub const PREG_PAUSE: &str = "Pregnancy/Control/Pause";

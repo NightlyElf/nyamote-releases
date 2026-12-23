@@ -1,6 +1,8 @@
 //! SPS stats: reads the avatar's sockets and plugs, keeps the wearer's book, tells the panels what the
 //! wearer picked, and writes a line in the VRChat chatbox when they want one.
 
+use std::time::Instant;
+
 use nyamote_protocol::bridge::{BridgeMsg, SpsNow, SpsRecords, SpsStats, SpsSum, SpsZone};
 use nyamote_protocol::value::{ParamKind, Value};
 use serde::Serialize;
@@ -42,7 +44,8 @@ pub struct SpsLive {
 #[derive(Debug, Default)]
 pub(super) struct Sps {
     book: Book,
-    zones: Vec<Zone>,
+    /// The avatar's zones, when something here wants them: the stats, the thrust counter or a pregnancy.
+    pub zones: Vec<Zone>,
     tracker: Tracker,
     pub live: SpsLive,
     shown_at: i64,
@@ -103,7 +106,7 @@ impl Engine {
 
     /// The avatar or the settings changed: which zones are there now.
     pub(super) fn refresh_sps(&mut self) {
-        let on = self.integ.settings.adult.sps.enabled;
+        let on = self.integ.settings.adult.sps.enabled || self.integ.settings.adult.thrust.enabled || self.preg_wants_zones();
         let found = match &self.avatar {
             Some(a) if on => depth::zones(a.params.keys().map(String::as_str)),
             _ => Vec::new(),
@@ -120,7 +123,24 @@ impl Engine {
     pub fn sps_tick(&mut self, now: i64) -> (Vec<Action>, bool) {
         let mut out = Vec::new();
         let cfg = self.integ.settings.adult.sps.clone();
+        let due = self.sps.shown_at == 0 || !(0..SHOW_EVERY).contains(&(now - self.sps.shown_at));
+        if due && !self.sps.zones.is_empty() && (cfg.enabled || self.integ.settings.adult.thrust.enabled) {
+            self.sps_wake(&mut out);
+        }
+        // One reading for everyone: a zone learns a plug's length from one reading to the next.
+        let mut zones = std::mem::take(&mut self.sps.zones);
+        let depths: Vec<[f32; 2]> = match &self.avatar {
+            Some(a) => zones.iter_mut().map(|z| z.read(|n| a.values.get(n).map(|v| v.as_f32()))).collect(),
+            None => Vec::new(),
+        };
+        self.count_depth(depths.iter().flatten().copied().fold(0.0, f32::max), Instant::now());
+        self.preg_watch(&mut out, &zones, &depths, now);
+        self.speech_watch(&mut out, now);
         if !cfg.enabled {
+            self.sps.zones = zones;
+            if due {
+                self.sps.shown_at = now;
+            }
             if self.sps.book.now.is_some() {
                 self.sps_close(&mut out);
             }
@@ -131,15 +151,6 @@ impl Engine {
             self.sps.live = quiet;
             return (out, new);
         }
-        let due = self.sps.shown_at == 0 || !(0..SHOW_EVERY).contains(&(now - self.sps.shown_at));
-        if due && !self.sps.zones.is_empty() {
-            self.sps_wake(&mut out);
-        }
-        let mut zones = std::mem::take(&mut self.sps.zones);
-        let depths: Vec<[f32; 2]> = match &self.avatar {
-            Some(a) => zones.iter_mut().map(|z| z.read(|n| a.values.get(n).map(|v| v.as_f32()))).collect(),
-            None => Vec::new(),
-        };
         let readings: Vec<Reading> =
             zones.iter().zip(depths).map(|(z, depth)| Reading { kind: z.kind, name: &z.name, depth }).collect();
         let s = &mut self.sps;

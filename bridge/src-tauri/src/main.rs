@@ -409,6 +409,12 @@ async fn sps_stats(state: State<'_, App>) -> CmdResult<nyamote_bridge::spstats::
     state.bridge.sps_view().await.ok_or_else(|| "The bridge is closing.".to_owned())
 }
 
+/// The wearer pressed Download on the speech test.
+#[tauri::command]
+fn download_speech(state: State<'_, App>) {
+    state.bridge.send(Command::DownloadSpeech);
+}
+
 #[tauri::command]
 fn reset_sps(state: State<'_, App>) {
     state.bridge.send(Command::ResetSps);
@@ -513,6 +519,7 @@ fn main() {
                 pregnancy_file: Some(data_dir.join("pregnancy.json")),
                 locks_file: Some(data_dir.join("locks.json")),
                 sps_file: Some(data_dir.join("sps-stats.json")),
+                speech_dir: Some(data_dir.join("speech")),
                 ..Options::default()
             };
             let bridge = tauri::async_runtime::block_on(start(opts))?;
@@ -570,7 +577,7 @@ fn main() {
                 loop {
                     match events.recv().await {
                         Ok(ev) => {
-                            if matches!(ev, UiEvent::Ask { .. }) {
+                            if matches!(ev, UiEvent::Ask { .. } | UiEvent::Came) {
                                 show_window(&handle);
                             }
                             let _ = handle.emit("bridge-event", &ev);
@@ -619,6 +626,7 @@ fn main() {
             reset_counter,
             sps_stats,
             reset_sps,
+            download_speech,
             pregnancy,
             record_targets,
             record_add,

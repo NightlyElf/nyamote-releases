@@ -1,0 +1,103 @@
+//! The speech test: while someone is in, a small speech recogniser on this PC listens to VRChat's sound for
+//! phrases like "I'm cumming". For now it only shows what it would have counted. The sound is never kept
+//! or sent, and neither is what else was said: only the wearer's own phrase, and when.
+
+use serde::{Deserialize, Serialize};
+
+mod listen;
+pub mod pack;
+pub mod phrases;
+#[cfg(windows)]
+mod vosk;
+
+pub use listen::Listener;
+pub use pack::Pack;
+
+/// What the recogniser listens for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Lang {
+    #[default]
+    En,
+    Fr,
+    De,
+    Es,
+}
+
+impl Lang {
+    pub const ALL: [Self; 4] = [Self::En, Self::Fr, Self::De, Self::Es];
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct SpeechSettings {
+    pub enabled: bool,
+    pub lang: Lang,
+    /// Listen to the wearer's own microphone too.
+    pub mic: bool,
+    /// Phrases that count, and ones that only say it is close. Empty: the usual ones of the language.
+    pub count: Vec<String>,
+    pub close: Vec<String>,
+}
+
+/// What the listener does now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
+#[serde(tag = "is", content = "why", rename_all = "snake_case")]
+pub enum State {
+    #[default]
+    Off,
+    /// Only for Windows for now.
+    Unsupported,
+    /// Nobody is in, so it doesn't listen.
+    Waiting,
+    Loading,
+    /// VRChat isn't running.
+    NoVrchat,
+    Listening,
+    Failed(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Count,
+    Close,
+}
+
+/// From the listener to the engine.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SpeechEvent {
+    State(State),
+    /// The pack, and how many MB are still to be downloaded.
+    Pack(Pack, u32),
+    /// Phrases with words the language pack doesn't know.
+    Unknown(Vec<String>),
+    /// One of the wearer's phrases.
+    Heard { kind: Kind, phrase: String, mic: bool },
+}
+
+/// A phrase that was heard, as the window shows it. Kept until the bridge closes.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Heard {
+    /// Unix milliseconds.
+    pub at: i64,
+    pub kind: Kind,
+    pub phrase: String,
+    pub mic: bool,
+    /// It would have counted.
+    pub would: bool,
+}
+
+/// The speech test as the window shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+pub struct SpeechLive {
+    pub state: State,
+    pub pack: Pack,
+    /// The size of the download, in MB.
+    pub mb: u32,
+    pub unknown: Vec<String>,
+    pub heard: Vec<Heard>,
+    /// The language's usual phrases.
+    pub count: Vec<&'static str>,
+    pub close: Vec<&'static str>,
+}

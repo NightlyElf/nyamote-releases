@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 
+use crate::finish::{Came, Guess};
+
 pub const WEEKS: f64 = 40.0;
 const MIN: i64 = 60_000;
 const HOUR: i64 = 60 * MIN;
@@ -43,11 +45,16 @@ pub struct Plan {
     /// Each avatar has its own pregnancy.
     pub per_avatar: bool,
     pub chance: Chance,
-    /// A try on an SPS socket can start a pregnancy.
+    /// Someone finishing in an SPS socket can start a pregnancy.
     pub sps: bool,
     /// Any socket counts, not only vaginal ones.
     pub any_socket: bool,
-    /// How deep (percent) and how long (seconds) counts.
+    /// What to do when it looks like someone finished inside, and how to tell.
+    pub came: Came,
+    pub guess: Guess,
+    /// The wearer's own parameter that says so when it comes on. Empty: none.
+    pub came_param: String,
+    /// How deep counts (percent), and for how long (seconds) with [`Guess::Hold`].
     pub depth: u8,
     pub hold_s: u16,
     /// Minutes until a try's result shows; 0: a twentieth of the pregnancy's length.
@@ -79,6 +86,9 @@ impl Default for Plan {
             chance: Chance::Cycle,
             sps: true,
             any_socket: false,
+            came: Came::default(),
+            guess: Guess::default(),
+            came_param: String::new(),
             depth: 30,
             hold_s: 20,
             wait_min: 0,
@@ -458,7 +468,7 @@ impl Slot {
         Some(Happened::Conceived { babies, eggs: plan.eggs })
     }
 
-    /// Someone finished deep enough for long enough. The result is decided now and shown later.
+    /// Someone finished inside. The result is decided now and shown later.
     pub fn try_now(&mut self, plan: &Plan, fertile: u8, now: i64, rng: &mut impl Rng) -> Option<Happened> {
         if self.now.is_some() {
             return None;
@@ -619,35 +629,6 @@ impl Slot {
             }
         }
         out
-    }
-}
-
-/// Watches the deepest SPS socket and says when a try counts: long enough past the depth, once per
-/// session. A session ends after two quiet minutes.
-#[derive(Debug, Default)]
-pub struct Tries {
-    held: i64,
-    counted: bool,
-    last_in: i64,
-}
-
-const SESSION_GAP: i64 = 2 * MIN;
-
-impl Tries {
-    pub fn step(&mut self, depth: f32, plan: &Plan, now: i64, dt: i64) -> bool {
-        if depth * 100.0 < f32::from(plan.depth.clamp(5, 100)) {
-            if now - self.last_in > SESSION_GAP {
-                (self.held, self.counted) = (0, false);
-            }
-            return false;
-        }
-        self.last_in = now;
-        self.held += dt;
-        if self.counted || self.held < i64::from(plan.hold_s.max(1)) * 1000 {
-            return false;
-        }
-        self.counted = true;
-        true
     }
 }
 
@@ -832,27 +813,6 @@ mod tests {
         let mean = weeks.iter().sum::<f64>() / 500.0;
         assert!((39.0..40.0).contains(&mean), "{mean}");
         assert_eq!(Slot::labor_week(&Plan { labor: LaborStart::Manual, ..plan() }, 1, &mut r), None);
-    }
-
-    #[test]
-    fn tries_count_once_a_session() {
-        let (mut t, p) = (Tries::default(), plan());
-        let mut n = 0;
-        let mut now = 0;
-        let mut run = |t: &mut Tries, depth: f32, secs: i64| {
-            for _ in 0..secs * 2 {
-                now += 500;
-                n += usize::from(t.step(depth, &p, now, 500));
-            }
-            n
-        };
-        assert_eq!(run(&mut t, 0.2, 60), 0, "not deep enough");
-        assert_eq!(run(&mut t, 0.8, 10), 0, "not long enough");
-        assert_eq!(run(&mut t, 0.0, 10), 0);
-        assert_eq!(run(&mut t, 0.8, 11), 1, "pulling out for a moment is the same session");
-        assert_eq!(run(&mut t, 0.8, 300), 1);
-        assert_eq!(run(&mut t, 0.0, 130), 1);
-        assert_eq!(run(&mut t, 0.8, 21), 2, "a new session");
     }
 
     #[test]

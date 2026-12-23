@@ -11,7 +11,7 @@ use nyamote_protocol::{cycle, Value};
 use super::{Action, Engine, OscOut};
 use crate::integrations::apps::OtherApps;
 use crate::integrations::xsoverlay::Topic;
-use crate::integrations::{MAX_BUTTON_COOLDOWN_S, MIN_BUTTON_COOLDOWN_S};
+use crate::integrations::{StreamMode, MAX_BUTTON_COOLDOWN_S, MIN_BUTTON_COOLDOWN_S};
 
 /// The avatar parameters Pregnancy-OSC writes.
 const IS_PREGNANT: &str = "IsPregnant";
@@ -73,8 +73,27 @@ impl Engine {
 
     pub(super) fn on_apps(&mut self, apps: OtherApps, out: &mut Vec<Action>) {
         self.status.integrations.apps = apps;
+        self.set_streaming();
         self.push_apps(out);
         out.extend(self.drive_leash());
+    }
+
+    /// OscGoesBrrr runs here, or not any more.
+    pub fn set_ogb(&mut self, there: bool) {
+        self.status.integrations.ogb = there;
+    }
+
+    pub fn streaming(&self) -> bool {
+        self.status.integrations.streaming
+    }
+
+    /// Whether the window hides names now.
+    pub(super) fn set_streaming(&mut self) {
+        self.status.integrations.streaming = match self.integ.settings.stream {
+            StreamMode::Off => false,
+            StreamMode::Auto => self.status.integrations.apps.streaming,
+            StreamMode::On => true,
+        };
     }
 
     pub(super) fn on_app_param(&mut self, name: &str, out: &mut Vec<Action>) {

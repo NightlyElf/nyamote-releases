@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 pub mod apps;
 pub mod coyote;
 pub mod coyote2;
+pub mod haptics;
 pub mod heart_rate;
 pub mod locks;
 pub mod lovense;
@@ -41,6 +42,18 @@ pub struct IntegrationSettings {
     pub xsoverlay: XsOverlaySettings,
     pub counters: CounterSettings,
     pub adult: AdultSettings,
+    pub stream: StreamMode,
+}
+
+/// Hide people's names in the bridge window, for the ones who watch it on a stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum StreamMode {
+    #[default]
+    Off,
+    /// While OBS or another streaming program runs.
+    Auto,
+    On,
 }
 
 /// Headpat and boop counters, shown on panels that turn them on. The thrust counter is in `adult`.
@@ -601,6 +614,16 @@ impl IntegrationSettings {
 
     /// The shockers viewers may see, with the wearer's caps: OpenShock's, then PiShock's.
     pub fn exposed_shockers(&self) -> Vec<Shocker> {
+        self.shockers(false)
+    }
+
+    /// Every shocker the wearer has set up, for their own use.
+    pub fn all_shockers(&self) -> Vec<Shocker> {
+        self.shockers(true)
+    }
+
+    fn shockers(&self, all: bool) -> Vec<Shocker> {
+        let shocker = |id: String, c: &ShockerCaps, range| (all || c.exposed).then(|| shocker(id, c, range));
         let mut out = Vec::new();
         if self.openshock_on() {
             let range = (openshock::MIN_DURATION_MS, openshock::MAX_DURATION_MS, 100);
@@ -636,13 +659,10 @@ impl IntegrationSettings {
     }
 }
 
-/// One exposed shocker on the wire, its length capped to the service's `(min, max, step)`.
-fn shocker(id: String, c: &ShockerCaps, (min, max, step): (u16, u16, u16)) -> Option<Shocker> {
-    if !c.exposed {
-        return None;
-    }
+/// One shocker as on the wire, its length capped to the service's `(min, max, step)`.
+fn shocker(id: String, c: &ShockerCaps, (min, max, step): (u16, u16, u16)) -> Shocker {
     let max_duration_ms = c.max_duration_ms.clamp(min, max) / step * step;
-    Some(Shocker {
+    Shocker {
         name: if c.name.trim().is_empty() { id.clone() } else { c.name.clone() },
         id,
         shock_enabled: c.shock_enabled,
@@ -651,7 +671,7 @@ fn shocker(id: String, c: &ShockerCaps, (min, max, step): (u16, u16, u16)) -> Op
         min_duration_ms: min,
         duration_step_ms: step,
         cooldown_ms: c.cooldown_ms.min(MAX_COOLDOWN_MS),
-    })
+    }
 }
 
 /// Where a toy is reached.

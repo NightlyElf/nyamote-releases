@@ -127,6 +127,20 @@ pub enum Found {
     Gone { name: String },
     /// The VRC Shock Button app's OSC port on this PC, or `None` when it went away.
     ShockButton(Option<u16>),
+    /// OscGoesBrrr's OSCQuery service on this PC, by its port.
+    Ogb(Option<u16>),
+}
+
+fn is_ogb(instance: &str) -> bool {
+    let n = instance.to_ascii_lowercase();
+    n == "ogb" || n.starts_with("ogb-") || n.starts_with("ogb_") || n.contains("oscgoesbrrr")
+}
+
+/// The OSC port an OSCQuery service on this PC names in its `HOST_INFO`.
+pub async fn osc_port(query: u16) -> Option<u16> {
+    let url = format!("http://127.0.0.1:{query}/?HOST_INFO");
+    let info: serde_json::Value = http().get(url).send().await.ok()?.json().await.ok()?;
+    info.get("OSC_PORT")?.as_u64()?.try_into().ok().filter(|p| *p != 0)
 }
 
 /// Browse `_osc._udp` for the VRC Shock Button app, so presses can go to it straight.
@@ -153,7 +167,7 @@ pub fn browse_shock_button(daemon: &mdns_sd::ServiceDaemon, tx: mpsc::UnboundedS
     Ok(())
 }
 
-/// Browse `_oscjson._tcp` for `VRChat-Client-*` services and report them on `tx`.
+/// Browse `_oscjson._tcp` for `VRChat-Client-*` services, and OscGoesBrrr's, and report them on `tx`.
 pub fn browse(daemon: &mdns_sd::ServiceDaemon, tx: mpsc::UnboundedSender<Found>) -> Result<()> {
     let rx = daemon.browse(OSCQUERY_SERVICE).context("mDNS browse")?;
     std::thread::Builder::new().name("nyamote-mdns".into()).spawn(move || {
@@ -161,6 +175,12 @@ pub fn browse(daemon: &mdns_sd::ServiceDaemon, tx: mpsc::UnboundedSender<Found>)
             let found = match event {
                 mdns_sd::ServiceEvent::ServiceResolved(info) => {
                     let name = instance_name(info.get_fullname());
+                    if is_ogb(&name) {
+                        if tx.send(Found::Ogb(Some(info.get_port()))).is_err() {
+                            break;
+                        }
+                        continue;
+                    }
                     if !name.starts_with(VRCHAT_SERVICE_PREFIX) {
                         continue;
                     }
@@ -170,6 +190,10 @@ pub fn browse(daemon: &mdns_sd::ServiceDaemon, tx: mpsc::UnboundedSender<Found>)
                 }
                 mdns_sd::ServiceEvent::ServiceRemoved(_, fullname) => {
                     let name = instance_name(&fullname);
+                    if is_ogb(&name) {
+                        let _ = tx.send(Found::Ogb(None));
+                        continue;
+                    }
                     if !name.starts_with(VRCHAT_SERVICE_PREFIX) {
                         continue;
                     }
@@ -202,6 +226,12 @@ pub fn pick_address(addrs: &[IpAddr]) -> Option<IpAddr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oscgoesbrrr_by_name() {
+        assert!(is_ogb("OGB") && is_ogb("OGB-1A2B") && is_ogb("OscGoesBrrr"));
+        assert!(!is_ogb("VRChat-Client-OGB") && !is_ogb("Nyamote-1") && !is_ogb("ogbert"));
+    }
 
     #[test]
     fn a_chatbox_line_is_shown_at_once_and_silently() {

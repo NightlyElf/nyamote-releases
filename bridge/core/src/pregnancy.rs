@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 
+use crate::diary::{Diary, NoteKind};
 use crate::finish::{Came, Guess};
 
 pub const WEEKS: f64 = 40.0;
@@ -33,6 +34,12 @@ pub const BIRTH_MS: i64 = 10_000;
 const OVERDUE_WEEKS: f64 = 6.0;
 /// How many past pregnancies are kept.
 const MAX_PAST: usize = 50;
+/// Others the wearer got pregnant, kept at most.
+const MAX_OTHERS: usize = 60;
+/// People saved with one try. No instance holds more.
+const MAX_PEOPLE: usize = 100;
+/// Tries kept in one wait.
+const MAX_TRIES: usize = 20;
 
 /// How the wearer wants it to go.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -75,6 +82,61 @@ pub struct Plan {
     pub feel: u8,
     /// Show the other parent's name on panels.
     pub show_partner: bool,
+    /// The hours with [`Chance::Hours`], in minutes of the wearer's day. May go past midnight.
+    pub fertile_from: u16,
+    pub fertile_to: u16,
+    /// Avatars that share one pregnancy, apart from the others.
+    pub groups: Vec<Group>,
+    /// By avatar id, then socket name: the wearer's own pick of what counts.
+    pub holes: BTreeMap<String, BTreeMap<String, bool>>,
+    /// Save who was in the instance with each try, so the wearer can pick the other parent.
+    pub people: bool,
+    /// The wearer's own plug can get someone else pregnant, with this chance in percent.
+    pub sire: bool,
+    pub sire_chance: u8,
+    pub shock: ShockFeel,
+    /// Lines in the VRChat chatbox: when something happens, and the week every now and then.
+    pub chat_events: bool,
+    pub chat_week: bool,
+    /// May hold {week}, {babies} and {left}.
+    pub chat_text: String,
+    pub chat_every: u16,
+    /// Kicks and contractions in the SteamVR controllers, percent. 0: off.
+    pub feel_vr: u8,
+    /// The same, to OscGoesBrrr.
+    pub feel_ogb: u8,
+}
+
+/// Avatars with one pregnancy between them.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Group {
+    /// Made once and never used again, so a new group can't find an old one's pregnancy.
+    pub id: String,
+    pub name: String,
+    /// Avatar id and the name to show.
+    pub avatars: BTreeMap<String, String>,
+}
+
+/// Kicks, contractions and births on the wearer's own shockers. Off until they turn it on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShockFeel {
+    pub kicks: bool,
+    pub contractions: bool,
+    pub birth: bool,
+    pub how: nyamote_protocol::bridge::ShockAction,
+    /// 1–100 for the strongest; never above the shocker's own limit.
+    pub strength: u8,
+    pub ms: u16,
+    /// Ids of the shockers that may do it.
+    pub shockers: BTreeSet<String>,
+}
+
+impl Default for ShockFeel {
+    fn default() -> Self {
+        Self { kicks: false, contractions: false, birth: false, how: nyamote_protocol::bridge::ShockAction::Vibrate, strength: 20, ms: 500, shockers: BTreeSet::new() }
+    }
 }
 
 impl Default for Plan {
@@ -102,6 +164,20 @@ impl Default for Plan {
             follow: true,
             feel: 0,
             show_partner: false,
+            fertile_from: 20 * 60,
+            fertile_to: 23 * 60,
+            groups: Vec::new(),
+            holes: BTreeMap::new(),
+            people: true,
+            sire: false,
+            sire_chance: 30,
+            shock: ShockFeel::default(),
+            chat_events: false,
+            chat_week: false,
+            chat_text: "♡ Week {week}, {left} to go".into(),
+            chat_every: 10,
+            feel_vr: 0,
+            feel_ogb: 0,
         }
     }
 }
@@ -118,6 +194,12 @@ impl Plan {
         }
     }
 
+    /// Whether this minute of the day is in the wearer's fertile hours.
+    pub fn fertile_at(&self, minute: u16) -> bool {
+        let (a, b) = (self.fertile_from.min(1439), self.fertile_to.min(1439));
+        if a <= b { (a..b).contains(&minute) } else { minute >= a || minute < b }
+    }
+
     fn labor_ms(&self) -> i64 {
         i64::from(self.labor_min.clamp(1, 24 * 60)) * MIN
     }
@@ -130,6 +212,8 @@ pub enum Chance {
     /// The wearer's Nyamote cycle: 2, 12, 30 or 60 percent by how fertile they are.
     #[default]
     Cycle,
+    /// 60 percent in the hours the wearer picked, else 2.
+    Hours,
     Always,
     Never,
 }
@@ -165,9 +249,21 @@ pub struct Pregnancy {
     pub labor: Option<Labor>,
     #[serde(default)]
     pub partner: Option<String>,
+    /// Nyamote filled the other parent in; the wearer didn't confirm it yet.
+    #[serde(default)]
+    pub guessed: bool,
     /// The litter size this body is used to, when it began.
     #[serde(default = "one")]
     pub usual: u8,
+    /// Who else was in the instance when it happened, until the wearer picks one or says they don't know.
+    /// Only on this PC.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub people: Vec<String>,
+    /// How many tries it took; 0: it was started by hand.
+    #[serde(default)]
+    pub times: u8,
+    #[serde(default)]
+    pub diary: Diary,
 }
 
 fn one() -> u8 {
@@ -270,6 +366,47 @@ pub struct Wait {
     /// How much that was in all, in ml. See [`INSIDE_ML`].
     #[serde(default)]
     pub ml: f64,
+    /// Who else was there at each try.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tries: Vec<Vec<String>>,
+    /// The try that worked. Nobody is told before the wait is over.
+    #[serde(default)]
+    pub hit: Option<usize>,
+}
+
+/// Someone else, with the wearer's baby. Nothing about it ever reaches them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Other {
+    /// When it happened; also its id.
+    pub at: i64,
+    pub until: i64,
+    pub length: i64,
+    pub babies: u8,
+    pub times: u8,
+    /// The wait is over.
+    #[serde(default)]
+    pub known: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub people: Vec<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub guessed: bool,
+    /// The wearer was told that they can pick who it is.
+    #[serde(default)]
+    pub asked: bool,
+    #[serde(default)]
+    pub born: Option<i64>,
+}
+
+impl Other {
+    pub fn pregnant(&self) -> bool {
+        self.known && self.babies > 0 && self.born.is_none()
+    }
+
+    pub fn week(&self, now: i64) -> f64 {
+        ((self.born.unwrap_or(now) - self.at) as f64 / self.length.max(1) as f64 * WEEKS).max(0.0)
+    }
 }
 
 /// How much someone leaves inside each time, in ml. Nobody knows how big they are.
@@ -298,6 +435,21 @@ pub struct Past {
     pub eggs: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub partner: Option<String>,
+    /// The other parent is Nyamote's guess, never confirmed.
+    #[serde(default)]
+    pub guessed: bool,
+    /// Who else was there, while no other parent is picked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub people: Vec<String>,
+    #[serde(default)]
+    pub diary: Diary,
+}
+
+impl Past {
+    /// Without the journal and the names, for the status.
+    pub fn brief(&self) -> Self {
+        Self { people: Vec::new(), diary: Diary::default(), partner: self.partner.clone(), ..*self }
+    }
 }
 
 /// One pregnancy line: shared by every avatar, or one avatar's own.
@@ -328,9 +480,74 @@ pub struct Book {
     pub follow: Follow,
     /// Avatars whose belly we grew. VRChat saves it on each, so it is put back once theirs is over.
     pub grown: BTreeSet<String>,
+    /// The avatar worn last, so its pregnancy is at hand while VRChat is closed.
+    pub worn: String,
+    pub others: Vec<Other>,
+    /// Achievements, and when.
+    pub awards: BTreeMap<String, i64>,
 }
 
 impl Book {
+    /// Who it probably was: the only one there, or the only one there the wearer already had one with.
+    /// Earlier guesses prove nothing.
+    pub fn guess(&self, people: &[String]) -> Option<String> {
+        if let [one] = people {
+            return Some(one.clone());
+        }
+        let before = |n: &String| {
+            self.slots.values().any(|s| s.past.iter().any(|p| !p.guessed && p.partner.as_ref() == Some(n))) || self.others.iter().any(|o| !o.guessed && o.name.as_ref() == Some(n))
+        };
+        let mut known = people.iter().filter(|n| before(n));
+        known.next().filter(|_| known.next().is_none()).cloned()
+    }
+
+    /// The wearer finished in someone else.
+    pub fn sire(&mut self, plan: &Plan, people: Vec<String>, now: i64, rng: &mut impl Rng) {
+        let hit = rng.gen_range(0..100) < plan.sire_chance.min(100);
+        // The same company again while the wait goes on: most likely the same one.
+        let same = |o: &&mut Other| !o.known && (o.people == people || o.people.iter().any(|p| people.contains(p)));
+        if let Some(o) = self.others.iter_mut().rev().find(same) {
+            o.times = o.times.saturating_add(1);
+            if hit && o.babies == 0 {
+                o.babies = Slot::roll_babies(&Plan::default(), rng);
+                o.people = people;
+            }
+            return;
+        }
+        if self.others.len() >= MAX_OTHERS {
+            // Room for a new one: the oldest that is over.
+            match self.others.iter().position(|o| o.born.is_some()) {
+                Some(i) => _ = self.others.remove(i),
+                None => return,
+            }
+        }
+        let babies = if hit { Slot::roll_babies(&Plan::default(), rng) } else { 0 };
+        let mut at = now;
+        while self.others.iter().any(|o| o.at == at) {
+            at += 1;
+        }
+        self.others.push(Other { at, until: now + plan.wait_ms(), length: plan.length_ms(), babies, times: 1, known: false, people, name: None, guessed: false, asked: false, born: None });
+    }
+
+    /// Waits that are over, and births.
+    pub fn step_others(&mut self, now: i64) -> Vec<Happened> {
+        let mut out = Vec::new();
+        self.others.retain_mut(|o| {
+            if !o.known && o.until <= now {
+                o.known = true;
+                out.push(if o.babies > 0 { Happened::TheyConceived } else { Happened::TheyDidNot });
+            }
+            if o.pregnant() && now >= o.at + o.length {
+                o.born = Some(o.at + o.length);
+                if o.name.is_some() {
+                    o.people.clear();
+                }
+                out.push(Happened::TheyHad { babies: o.babies });
+            }
+            !o.known || o.babies > 0
+        });
+        out
+    }
     pub fn load(path: &std::path::Path) -> Self {
         let Ok(text) = std::fs::read_to_string(path) else { return Self::default() };
         serde_json::from_str(&text).unwrap_or_else(|e| {
@@ -368,6 +585,10 @@ pub enum Happened {
     WaterBroke,
     Born { babies: u8, eggs: bool },
     Hatched { eggs: u8 },
+    /// Someone else, from the wearer.
+    TheyConceived,
+    TheyDidNot,
+    TheyHad { babies: u8 },
 }
 
 /// What is going on besides the clock.
@@ -380,6 +601,31 @@ pub struct Now {
     pub labor_ok: bool,
     /// The belly shows and the avatar can move it.
     pub kicks_ok: bool,
+    /// The hour of the wearer's day, 0–23.
+    pub hour: u8,
+}
+
+/// How lively it is in there right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mood {
+    #[default]
+    Usual,
+    Quiet,
+    Busy,
+    /// Woken up by what the wearer is doing.
+    Awake,
+}
+
+impl Mood {
+    fn pace(self) -> f64 {
+        match self {
+            Mood::Usual => 1.0,
+            Mood::Quiet => 0.1,
+            Mood::Busy => 3.5,
+            Mood::Awake => 4.0,
+        }
+    }
 }
 
 /// The moving parts that are not worth keeping between runs.
@@ -392,9 +638,37 @@ pub struct Moves {
     /// A birth just now: the belly goes down from this size.
     pub birth: Option<(i64, u8)>,
     pub kicks: u32,
+    /// A movement that just began, until the engine takes it.
+    pub fresh: Option<u8>,
+    mood: Mood,
+    mood_until: i64,
+    awake_until: i64,
 }
 
 impl Moves {
+    /// It stays awake for a while.
+    pub fn wake(&mut self, now: i64) {
+        self.awake_until = now + 10 * MIN;
+    }
+
+    pub fn mood(&self, now: i64) -> Mood {
+        if now < self.awake_until { Mood::Awake } else { self.mood }
+    }
+
+    /// Quiet and busy spells follow each other.
+    fn sway(&mut self, now: i64, rng: &mut impl Rng) {
+        if now < self.mood_until {
+            return;
+        }
+        let (mood, mins) = match rng.gen_range(0..10) {
+            0..=4 => (Mood::Usual, 10..=40),
+            5..=7 => (Mood::Quiet, 15..=45),
+            _ => (Mood::Busy, 4..=12),
+        };
+        self.mood = mood;
+        self.mood_until = now + rng.gen_range(mins) * MIN;
+    }
+
     /// How much of the belly is left after a birth, 1 → 0. `None` when no birth is under way.
     pub fn deflating(&self, now: i64) -> Option<f64> {
         self.birth.map(|(at, _)| 1.0 - ((now - at) as f64 / BIRTH_MS as f64).clamp(0.0, 1.0))
@@ -416,6 +690,7 @@ impl Moves {
 
     pub fn play(&mut self, movement: u8, now: i64) {
         self.movement = movement;
+        self.fresh = Some(movement);
         self.until = now + if movement == 4 { CONTRACTION_MS } else { KICK_MS };
         if (1..=3).contains(&movement) {
             self.kicks += 1;
@@ -472,36 +747,49 @@ impl Slot {
             labor_week: Self::labor_week(plan, babies, rng),
             labor: None,
             partner: None,
+            guessed: false,
             usual: plan.litter.clamp(1, 8),
+            people: Vec::new(),
+            times: 0,
+            diary: Diary::new(babies, rng),
         };
         if week > 0.0 {
             p.set_week(week.min(WEEKS), now);
         }
+        p.diary.write(NoteKind::Event, "It began.", week.clamp(0.0, WEEKS), now);
         self.now = Some(p);
         Some(Happened::Conceived { babies, eggs: plan.eggs })
     }
 
-    /// Someone finished inside. The result is decided now and shown later.
-    pub fn try_now(&mut self, plan: &Plan, fertile: u8, now: i64, rng: &mut impl Rng) -> Option<Happened> {
+    /// Someone finished inside, with `people` around. The result is decided now and shown later.
+    pub fn try_now(&mut self, plan: &Plan, fertile: u8, mut people: Vec<String>, now: i64, rng: &mut impl Rng) -> Option<Happened> {
         if self.now.is_some() {
             return None;
         }
         let chance = match plan.chance {
             Chance::Always => 100,
             Chance::Never => return None,
-            Chance::Cycle => CHANCES[usize::from(fertile.min(3))],
+            Chance::Cycle | Chance::Hours => CHANCES[usize::from(fertile.min(3))],
         };
         let hit = rng.gen_range(0..100) < chance;
+        people.truncate(MAX_PEOPLE);
         if let Some(w) = &mut self.wait {
             w.times = w.times.saturating_add(1);
             // Another try in the same wait can still work, and does not make it longer.
             if hit && w.babies == 0 {
                 w.babies = Self::roll_babies(plan, rng);
+                if w.tries.len() >= MAX_TRIES {
+                    w.tries.pop();
+                }
+                w.hit = Some(w.tries.len());
+            }
+            if w.tries.len() < MAX_TRIES {
+                w.tries.push(people);
             }
             return None;
         }
         let babies = if hit { Self::roll_babies(plan, rng) } else { 0 };
-        self.wait = Some(Wait { since: now, until: now + plan.wait_ms(), babies, times: 1, ml: 0.0 });
+        self.wait = Some(Wait { since: now, until: now + plan.wait_ms(), babies, times: 1, ml: 0.0, tries: vec![people], hit: hit.then_some(0) });
         Some(Happened::Waiting)
     }
 
@@ -518,6 +806,12 @@ impl Slot {
         if let Some(p) = &mut self.now {
             // It began with the try, not with finding out.
             p.began = w.since;
+            p.times = w.times;
+            p.people = w.hit.and_then(|i| w.tries.into_iter().nth(i)).unwrap_or_default();
+            if let Some(n) = p.diary.notes.first_mut() {
+                n.at = w.since;
+            }
+            p.diary.write(NoteKind::Event, "Found out!", p.week(now), now);
         }
         done
     }
@@ -550,18 +844,27 @@ impl Slot {
         self.wait = None;
     }
 
-    pub fn begin_labor(&mut self, plan: &Plan, rng: &mut impl Rng) -> Option<Happened> {
+    pub fn begin_labor(&mut self, plan: &Plan, now: i64, rng: &mut impl Rng) -> Option<Happened> {
         let p = self.now.as_mut()?;
         if p.labor.is_some() {
             return None;
         }
         let water_first = !p.eggs && rng.gen_range(0..100) < 15;
         p.labor = Some(Labor { done: 0, length: plan.labor_ms(), water_first });
+        let week = p.week(now);
+        p.diary.write(NoteKind::Event, if water_first { "The water broke." } else { "Labor started." }, week, now);
         Some(if water_first { Happened::WaterBroke } else { Happened::LaborBegan })
     }
 
     pub fn give_birth(&mut self, plan: &Plan, moves: &mut Moves, now: i64) -> Option<Happened> {
-        let p = self.now.take()?;
+        let mut p = self.now.take()?;
+        let text = match (p.babies, p.eggs) {
+            (1, true) => "One egg is laid.".to_owned(),
+            (n, true) => format!("{n} eggs are laid."),
+            (1, _) => "Born!".into(),
+            (n, _) => format!("{n} babies are born!"),
+        };
+        p.diary.write(NoteKind::Event, &text, p.week(now), now);
         moves.birth = Some((now, (p.stage(now) * 100.0) as u8));
         moves.movement = 0;
         self.past.push(Past {
@@ -570,7 +873,11 @@ impl Slot {
             babies: p.babies,
             week10: (p.week(now) * 10.0) as u16,
             eggs: p.eggs,
+            // Once one is picked, the others have no reason to be here.
+            people: if p.partner.is_some() { Vec::new() } else { p.people },
             partner: p.partner,
+            guessed: p.guessed,
+            diary: p.diary,
         });
         let extra = self.past.len().saturating_sub(MAX_PAST);
         self.past.drain(..extra);
@@ -583,6 +890,11 @@ impl Slot {
     pub fn hatch(&mut self, now: i64, all: bool) -> Vec<Happened> {
         let (done, warm): (Vec<_>, Vec<_>) = std::mem::take(&mut self.clutches).into_iter().partition(|c| all || c.hatch <= now);
         self.clutches = warm;
+        for c in &done {
+            if let Some(p) = self.past.iter_mut().find(|p| p.born == c.laid) {
+                p.diary.write(NoteKind::Event, "Hatched!", f64::from(p.week10) / 10.0, now);
+            }
+        }
         done.into_iter().map(|c| Happened::Hatched { eggs: c.eggs }).collect()
     }
 
@@ -608,6 +920,7 @@ impl Slot {
         }
         let Some(p) = &mut self.now else { return out };
         if p.paused.is_none() && n.labor_ok {
+            let week = p.week(n.ms);
             if let Some(l) = &mut p.labor {
                 let before = l.phase(p.eggs);
                 l.done += n.dt;
@@ -617,6 +930,7 @@ impl Slot {
                 }
                 if before == EARLY && l.phase(p.eggs) == WATER {
                     out.push(Happened::WaterBroke);
+                    p.diary.write(NoteKind::Event, "The water broke.", week, n.ms);
                 }
                 if n.kicks_ok && moves.movement == 0 && n.ms >= moves.next_contraction {
                     moves.play(4, n.ms);
@@ -627,19 +941,31 @@ impl Slot {
             // Due: some minutes later, so never while an avatar loads.
             let due = p.labor_week.is_some_and(|w| p.week(n.ms) >= w);
             if due && rng.gen_bool((n.dt as f64 / (3 * MIN) as f64).clamp(0.0, 1.0)) {
-                out.extend(self.begin_labor(plan, rng));
+                out.extend(self.begin_labor(plan, n.ms, rng));
                 moves.next_contraction = n.ms;
                 return out;
             }
         }
         let week = p.week(n.ms);
+        if p.paused.is_none() {
+            p.diary.moment(week, p.eggs, n.ms, rng);
+        }
+        moves.sway(n.ms, rng);
         if n.kicks_ok && p.labor.is_none() && moves.movement == 0 && week >= KICKS_FROM {
+            p.diary.meet(p.babies, rng);
             // From one every four minutes or so to one a minute; more babies, more kicks.
             let t = ((week - KICKS_FROM) / (WEEKS - KICKS_FROM)).clamp(0.0, 1.0);
-            let every = (240.0 - 180.0 * t) / (1.0 + 0.35 * f64::from(p.babies.saturating_sub(1)));
-            if rng.gen_bool((n.dt as f64 / 1000.0 / every).clamp(0.0, 1.0)) {
-                let strongest = if week >= BIG_FROM { 3 } else if week >= STRONG_FROM { 2 } else { 1 };
-                moves.play(rng.gen_range(1..=strongest), n.ms);
+            let all = f64::from(p.babies.max(1));
+            let every = (240.0 - 180.0 * t) * all / (1.0 + 0.35 * (all - 1.0)) / moves.mood(n.ms).pace();
+            let strongest = if week >= BIG_FROM { 3 } else if week >= STRONG_FROM { 2 } else { 1 };
+            for i in 0..p.diary.natures.len() {
+                let nature = p.diary.natures[i];
+                if rng.gen_bool((n.dt as f64 / 1000.0 / every * nature.pace(n.hour)).clamp(0.0, 1.0)) {
+                    let strength = nature.strength(strongest, rng);
+                    moves.play(strength, n.ms);
+                    p.diary.kicked(i, strength, week, n.ms);
+                    break;
+                }
             }
         }
         out
@@ -667,7 +993,7 @@ mod tests {
     }
 
     fn at(ms: i64, dt: i64) -> Now {
-        Now { ms, dt, labor_ok: true, kicks_ok: true }
+        Now { ms, dt, labor_ok: true, kicks_ok: true, hour: 12 }
     }
 
     #[test]
@@ -710,17 +1036,17 @@ mod tests {
     fn a_try_waits_and_the_result_stands() {
         let (mut s, mut r) = (Slot::default(), rng());
         let p = Plan { chance: Chance::Always, ..plan() };
-        assert_eq!(s.try_now(&p, 0, 0, &mut r), Some(Happened::Waiting));
+        assert_eq!(s.try_now(&p, 0, Vec::new(), 0, &mut r), Some(Happened::Waiting));
         assert_eq!(s.wait.as_ref().unwrap().until, 2 * HOUR, "a twentieth of 40 hours");
         assert!(s.step(&p, &mut Moves::default(), at(HOUR, 500), &mut r).is_empty());
         let out = s.step(&p, &mut Moves::default(), at(2 * HOUR, 500), &mut r);
         assert!(matches!(out[..], [Happened::Conceived { .. }]));
         assert_eq!(s.now.as_ref().unwrap().week(2 * HOUR), 2.0, "it began with the try");
-        assert!(s.try_now(&p, 3, 3 * HOUR, &mut r).is_none(), "already pregnant");
+        assert!(s.try_now(&p, 3, Vec::new(), 3 * HOUR, &mut r).is_none(), "already pregnant");
 
         let mut s = Slot::default();
-        assert!(s.try_now(&Plan { chance: Chance::Never, ..plan() }, 3, 0, &mut r).is_none());
-        s.try_now(&p, 3, 0, &mut r);
+        assert!(s.try_now(&Plan { chance: Chance::Never, ..plan() }, 3, Vec::new(), 0, &mut r).is_none());
+        s.try_now(&p, 3, Vec::new(), 0, &mut r);
         assert!(s.reveal(&p, true, 1, &mut r).is_none() && s.now.is_none() && s.wait.is_none(), "protected");
     }
 
@@ -731,7 +1057,7 @@ mod tests {
             (0..4000)
                 .filter(|_| {
                     let mut s = Slot::default();
-                    s.try_now(&plan(), level, 0, &mut r);
+                    s.try_now(&plan(), level, Vec::new(), 0, &mut r);
                     s.wait.unwrap().babies > 0
                 })
                 .count() as f64
@@ -794,7 +1120,7 @@ mod tests {
             let out = s.step(&plan(), &mut m, Now { labor_ok: false, ..at(i * 500, 500) }, &mut r);
             assert!(out.is_empty());
         }
-        s.begin_labor(&plan(), &mut r);
+        s.begin_labor(&plan(), 0, &mut r);
         s.step(&plan(), &mut m, Now { labor_ok: false, ..at(HOUR, HOUR) }, &mut r);
         assert_eq!(s.now.as_ref().unwrap().labor.as_ref().unwrap().done, 0);
     }
@@ -816,7 +1142,116 @@ mod tests {
         assert_eq!(strongest(26.0).0, 2);
         let (top, kicks) = strongest(36.0);
         assert_eq!(top, 3);
-        assert!((150..500).contains(&kicks), "{kicks} in 5.5 hours");
+        assert!((80..900).contains(&kicks), "{kicks} in 5.5 hours");
+    }
+
+    #[test]
+    fn it_stays_awake_for_a_while() {
+        let mut m = Moves::default();
+        m.wake(0);
+        assert_eq!((m.mood(9 * MIN), m.mood(11 * MIN)), (Mood::Awake, Mood::Usual));
+        // Over a day, it is quiet for a while and busy for a while.
+        let (mut r, mut seen) = (rng(), BTreeSet::new());
+        for i in 0..24 * 60 {
+            m.sway((20 + i) * MIN, &mut r);
+            seen.insert(m.mood((20 + i) * MIN) as u8);
+        }
+        assert_eq!(seen.len(), 3);
+    }
+
+    #[test]
+    fn fertile_hours_may_go_past_midnight() {
+        let p = |a: u16, b: u16| Plan { fertile_from: a * 60, fertile_to: b * 60, ..plan() };
+        assert!(p(20, 23).fertile_at(20 * 60) && !p(20, 23).fertile_at(23 * 60) && !p(20, 23).fertile_at(0));
+        assert!(p(22, 3).fertile_at(23 * 60) && p(22, 3).fertile_at(60) && !p(22, 3).fertile_at(12 * 60));
+    }
+
+    #[test]
+    fn who_was_there_is_told_only_after_the_wait() {
+        let who = |n: &[&str]| n.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let (mut s, mut r) = (Slot::default(), rng());
+        let sure = Plan { chance: Chance::Always, ..plan() };
+        // One that didn't work, then one that did.
+        s.wait = Some(Wait { since: 0, until: HOUR, babies: 0, times: 1, ml: 0.0, tries: vec![who(&["Ash"])], hit: None });
+        s.try_now(&sure, 0, who(&["Luna", "Mo"]), 5, &mut r);
+        s.try_now(&sure, 0, who(&["Zed"]), 6, &mut r);
+        assert_eq!(s.wait.as_ref().unwrap().hit, Some(1));
+        s.reveal(&sure, false, HOUR, &mut r);
+        let p = s.now.as_ref().unwrap();
+        assert_eq!((p.people.clone(), p.times), (who(&["Luna", "Mo"]), 3));
+        // Kept with the birth while nobody is picked, and gone once someone is.
+        s.give_birth(&sure, &mut Moves::default(), 2 * HOUR);
+        assert_eq!(s.past[0].people.len(), 2);
+        let mut b = Book::default();
+        assert_eq!(b.guess(&who(&["Luna"])).as_deref(), Some("Luna"));
+        assert_eq!(b.guess(&s.past[0].people), None);
+        s.past[0].partner = Some("Mo".into());
+        b.slots.insert(String::new(), s.clone());
+        assert_eq!(b.guess(&who(&["Luna", "Mo"])).as_deref(), Some("Mo"), "they had one before");
+        b.slots.get_mut("").unwrap().past[0].guessed = true;
+        assert_eq!(b.guess(&who(&["Luna", "Mo"])), None, "a guess is no proof");
+        s.start(&sure, 0.0, Some(1), 0, &mut r);
+        let p = s.now.as_mut().unwrap();
+        (p.people, p.partner, p.guessed) = (who(&["Luna", "Mo"]), Some("Luna".into()), true);
+        s.give_birth(&sure, &mut Moves::default(), 1);
+        assert!(s.past[1].people.is_empty() && s.past[1].guessed);
+        // Nothing of a try that didn't work stays.
+        s.wait = Some(Wait { since: 0, until: 1, babies: 0, times: 1, ml: 0.0, tries: vec![who(&["Ash"])], hit: None });
+        assert_eq!(s.reveal(&sure, false, 2, &mut r), Some(Happened::NotThisTime));
+        assert!(!serde_json::to_string(&s).unwrap().contains("Ash"));
+    }
+
+    #[test]
+    fn someone_else_carries_one() {
+        let who = |n: &str| vec![n.to_owned()];
+        let (mut b, mut r) = (Book::default(), rng());
+        let sure = Plan { sire_chance: 100, ..plan() };
+        b.sire(&sure, who("Luna"), 0, &mut r);
+        b.sire(&sure, who("Luna"), MIN, &mut r);
+        b.sire(&Plan { sire_chance: 0, ..plan() }, who("Mo"), MIN, &mut r);
+        assert_eq!(b.others.iter().map(|o| o.times).collect::<Vec<_>>(), [2, 1]);
+        assert!(b.step_others(HOUR).is_empty() && !b.others[0].pregnant());
+        assert_eq!(b.step_others(3 * HOUR), [Happened::TheyConceived, Happened::TheyDidNot]);
+        assert_eq!(b.others.len(), 1, "the one that didn't take is gone");
+        assert_eq!(b.others[0].week(20 * HOUR), 20.0);
+        (b.others[0].name, b.others[0].guessed) = (Some("Luna".into()), true);
+        assert_eq!(b.guess(&who("Luna")).as_deref(), Some("Luna"));
+        assert_eq!(b.guess(&["Luna".to_owned(), "Mo".into()]), None, "a guess is no proof");
+        assert!(matches!(b.step_others(41 * HOUR)[..], [Happened::TheyHad { .. }]));
+        assert!(b.others[0].people.is_empty(), "the list goes with the birth");
+        assert_eq!(b.others[0].born, Some(40 * HOUR));
+        assert!(b.step_others(42 * HOUR).is_empty());
+    }
+
+    #[test]
+    fn achievements_come_once() {
+        let (mut b, mut r) = (Book::default(), rng());
+        assert!(crate::diary::award(&mut b, 1).is_empty());
+        let s = b.slots.entry(String::new()).or_default();
+        s.start(&Plan { eggs: true, ..plan() }, 41.0, Some(6), 0, &mut r);
+        s.give_birth(&plan(), &mut Moves::default(), 5);
+        assert_eq!(crate::diary::award(&mut b, 6), ["begun", "clutch"]);
+        assert!(crate::diary::award(&mut b, 7).is_empty());
+        b.slots.get_mut("").unwrap().hatch(8, true);
+        assert_eq!(crate::diary::award(&mut b, 9), ["hatched"]);
+        assert_eq!(b.awards["begun"], 6);
+    }
+
+    #[test]
+    fn scans_fit_the_week() {
+        let (mut s, mut r) = (Slot::default(), rng());
+        s.start(&plan(), 0.0, Some(2), 0, &mut r);
+        let p = s.now.as_mut().unwrap();
+        let mut d = std::mem::take(&mut p.diary);
+        assert_eq!(d.scan(p, 5 * HOUR), None);
+        let a = d.scan(p, 9 * HOUR).unwrap();
+        let b = d.scan(p, 30 * HOUR).unwrap();
+        assert_eq!(a.babies.len(), 2);
+        for i in 0..2 {
+            assert!((150..=180).contains(&a.babies[i].bpm) && a.babies[i].bpm > b.babies[i].bpm);
+            assert!(a.babies[i].mm < 40.0 && (350.0..450.0).contains(&b.babies[i].mm));
+        }
+        assert_eq!(d.scans.len(), 2);
     }
 
     #[test]

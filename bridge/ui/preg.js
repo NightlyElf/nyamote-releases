@@ -1,4 +1,4 @@
-// The Pregnancy page: where it is now, with a picture, and the past ones. The pictures are Nyamote's own, in two
+// The Pregnancy page: where it is now, with a picture (pregbook.js has the rest). The pictures are Nyamote's own, in two
 // styles: womb/anime (the same as on the panels' womb card, web/src/lib/components/PregArt.svelte) and womb/cut.
 // Loaded before app.js; everything it uses from there is only touched once the window runs.
 'use strict';
@@ -180,7 +180,7 @@ const pregPage = (() => {
   const STAGES = [4, 8, 16, 24, 32, 40];
 
   // --- the page -------------------------------------------------------------
-  let artKey = '', stagesKey = '', pastKey = '';
+  let artKey = '', stagesKey = '', sumsKey = '';
 
   function facts(p, v, view, now) {
     const week = weekOf(p), lines = [];
@@ -193,14 +193,16 @@ const pregPage = (() => {
       if (size) add(p.children > 1 ? 'Size of each' : 'Size', size);
       if (week >= 16 && (p.kicks || (p.source && p.source !== 'avatar'))) add('Kicks this session', p.kicks ? num.format(p.kicks) : 'Quiet so far');
       if (p.extra) add('Extra belly', `+${p.extra}%`);
-      if (v.partner) add('Other parent', v.partner);
+      if (v.partner) add('Other parent', pregBook.who(v.partner) + (v.guessed ? ' (a guess)' : ''));
+      else if (v.unnamed) add('Other parent', 'Not picked yet');
     } else if (view === 'waiting') {
       add('The answer', p.wait_until > now ? `In ${long(p.wait_until - now)}` : 'Soon');
       // 36 to 128 ml each time. Another app doesn't tell how often.
       if (v.times) add('Fluid inside', `About ${volume(real(v.ml, true))} (${count(v.times, 'time', 'times')})`);
     }
     if (p.clutch) add('Eggs keeping warm', p.hatch_at == null ? String(p.clutch) : `${p.clutch}, ${p.hatch_at > now ? `hatching in ${long(p.hatch_at - now)}` : 'hatching any moment'}`);
-    if (p.fertile != null && view !== 'pregnant') add('Fertility', FERTILITY[p.fertile] ?? '-');
+    if (p.fertile != null && view !== 'pregnant') add('Fertility', `${FERTILITY[p.fertile] ?? '-'}${v.fertile_hour ? ', your fertile hours' : ''}`);
+    if (v.others) add('Carrying yours', String(v.others));
     if (p.hidden) add('Belly', 'Hidden in VRChat');
     return lines;
   }
@@ -256,17 +258,16 @@ const pregPage = (() => {
         art('growing', { week: w, eggs, count: eggs ? p?.children || 3 : 1, sample: true }), el('b', {}, `Week ${w}`), el('span', { class: 'hint' }, w === at ? 'Now' : third(w)))));
     }
 
-    const past = v.past ?? [], pk = JSON.stringify([past, v.births, v.babies, v.eggs]);
-    if (pk === pastKey) return;
-    pastKey = pk;
-    const box = (title, n) => el('section', { class: 'card pad' }, el('span', { class: 'hint' }, title), el('b', {}, num.format(n ?? 0)));
-    $('preg-sums').replaceChildren(box('Births', v.births), box('Babies born', v.babies), box('Eggs laid', v.eggs));
-    statsTable('preg-past', ['Born', 'Number', 'Week', 'Lasted', 'Other parent'],
-      past.map((x) => [when(x.born / 1000), x.eggs ? count(x.babies, 'egg', 'eggs') : count(x.babies, 'baby', 'babies'), String(Math.floor(x.week10 / 10)), long((x.born - x.began) / 1000), x.partner ?? '-']),
-      'Births that Nyamote runs show up here.');
+    const sums = JSON.stringify([v.births, v.babies, v.eggs]);
+    if (sums !== sumsKey) {
+      sumsKey = sums;
+      const box = (title, n) => el('section', { class: 'card pad' }, el('span', { class: 'hint' }, title), el('b', {}, num.format(n ?? 0)));
+      $('preg-sums').replaceChildren(box('Births', v.births), box('Babies born', v.babies), box('Eggs laid', v.eggs));
+    }
+    pregBook.render();
   }
 
   // The times left go on between status updates.
   setInterval(() => { if (!$('tab-preg').hidden) render(); }, 5000);
-  return { render, art, volume, real };
+  return { render, art, pick, volume, real, long, weekOf, third, toGo };
 })();

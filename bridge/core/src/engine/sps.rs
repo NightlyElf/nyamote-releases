@@ -88,7 +88,7 @@ fn clock(secs: u64) -> String {
 }
 
 /// The wearer's line with the numbers filled in.
-fn chat_line(text: &str, vals: &[(&str, String)]) -> String {
+pub(super) fn chat_line(text: &str, vals: &[(&str, String)]) -> String {
     let mut out = text.to_owned();
     for (k, v) in vals {
         out = out.replace(&format!("{{{k}}}"), v);
@@ -163,7 +163,8 @@ impl Engine {
             if self.sps.book.now.is_some() {
                 self.sps_close(&mut out);
             }
-            self.sps_chat(&mut out, now, None);
+            let line = self.preg_line(now);
+            self.sps_chat(&mut out, now, line);
             self.sps_send(&mut out, now, None);
             let quiet = SpsLive { rev: self.sps.live.rev, ..SpsLive::default() };
             let new = self.sps.live != quiet;
@@ -220,7 +221,7 @@ impl Engine {
 
         let stats = (self.sharing && cfg.show.any()).then(|| self.sps_stats(now));
         self.sps_send(&mut out, now, stats);
-        let line = self.sps_line(now);
+        let line = self.preg_line(now).or_else(|| self.sps_line(now));
         self.sps_chat(&mut out, now, line);
         (out, new)
     }
@@ -243,7 +244,7 @@ impl Engine {
     }
 
     /// Some avatars send their contacts only after this is on.
-    fn sps_wake(&mut self, out: &mut Vec<Action>) {
+    pub(super) fn sps_wake(&mut self, out: &mut Vec<Action>) {
         let Some(a) = self.avatar.as_mut() else { return };
         for flag in ["OGB_ENABLED", "OGB/Enabled"] {
             let off = a.params.get(flag).is_some_and(|p| p.access.writable() && p.kind == ParamKind::Bool)

@@ -24,6 +24,7 @@ mod height;
 mod integ;
 mod leash;
 mod preg;
+mod pregmore;
 mod record;
 mod sps;
 
@@ -34,6 +35,7 @@ pub(crate) use counters::Strokes;
 pub use sps::SpsLive;
 pub use integ::LiveIntegrations;
 pub use preg::{PregCmd, PregView};
+pub use pregmore::PregBook;
 
 /// Safety triggers shown when the wearer named none on the dashboard.
 pub const DEFAULT_SAFETY_LOCKS: usize = 4;
@@ -55,6 +57,10 @@ pub enum Action {
     Shock { shocker: String, action: ShockAction, intensity: u8, duration_ms: u16 },
     /// A toy function level 0..1, already capped.
     Toy { toy: String, function: u8, level: f32 },
+    /// How strong the SteamVR controllers buzz, 0..1.
+    Haptic(f32),
+    /// The same for OscGoesBrrr, as `Nyamote/Belly`.
+    Ogb(f32),
     /// Press the VRC Shock Button (already checked): `_ShockButton_Pressed` true, then false.
     PressShockButton,
     /// A command for the Coyote e-stim box, already checked and capped.
@@ -437,6 +443,9 @@ impl Engine {
     }
 
     pub fn set_vrchat(&mut self, vrc: Vrc) {
+        if vrc == Vrc::NotFound {
+            self.preg_vrc_safe(false);
+        }
         self.status.vrchat = vrc;
     }
 
@@ -822,6 +831,7 @@ impl Engine {
     /// it again by itself, it only tells the wearer.
     pub fn on_vrchat_safe_mode(&mut self, on: bool) -> Vec<Action> {
         let mut out = Vec::new();
+        self.preg_vrc_safe(on);
         if on {
             self.preg_panic(&mut out);
             if self.sharing {

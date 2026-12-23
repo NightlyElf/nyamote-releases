@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="fonts/fonts.css">
   <link rel="stylesheet" href="style.css">
   <script src="preg.js" defer></script>
+  <script src="pregbook.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -291,6 +292,8 @@
           <h1>Pregnancy</h1>
           <p>Panels only show it with the Womb card on, and always in the anime style.</p>
         </header>
+        <div id="preg-views" class="filters" role="group" aria-label="Show"></div>
+        <div id="preg-now" class="stack-page">
         <div class="grid2">
           <section class="card pad">
             <div id="preg-art"></div>
@@ -298,6 +301,7 @@
             <progress id="preg-bar" max="100" value="0" aria-label="Progress" hidden></progress>
             <ol id="preg-steps" class="preg-steps" hidden></ol>
             <span id="preg-sub" class="hint"></span>
+            <span id="preg-mood" class="hint"></span>
             <span id="preg-away" class="hint" hidden>It goes on, but this avatar doesn't have the pregnancy system, or VRChat isn't running.</span>
           </section>
           <section class="card pad">
@@ -308,9 +312,12 @@
             <div id="preg-facts"></div>
           </section>
         </div>
-        <section class="card pad"><div class="ch">How it grows</div><div id="preg-stages" class="preg-stages"></div></section>
-        <div id="preg-sums" class="stat-cards"></div>
-        <section class="card pad"><div class="ch">Past pregnancies <span class="hint">The last 20, kept on this PC</span></div><div id="preg-past" class="stat-table"></div></section>
+        </div>
+        <div id="preg-more" class="stack-page"></div>
+        <div id="preg-later" class="stack-page">
+          <section class="card pad"><div class="ch">How it grows</div><div id="preg-stages" class="preg-stages"></div></section>
+          <div id="preg-sums" class="stat-cards"></div>
+        </div>
       </section>
 
       <section id="tab-help" class="view wide" hidden>
@@ -408,6 +415,11 @@
             <div class="row"><span class="dim">OSCQuery</span><span id="set-query" class="mono">-</span></div>
             <div class="row"><span class="dim">Service</span><span id="set-service" class="mono">-</span></div>
             <div class="row"><span></span><button id="refetch">Read avatar</button></div>
+          </div>
+          <div class="card rows">
+            <div class="card-h">Streaming</div>
+            <div class="row"><span>Hide names<span class="hint">People's names and your own notes are hidden in this window, so your stream doesn't show them.</span></span>
+              <select id="stream-mode" aria-label="Hide names"><option value="off">Never</option><option value="auto">While OBS runs</option><option value="on">Always</option></select></div>
           </div>
           <div class="card rows">
             <div class="card-h">Startup</div>

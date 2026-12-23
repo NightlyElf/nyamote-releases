@@ -5,6 +5,7 @@
 
 pub mod console;
 pub mod depth;
+pub mod diary;
 pub mod engine;
 pub mod finish;
 pub mod integrations;

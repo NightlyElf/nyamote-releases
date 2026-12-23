@@ -88,6 +88,30 @@ pub fn launch_path() -> std::io::Result<PathBuf> {
     std::env::current_exe()
 }
 
+/// Write a PNG the window drew, given as base64, under a name nothing has yet.
+pub fn save_png(dir: &std::path::Path, name: &str, base64: &str) -> std::io::Result<PathBuf> {
+    use base64::Engine as _;
+    use std::io::{Error, ErrorKind, Write};
+    const MOST: usize = 20 << 20;
+    if base64.len() > MOST {
+        return Err(Error::new(ErrorKind::InvalidData, "too big"));
+    }
+    let bytes = base64::engine::general_purpose::STANDARD.decode(base64).map_err(|e| Error::new(ErrorKind::InvalidData, e))?;
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err(Error::new(ErrorKind::InvalidData, "not a picture"));
+    }
+    std::fs::create_dir_all(dir)?;
+    for n in 1..10_000 {
+        let path = dir.join(format!("{name}-{n}.png"));
+        match std::fs::File::create_new(&path) {
+            Ok(mut f) => return f.write_all(&bytes).map(|()| path),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(ErrorKind::AlreadyExists.into())
+}
+
 /// Open a web address in the default browser. Callers pass only fixed or checked addresses.
 pub fn open_url(url: &str) -> std::io::Result<()> {
     #[cfg(windows)]
@@ -136,5 +160,16 @@ mod tests {
         let libs = steam_libraries(home);
         assert!(libs.iter().map(|l| proton_vrchat_dir(l)).any(|d| d.is_dir()));
         assert!(proton_vrchat_dir(&lib).ends_with("drive_c/users/steamuser/AppData/LocalLow/VRChat/VRChat"));
+    }
+
+    #[test]
+    fn cards_get_a_name_of_their_own() {
+        use base64::Engine as _;
+        let dir = tempfile::tempdir().unwrap();
+        let png = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nxyz");
+        let a = save_png(&dir.path().join("Nyamote"), "card", &png).unwrap();
+        let b = save_png(&dir.path().join("Nyamote"), "card", &png).unwrap();
+        assert!(a != b && a.exists() && b.exists());
+        assert!(save_png(dir.path(), "card", "aGk=").is_err() && save_png(dir.path(), "card", "%").is_err());
     }
 }

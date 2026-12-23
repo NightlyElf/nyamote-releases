@@ -112,7 +112,7 @@ function kickButtons(v, block) {
   return [
     el('button', { class: 'small', onclick: () => invoke('kick', { viewer: v.id, block: false }) }, 'Kick'),
     block && el('button', { class: 'small danger', onclick: async () => {
-      if (await ask(`${v.name} can't join your panels again until you unblock them on the dashboard.`, { title: `Block ${v.name}?`, ok: 'Block', danger: true })) {
+      if (await ask(`${pregBook.who(v.name)} can't join your panels again until you unblock them on the dashboard.`, { title: `Block ${pregBook.who(v.name)}?`, ok: 'Block', danger: true })) {
         invoke('kick', { viewer: v.id, block: true });
       }
     } }, 'Block'),
@@ -127,7 +127,7 @@ function render() {
   $('tabs').hidden = !paired;
   $('share').hidden = !paired;
   $('side-user-name').hidden = !paired || !s.user;
-  $('side-user-name').textContent = s.user || '-';
+  $('side-user-name').textContent = pregBook.who(s.user || '-');
 
   if (s.link === 'connected') setStat('pill', 'ok', 'Online');
   else if (s.link === 'connecting') setStat('pill', 'warn', 'Connecting');
@@ -187,6 +187,14 @@ function render() {
     el('span', { class: 'grow' }, el('b', {}, 'Did they finish inside?'), ' No answer doesn\'t count.'),
     el('button', { class: 'small primary', onclick: () => preg({ do: 'came', yes: true }) }, 'Yes'),
     el('button', { class: 'small', onclick: () => preg({ do: 'came', yes: false }) }, 'No'));
+  const parent = s.integrations?.preg?.unnamed && el('div', { class: 'card join' },
+    el('span', { class: 'grow' }, el('b', {}, 'Who is the other parent?'), ' The names of who was there wait on this PC until you answer.'),
+    el('button', { class: 'small primary', onclick: () => $('preg-tab').click() }, 'Choose'),
+    el('button', { class: 'small', onclick: () => preg({ do: 'forget' }) }, 'I don\'t know'));
+  const mine = s.integrations?.preg?.asking_mine && el('div', { class: 'card join' },
+    el('span', { class: 'grow' }, el('b', {}, 'Did you finish inside someone?'), ' No answer doesn\'t count.'),
+    el('button', { class: 'small primary', onclick: () => preg({ do: 'came', yes: true, mine: true }) }, 'Yes'),
+    el('button', { class: 'small', onclick: () => preg({ do: 'came', yes: false, mine: true }) }, 'No'));
   const hears = s.integrations?.speech?.state?.is === 'listening' && el('div', { class: 'card join' },
     el('span', { class: 'grow' }, el('b', {}, 'Speech test is listening'), ' Only on this PC, and only while someone is in.'),
     el('button', { class: 'small', onclick: () => saveInteg((n) => { n.adult.pregnancy.speech.enabled = false; }) }, 'Turn off'));
@@ -195,8 +203,8 @@ function render() {
     el('span', { class: 'grow' }, el('b', {}, 'Listening for Bigger and Smaller'),
       ` ${crowd ? (integ?.height.mic ? 'Your microphone and everyone you hear in VRChat.' : 'Everyone you hear in VRChat.') : 'Your microphone.'} Only on this PC.`),
     el('button', { class: 'small', onclick: () => saveInteg((n) => { if (crowd) n.height.others = false; else n.height.voice = false; }) }, crowd ? 'Stop listening to others' : 'Turn off'));
-  $('asks').replaceChildren(...[came, hears, sizes].filter(Boolean), ...s.asks.map((a) => el('div', { class: 'card join' },
-    el('span', { class: 'grow' }, el('b', {}, a.name), ` wants to join ${a.panel}`),
+  $('asks').replaceChildren(...[came, mine, parent, hears, sizes].filter(Boolean), ...s.asks.map((a) => el('div', { class: 'card join' },
+    el('span', { class: 'grow' }, el('b', {}, pregBook.who(a.name)), ` wants to join ${a.panel}`),
     el('button', { class: 'small primary', onclick: () => invoke('answer_ask', { viewer: a.viewer, admit: true }) }, 'Let in'),
     el('button', { class: 'small', onclick: () => invoke('answer_ask', { viewer: a.viewer, admit: false }) }, 'No'))));
 
@@ -222,13 +230,13 @@ function render() {
   $('home-viewer-n').textContent = n ? `· ${n}` : '';
   $('home-viewers-empty').hidden = n > 0;
   $('home-viewers').replaceChildren(...s.viewers.slice(0, 5).map((v) => el('li', {},
-    el('span', { class: 'grow' }, el('b', {}, v.name), el('span', { class: 'hint' }, v.panel)),
+    el('span', { class: 'grow' }, el('b', {}, pregBook.who(v.name)), el('span', { class: 'hint' }, v.panel)),
     ...kickButtons(v, false))));
   $('viewers-n').textContent = n ? `· ${n}` : '';
   $('viewers-empty').hidden = n > 0;
   $('viewers-head').hidden = n === 0;
   $('viewers').replaceChildren(...s.viewers.map((v) => el('li', { class: 'vrow' },
-    el('b', { class: 'ellipsis' }, v.name),
+    el('b', { class: 'ellipsis' }, pregBook.who(v.name)),
     el('span', { class: 'dim ellipsis' }, v.panel),
     el('span', { class: 'dim mono' }, hm(viewerSeen.get(v.id))),
     el('span', { class: 'acts' }, ...kickButtons(v, true)))));
@@ -237,7 +245,8 @@ function render() {
   count.textContent = String(n);
 
   // settings
-  $('set-user').textContent = s.user || '-';
+  $('set-user').textContent = pregBook.who(s.user || '-');
+  $('stream-mode').value = integ?.stream ?? 'off';
   $('set-device').textContent = s.device || '-';
   $('set-server').textContent = host(s.server_url);
 
@@ -323,6 +332,7 @@ $('share').addEventListener('click', () => invoke('set_sharing', { on: !status.s
 $('safe').addEventListener('change', (e) => invoke('set_safe_mode', { on: e.target.checked }));
 $('update-open').addEventListener('click', () => invoke('open_update').catch((err) => ask(String(err), { title: 'Could not open the download', cancel: false })));
 $('dismiss').addEventListener('click', () => invoke('dismiss_notices'));
+$('stream-mode').addEventListener('change', (e) => saveInteg((n) => { n.stream = e.target.value; }));
 $('refetch').addEventListener('click', () => invoke('refetch'));
 $('refetch-home').addEventListener('click', () => invoke('refetch'));
 $('copy-id').addEventListener('click', async () => {
@@ -1270,7 +1280,7 @@ const preg = (cmd) => invoke('pregnancy', { cmd }).catch(showIntegError);
 /** Which buttons fit now: rebuilt only when this changes, so typing is never interrupted. */
 function pregShape(live) {
   const p = live?.pregnancy, v = live?.preg ?? {};
-  return JSON.stringify([!!p?.pregnant, !!p?.paused, !!p?.waiting, !!p?.labor, p?.clutch ?? 0, v.system, v.companion, v.running, v.buttons, v.hiding, v.partner, v.past?.length, p?.week10 >= 370]);
+  return JSON.stringify([!!p?.pregnant, !!p?.paused, !!p?.waiting, !!p?.labor, p?.clutch ?? 0, v.system, v.companion, v.running, v.buttons, v.hiding, v.holes, live?.ogb, live?.streaming, status?.avatar_id, p?.week10 >= 370]);
 }
 
 function pregnancyCards(i, live) {
@@ -1310,15 +1320,12 @@ function pregnancyCards(i, live) {
     const jump = v.running && p.pregnant && !p.labor;
     const week = el('input', { type: 'number', min: '0', max: '42', 'aria-label': 'Week' });
     week.value = String(Math.floor((p.week10 ?? 0) / 10));
-    const partner = el('input', { type: 'text', spellcheck: 'false', placeholder: 'Nobody set', maxlength: '32', 'aria-label': 'Other parent',
-      onchange: (e) => preg({ do: 'partner', name: e.target.value.trim() }) });
-    partner.value = v.partner ?? '';
     cards.push(card(el('div', { class: 'row head' }, 'Now'), now.length > 0 && el('div', { class: 'row wrap' }, ...now.filter(Boolean)),
       v.hiding && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Your belly is hidden in this public instance.'), btn('Show here', { do: 'show_here' })),
       jump && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Jump to week'), el('span', { class: 'num' }, week,
-        el('button', { class: 'small', onclick: () => preg({ do: 'jump', week: Math.min(42, Math.max(0, Math.round(Number(week.value)) || 0)) }) }, 'Go'))),
-      jump && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Other parent'), partner)));
+        el('button', { class: 'small', onclick: () => preg({ do: 'jump', week: Math.min(42, Math.max(0, Math.round(Number(week.value)) || 0)) }) }, 'Go')))));
   }
+  cards.push(sireCard(plan, set));
   if (!plan.run) return cards;
 
   const known = LENGTHS.some(([m]) => m === plan.length_min);
@@ -1330,10 +1337,12 @@ function pregnancyCards(i, live) {
     toggle('Bigger with more babies', 'Also when overdue. Needs Bigger Belly on the avatar.', plan.grow_extra, set('grow_extra')),
     toggle('Eggs', 'Eggs are laid, then hatch.', plan.eggs, set('eggs')),
     plan.eggs && selectRow('Eggs hatch after', String(plan.hatch_h), [['1', '1 hour'], ['24', '1 day'], ['72', '3 days'], ['168', '1 week']], set('hatch_h', true))));
+  cards.push(groupsCard(plan));
   cards.push(card(el('div', { class: 'row head' }, 'Getting pregnant'),
     toggle('From SPS sockets', 'Someone finishing inside counts as a try.', plan.sps, set('sps')),
-    plan.sps && liveRow('Sockets that count', 'live-preg-sockets'),
     plan.sps && toggle('Any socket counts', 'Off: only sockets named like a vagina.', plan.any_socket, set('any_socket')),
+    plan.sps && liveRow('Sockets that count', 'live-preg-sockets'),
+    ...(plan.sps ? holeRows(v) : []),
     plan.sps && selectRow('When they finish inside', plan.came, [['auto', 'Count it automatically'], ['ask', 'Ask me'], ['param', 'Only my parameter']], set('came')),
     plan.sps && el('div', { class: 'row' }, el('span', { class: 'grow' }, el('b', {}, 'My parameter'),
       el('span', { class: 'hint' }, paramNote(plan.came_param) || 'A toggle on your avatar that means they came inside. Turning it on counts right away.')),
@@ -1342,8 +1351,12 @@ function pregnancyCards(i, live) {
     plan.sps && plan.came !== 'param' && el('p', { class: 'hint foot-note' }, plan.guess === 'hold' ? 'Counts once per session.' : 'Thrusts, often faster at the end, then deep and still, then out.'),
     plan.sps && plan.came !== 'param' && numberRow('How deep', plan.depth, 5, 100, set('depth'), '%'),
     plan.sps && plan.came !== 'param' && plan.guess === 'hold' && numberRow('For how long', plan.hold_s, 1, 600, set('hold_s'), 's'),
-    plan.sps && selectRow('Chance', plan.chance, [['cycle', 'From my cycle (2–60%)'], ['always', 'Always'], ['never', 'Never']], set('chance')),
-    plan.sps && selectRow('Find out after', String(plan.wait_min), [['0', '5% of the length'], ['10', '10 minutes'], ['60', '1 hour'], ['1440', '1 day']], set('wait_min', true))));
+    plan.sps && selectRow('Chance', plan.chance, [['cycle', 'From my cycle (2–60%)'], ['hours', 'Hours I pick'], ['always', 'Always'], ['never', 'Never']], set('chance')),
+    plan.sps && plan.chance === 'hours' && timeRow('Fertile from', plan.fertile_from, set('fertile_from', true)),
+    plan.sps && plan.chance === 'hours' && timeRow('Until', plan.fertile_to, set('fertile_to', true)),
+    plan.sps && plan.chance === 'hours' && el('p', { class: 'hint foot-note' }, 'Every day, by this PC\'s clock: 60% in these hours, 2% outside them.'),
+    plan.sps && selectRow('Find out after', String(plan.wait_min), [['0', '5% of the length'], ['10', '10 minutes'], ['60', '1 hour'], ['1440', '1 day']], set('wait_min', true)),
+    (plan.sps || plan.sire) && peopleRow(plan, set)));
   const speech = plan.sps && speechCard(c, live);
   if (speech) cards.push(speech);
   cards.push(card(el('div', { class: 'row head' }, 'Labor'),
@@ -1352,15 +1365,141 @@ function pregnancyCards(i, live) {
   cards.push(card(el('div', { class: 'row head' }, 'Comfort and privacy'),
     toggle('Hide belly in public', 'In public instances the belly is hidden and labor waits. Read from VRChat\'s log on this PC.', plan.hide_public, set('hide_public')),
     toggle('Switches follow me', 'Hide Belly, Fetal Sounds and who sees it stay the same on every avatar.', plan.follow, set('follow')),
-    toggle('Show the other parent on panels', '', plan.show_partner, set('show_partner')),
-    numberRow('Feel it on my toys', plan.feel, 0, 100, set('feel'), '%'),
-    el('p', { class: 'hint foot-note' }, 'Kicks and contractions play on your Intiface and Lovense toys, never above their max level. 0 is off.')));
-  if (v.past?.length) {
-    cards.push(card(el('div', { class: 'row head' }, 'History'), ...v.past.map((x) => el('div', { class: 'row' },
-      el('span', { class: 'dim' }, new Date(x.born).toLocaleDateString()),
-      el('span', { class: 'ellipsis' }, `${plural(x.babies, x.eggs ? 'egg' : 'baby', x.eggs ? 'eggs' : 'babies')}, week ${Math.floor(x.week10 / 10)}${x.partner ? `, with ${x.partner}` : ''}`)))));
-  }
+    toggle('Show the other parent on panels', 'Everyone who can open the panel sees the name you picked.', plan.show_partner, set('show_partner'))));
+  cards.push(...feelCards(i, live, plan, set, v.running && btn('Try a kick', { do: 'kick' })));
+  cards.push(card(el('div', { class: 'row head' }, 'Chatbox'),
+    toggle('Tell what happens', 'A short line in the VRChat chatbox for kicks, labor, birth and the answer. Everyone near you can read it.', plan.chat_events, set('chat_events')),
+    toggle('Tell the week', 'Now and then, for a few seconds.', plan.chat_week, set('chat_week')),
+    plan.chat_week && numberRow('Every', plan.chat_every, 1, 240, set('chat_every'), 'min'),
+    plan.chat_week && textRow('Text', plan.chat_text, (n, x) => { n.adult.pregnancy.plan.chat_text = x || '♡ Week {week}, {left} to go'; }, { maxlength: '144' }),
+    el('p', { class: 'hint foot-note' }, `${plan.chat_week ? '{week}, {babies} and {left} are filled in. ' : ''}Nothing is written while your belly is hidden or in Safety mode.`)));
   return cards;
+}
+
+/** Minutes of the day as a time field. */
+function timeRow(title, minutes, set) {
+  const pad = (n) => String(n).padStart(2, '0');
+  const input = el('input', { type: 'time', 'aria-label': title, onchange: (e) => {
+    const [h, m] = e.target.value.split(':').map(Number);
+    if (e.target.value) saveInteg((n) => set(n, h * 60 + m));
+    else renderInteg();
+  } });
+  input.value = `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
+  return el('div', { class: 'row' }, el('span', { class: 'dim' }, title), input);
+}
+
+/** Each socket of the worn avatar: counts or not, until the wearer goes back to the usual rule. */
+function holeRows(v) {
+  const id = status?.avatar_id, holes = v.holes ?? [];
+  if (!id || !holes.length) return [];
+  const rows = holes.map((h) => toggle(h.name, h.picked ? 'Your pick' : '', h.counts, (n, on) => {
+    const all = n.adult.pregnancy.plan.holes;
+    all[id] = { ...all[id], [h.name]: on };
+  }));
+  if (holes.some((h) => h.picked)) rows.push(el('div', { class: 'row' }, el('span', { class: 'hint' }, 'Your picks are for this avatar.'),
+    el('button', { class: 'small', onclick: () => saveInteg((n) => { delete n.adult.pregnancy.plan.holes[id]; }) }, 'Back to the usual')));
+  return rows;
+}
+
+const peopleRow = (plan, set) => toggle('Save who was there', 'With each try, the names of the people in your instance are saved on this PC, so you can pick the other parent once you know. They are erased when you pick one or say you don\'t know. Read from VRChat\'s log; never sent anywhere.', plan.people, set('people'));
+
+function sireCard(plan, set) {
+  return card(el('div', { class: 'row head' }, 'Getting others pregnant'),
+    toggle('I can get others pregnant', 'When your avatar\'s plug finishes in someone. It is only kept on your Pregnancy page; they don\'t see it.', plan.sire, set('sire')),
+    plan.sire && numberRow('Chance', plan.sire_chance, 1, 100, set('sire_chance'), '%'),
+    plan.sire && !plan.run && selectRow('When you finish inside', plan.came === 'param' ? 'auto' : plan.came, [['auto', 'Count it automatically'], ['ask', 'Ask me']], set('came')),
+    plan.sire && !plan.run && peopleRow(plan, set),
+    plan.sire && plan.run && plan.came === 'param' && el('p', { class: 'hint foot-note' }, '"Only my parameter" is picked under Getting pregnant, so Nyamote can\'t tell. Use the button on the Pregnancy page.'));
+}
+
+/** Avatars that share one pregnancy, apart from all the others. */
+function groupsCard(plan) {
+  const id = status?.avatar_id, name = status?.avatar_name || 'Unnamed avatar', groups = plan.groups ?? [];
+  const edit = (f) => saveInteg((n) => f(n.adult.pregnancy.plan.groups, n));
+  const mine = groups.findIndex((g) => id in g.avatars);
+  const rows = groups.map((g, k) => {
+    const title = el('input', { type: 'text', maxlength: '40', spellcheck: 'false', 'aria-label': 'Name of the group', onchange: (e) => edit((gs) => { gs[k].name = e.target.value.trim() || 'Group'; }) });
+    title.value = g.name;
+    return el('div', { class: 'group' },
+      el('div', { class: 'row' }, title, el('button', { class: 'small danger', onclick: async () => {
+        if (await ask('Its avatars go back to the shared pregnancy or their own. The group\'s pregnancy ends.', { title: `Delete ${g.name}?`, ok: 'Delete', danger: true })) edit((gs) => { gs.splice(k, 1); });
+      } }, 'Delete')),
+      ...Object.entries(g.avatars).map(([a, n]) => el('div', { class: 'row' }, el('span', { class: 'ellipsis' }, n, a === id && el('span', { class: 'hint' }, 'You wear it now')),
+        el('button', { class: 'small', onclick: () => edit((gs) => { delete gs[k].avatars[a]; }) }, 'Take out'))),
+      id && mine !== k && el('div', { class: 'row' }, el('span', { class: 'dim ellipsis' }, name), el('button', { class: 'small', onclick: () => edit((gs) => {
+        gs.forEach((x) => { delete x.avatars[id]; });
+        gs[k].avatars[id] = name;
+      }) }, 'Add this avatar')));
+  });
+  return card(el('div', { class: 'row head' }, 'Avatar groups', groups.length < 20 && el('button', { class: 'small', onclick: () => edit((gs) => {
+    gs.push({ id: crypto.randomUUID(), name: `Group ${gs.length + 1}`, avatars: id && mine < 0 ? { [id]: name } : {} });
+  }) }, 'New group')), ...rows,
+    el('p', { class: 'hint foot-note' }, 'Avatars in a group share one pregnancy, apart from your other avatars. Wear an avatar to add it.'));
+}
+
+/** Kicks, contractions and births on the wearer's own devices. */
+function feelCards(i, live, plan, set, tryIt) {
+  const s = plan.shock, sset = (key, num) => (n, v) => { n.adult.pregnancy.plan.shock[key] = num ? Number(v) : v; };
+  const any = (x) => x.kicks || x.contractions || x.birth;
+  const os = i.adult.openshock, ps = i.adult.pishock;
+  const list = [
+    ...(os.enabled && os.token != null ? [...new Map([...Object.entries(os.shockers).map(([id, c]) => [id, c.name || id]), ...(live.shockers_found ?? [])])].map(([id, name]) => [id, name, os.shockers[id], (n) => n.adult.openshock.shockers, id, [300, 30000]]) : []),
+    ...(ps.enabled && ps.apikey != null ? Object.entries(ps.shockers).filter(([, p]) => p.code != null).map(([id, p]) => [`ps:${id}`, p.caps.name || `PiShock ${id}`, p.caps, (n) => n.adult.pishock.shockers, id, [1000, 15000]]) : []),
+  ];
+  // A real shock from the belly needs one clear yes.
+  const sure = async (next) => {
+    const now = any(s) && s.how === 'shock' && s.shockers.length, then = any(next) && next.how === 'shock' && next.shockers.length;
+    return now || !then || ask('Kicks, contractions or births will give you a real electric shock, by themselves, at any moment while VRChat runs. Never use this if you have a heart condition, epilepsy or an implant such as a pacemaker, or if you are or may be pregnant in real life. Never on your head, neck, throat, chest or spine, and not while driving, in water or asleep. Safety mode, a safety trigger and the panel lock stop it. Stopping sharing does not.', { title: 'Let your belly shock you?', ok: 'Turn on', danger: true });
+  };
+  const change = async (f) => {
+    const next = structuredClone(s);
+    f(next);
+    if (await sure(next)) await saveInteg((n) => { f(n.adult.pregnancy.plan.shock); });
+    else renderInteg();
+  };
+  const flip = (title, hint, key) => {
+    const input = el('input', { type: 'checkbox', onchange: (e) => { const on = e.target.checked; change((x) => { x[key] = on; }); } });
+    input.checked = s[key];
+    return el('label', { class: 'row switch' }, el('span', {}, title, hint && el('span', { class: 'hint' }, hint)), input, el('span', { class: 'knob' }));
+  };
+  const how = el('select', { onchange: (e) => { const x = e.target.value; change((n) => { n.how = x; }); } }, ...[['vibrate', 'Vibrate'], ['shock', 'Shock'], ['beep', 'Beep']].map(([v, t]) => el('option', { value: v }, t)));
+  how.value = s.how;
+  const pick = ([id, name, caps, where, key, range]) => {
+    const on = s.shockers.includes(id), own = caps ?? { name, exposed: false, shock_enabled: false, max_intensity: 25, max_duration_ms: 1000, cooldown_ms: 1000 };
+    const cap = (f) => (n, v) => { const x = where(n)[key]; (x.caps ?? x)[f] = v; };
+    const input = el('input', { type: 'checkbox', onchange: async (e) => {
+      const yes = e.target.checked, shockers = yes ? [...s.shockers, id] : s.shockers.filter((x) => x !== id);
+      if (!await sure({ ...s, shockers })) return renderInteg();
+      await saveInteg((n) => {
+        n.adult.pregnancy.plan.shock.shockers = shockers;
+        // One the wearer never set up yet: the usual limits, and hidden from panels.
+        if (yes && !where(n)[key]) where(n)[key] = own;
+      });
+    } });
+    input.checked = on;
+    return [el('label', { class: 'row switch' }, el('span', {}, name, el('span', { class: 'hint' }, on ? `At most ${own.max_intensity}% for ${own.max_duration_ms / 1000} s` : 'Not used')), input, el('span', { class: 'knob' })),
+      // The ones on panels have these under OpenShock or PiShock.
+      on && !own.exposed && numberRow('Max strength', own.max_intensity, 1, 100, cap('max_intensity'), '%'),
+      on && !own.exposed && numberRow('Max length', own.max_duration_ms, range[0], range[1], cap('max_duration_ms'), 'ms')];
+  };
+  return [
+    card(el('div', { class: 'row head' }, 'Feel it', tryIt),
+      numberRow('On my toys', plan.feel, 0, 100, set('feel'), '%'),
+      !LINUX && numberRow('In my SteamVR controllers', plan.feel_vr, 0, 100, set('feel_vr'), '%'),
+      numberRow('Through OscGoesBrrr', plan.feel_ogb, 0, 100, set('feel_ogb'), '%'),
+      plan.feel_ogb > 0 && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'OscGoesBrrr'), el('span', {}, live.ogb ? 'Found' : 'Not running')),
+      el('p', { class: 'hint foot-note' }, `Kicks and contractions. 0 is off. Your Intiface and Lovense toys never go above their max level.${plan.feel_ogb > 0 ? ' In OscGoesBrrr, add a link of the type VRC Avatar Parameter named Nyamote/Belly.' : ''}`)),
+    card(el('div', { class: 'row head' }, 'Shockers'),
+      list.length === 0 ? el('div', { class: 'row' }, el('span', { class: 'hint' }, 'Set up OpenShock or PiShock first.'), el('button', { class: 'small', onclick: () => goTo('openshock') }, 'Open OpenShock')) : null,
+      list.length > 0 && flip('Kicks', 'A little kick is weaker than a big one. At most every 20 seconds.', 'kicks'),
+      list.length > 0 && flip('Contractions', 'Stronger as labor goes on.', 'contractions'),
+      list.length > 0 && flip('Birth', 'Once, at full strength.', 'birth'),
+      ...(list.length > 0 && any(s) ? [
+        el('div', { class: 'row' }, el('span', { class: 'dim' }, 'What it does'), how),
+        numberRow('Strength of a big kick', s.strength, 1, 100, sset('strength', true), '%'),
+        numberRow('Length', s.ms, 300, 15000, sset('ms', true), 'ms'),
+        el('div', { class: 'row head' }, 'With these'), ...list.flatMap(pick)] : []),
+      list.length > 0 && el('p', { class: 'hint foot-note' }, 'Only you set this off, not your viewers, so it can shock even if Allow shock is off for a shocker: that switch is for viewers. Safety mode, any safety trigger, VRChat\'s Safe Mode, the panel lock and sleep in OyasumiVR stop it. Stopping sharing does not.'))];
 }
 
 const goTo = (id) => { integFilter = 'all'; integSel = id; renderInteg(); };

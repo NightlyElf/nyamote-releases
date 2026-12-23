@@ -127,6 +127,8 @@ pub enum Command {
     Pregnancy(crate::engine::PregCmd),
     /// Send a notification to XSOverlay, to see that it works.
     TestOverlay,
+    /// The journal, the names and the rest of the pregnancy book, for the window.
+    PregBook(oneshot::Sender<crate::engine::PregBook>),
     /// Download the speech recogniser and this language.
     DownloadSpeech(Lang),
     /// The wearer pressed Bigger or Smaller.
@@ -138,6 +140,9 @@ pub enum Command {
     /// Tell the server sharing stopped, release everything, then end.
     Shutdown(oneshot::Sender<()>),
 }
+
+/// What OscGoesBrrr hears the kicks as: the wearer picks this name there.
+const OGB_PARAM: &str = "Nyamote/Belly";
 
 fn unix_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
@@ -189,6 +194,13 @@ impl Handle {
     pub async fn sps_view(&self) -> Option<crate::spstats::View> {
         let (tx, rx) = oneshot::channel();
         self.send(Command::SpsView(tx));
+        rx.await.ok()
+    }
+
+    /// The pregnancy's journal, for the Pregnancy page. It never leaves this PC.
+    pub async fn preg_book(&self) -> Option<crate::engine::PregBook> {
+        let (tx, rx) = oneshot::channel();
+        self.send(Command::PregBook(tx));
         rx.await.ok()
     }
 
@@ -266,6 +278,9 @@ pub async fn start(opts: Options) -> Result<Handle> {
         mdns,
         running: Running::new(integ_tx, opts.speech_dir.clone()),
         shock_button_port: None,
+        vrc_log: None,
+        ogb_port: None,
+        haptics: Default::default(),
         pregnancy_file: opts.pregnancy_file.clone(),
         locks_file: opts.locks_file.clone(),
         sps_file: opts.sps_file.clone(),
@@ -275,6 +290,7 @@ pub async fn start(opts: Options) -> Result<Handle> {
     rt.start_fetch(None);
     let (safe_tx, safe_rx) = mpsc::unbounded_channel();
     if let Some(dir) = opts.vrchat_log_dir.clone() {
+        rt.vrc_log = Some((dir.clone(), safe_tx.clone()));
         tokio::spawn(vrclog::watch(dir, safe_tx));
     }
     tokio::spawn(rt.run(cmd_rx, internal_rx, found_rx, safe_rx, integ_rx));
@@ -289,6 +305,7 @@ struct LinkTask {
 
 enum Internal {
     Fetched { gen: u64, fetched: Fetched },
+    Ogb(Option<u16>),
 }
 
 struct Fetched {
@@ -321,6 +338,11 @@ struct Runtime {
     running: Running,
     /// The VRC Shock Button app's OSC port on this PC, from mDNS.
     shock_button_port: Option<u16>,
+    /// VRChat's log folder, and where its news goes.
+    vrc_log: Option<(PathBuf, mpsc::UnboundedSender<vrclog::LogEvent>)>,
+    /// OscGoesBrrr's OSC port on this PC.
+    ogb_port: Option<u16>,
+    haptics: crate::integrations::haptics::Haptics,
     pregnancy_file: Option<PathBuf>,
     locks_file: Option<PathBuf>,
     sps_file: Option<PathBuf>,
@@ -372,17 +394,29 @@ impl Runtime {
                     Some(ev) => self.link_event(ev),
                     None => self.link = None,
                 },
-                Some(Internal::Fetched { gen, fetched }) = internal.recv() => {
-                    if gen == self.fetch_gen {
-                        self.fetching = false;
-                        self.fetched(fetched);
+                Some(ev) = internal.recv() => match ev {
+                    Internal::Fetched { gen, fetched } => {
+                        if gen == self.fetch_gen {
+                            self.fetching = false;
+                            self.fetched(fetched);
+                        }
                     }
-                }
+                    Internal::Ogb(port) => {
+                        tracing::info!("OscGoesBrrr: {port:?}");
+                        self.ogb_port = port;
+                        self.engine.set_ogb(port.is_some());
+                        self.publish();
+                    }
+                },
                 Some(f) = found.recv() => self.found(f),
                 Some(ev) = vrc_log.recv() => {
                     let actions = match ev {
                         vrclog::LogEvent::SafeMode(on) => self.engine.on_vrchat_safe_mode(on),
                         vrclog::LogEvent::Joined(i) => self.engine.on_instance(i),
+                        other => {
+                            self.engine.on_people(other);
+                            Vec::new()
+                        }
                     };
                     self.apply(actions);
                 }
@@ -455,13 +489,20 @@ impl Runtime {
                 }
                 Action::FetchAvatar { id } => self.start_fetch(id),
                 Action::Ui(ev) => {
-                    self.running.ui(&ev);
+                    self.running.ui(&ev, self.engine.streaming());
                     let _ = self.events_tx.send(ev);
                 }
                 Action::Shock { shocker, action, intensity, duration_ms } => {
                     self.running.shock(ShockCmd { shocker, action, intensity, duration_ms });
                 }
                 Action::Toy { toy, function, level } => self.running.toy(&toy, function, level),
+                Action::Haptic(level) => self.haptics.level(level),
+                Action::Ogb(level) => {
+                    if let Some(port) = self.ogb_port {
+                        let buf = vrchat::encode(&OscOut::Param { name: OGB_PARAM.into(), value: Value::Float(level) });
+                        let _ = self.sock.try_send_to(&buf, SocketAddr::from(([127, 0, 0, 1], port)));
+                    }
+                }
                 Action::PressShockButton => self.press_shock_button(),
                 Action::Estim(cmd) => self.running.estim(cmd),
                 Action::Lock(cmd) => self.running.lock(cmd),
@@ -530,10 +571,14 @@ impl Runtime {
                 let _ = tx.send(self.engine.sps_view(unix_ms() as i64));
                 Vec::new()
             }
+            Command::PregBook(tx) => {
+                let _ = tx.send(self.engine.preg_book());
+                Vec::new()
+            }
             Command::ResetSps => self.engine.sps_reset(),
             Command::Pregnancy(cmd) => self.engine.preg_command(cmd),
             Command::TestOverlay => {
-                self.running.ui(&UiEvent::Vr { quiet: false, title: "Nyamote".into(), body: "Notifications work.".into() });
+                self.running.ui(&UiEvent::Vr { quiet: false, title: "Nyamote".into(), body: "Notifications work.".into() }, false);
                 Vec::new()
             }
             Command::DownloadSpeech(lang) => {
@@ -556,8 +601,18 @@ impl Runtime {
 
     /// The engine first (it zeroes toys of sources going away), then the tasks.
     fn set_integrations(&mut self, s: IntegrationSettings) {
+        let wanted = self.engine.wants_people();
         let actions = self.engine.set_integrations(s.clone());
         self.apply(actions);
+        self.engine.forget_company();
+        // Names were not kept until now, so look who is there already.
+        if let Some((dir, tx)) = self.vrc_log.clone().filter(|_| !wanted && self.engine.wants_people()) {
+            tokio::task::spawn_blocking(move || {
+                for ev in vrclog::catch_up(&dir).into_iter().filter(|e| matches!(e, vrclog::LogEvent::Me(_) | vrclog::LogEvent::Player { .. })) {
+                    let _ = tx.send(ev);
+                }
+            });
+        }
         self.running.update(&s);
     }
 
@@ -673,6 +728,15 @@ impl Runtime {
             Found::ShockButton(port) => {
                 tracing::info!("Shock Button app: {port:?}");
                 self.shock_button_port = port;
+            }
+            Found::Ogb(None) => {
+                let _ = self.internal_tx.send(Internal::Ogb(None));
+            }
+            Found::Ogb(Some(query)) => {
+                let tx = self.internal_tx.clone();
+                tokio::spawn(async move {
+                    let _ = tx.send(Internal::Ogb(vrchat::osc_port(query).await));
+                });
             }
             Found::Up { name, addr } => {
                 tracing::info!("found {name} at {addr}");

@@ -398,6 +398,19 @@ fn pregnancy(state: State<'_, App>, cmd: nyamote_bridge::engine::PregCmd) {
     state.bridge.send(Command::Pregnancy(cmd));
 }
 
+/// The journal, the names and the achievements, for the Pregnancy page. Nothing is asked of the server.
+#[tauri::command]
+async fn preg_book(state: State<'_, App>) -> CmdResult<nyamote_bridge::engine::PregBook> {
+    state.bridge.preg_book().await.ok_or_else(|| "The bridge is closing.".to_owned())
+}
+
+/// Save a card the window drew to `Pictures/Nyamote`. Returns where it is.
+#[tauri::command]
+fn save_card(app: AppHandle, png: String) -> CmdResult<String> {
+    let dir = app.path().picture_dir().map_err(|e| format!("There is no Pictures folder: {e}"))?.join("Nyamote");
+    nyamote_bridge::platform::save_png(&dir, "pregnancy", &png).map(|p| p.display().to_string()).map_err(|e| format!("Could not save the picture: {e}"))
+}
+
 #[tauri::command]
 fn reset_counter(state: State<'_, App>, kind: nyamote_bridge::CounterKind) {
     state.bridge.send(Command::ResetCounter(kind));
@@ -636,6 +649,8 @@ fn main() {
             record_stop,
             record_discard,
             reset_counter,
+            preg_book,
+            save_card,
             sps_stats,
             reset_sps,
             download_speech,

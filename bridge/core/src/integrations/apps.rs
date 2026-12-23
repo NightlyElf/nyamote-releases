@@ -17,6 +17,8 @@ pub struct OtherApps {
     pub shock_button: bool,
     pub pregnancy: bool,
     pub oscleash: bool,
+    /// OBS or another program for streaming.
+    pub streaming: bool,
 }
 
 /// Lower case, without spaces, dashes or underscores, so "VRC Shock Button.exe" and
@@ -32,6 +34,10 @@ pub fn running(names: &[String]) -> OtherApps {
         pregnancy: names.iter().any(|n| n.contains("pregnancyosc") || n.contains("pregsyscompanion")),
         // OSCLeash.exe, OSCLeash-pyinstaller.exe or OSCLeash-Nuitka.exe.
         oscleash: names.iter().any(|n| n.starts_with("oscleash")),
+        streaming: names.iter().any(|n| {
+            let n = n.trim_end_matches(".exe");
+            ["obs", "obs64", "obs32", "obsstudio"].contains(&n) || ["streamlabs", "twitchstudio", "xsplit", "tiktoklivestudio"].iter().any(|s| n.starts_with(s))
+        }),
     }
 }
 
@@ -86,11 +92,13 @@ mod tests {
     #[test]
     fn finds_the_apps() {
         let r = running(&["vrc shock button.exe".into(), "pregnancy-osc-0.3.0-windows.exe".into()]);
-        assert_eq!(r, OtherApps { shock_button: true, pregnancy: true, oscleash: false });
+        assert_eq!(r, OtherApps { shock_button: true, pregnancy: true, ..Default::default() });
         for exe in ["OSCLeash.exe", "OSCLeash-pyinstaller.exe", "oscleash-nuitka.exe"] {
             assert!(running(&[exe.into()]).oscleash, "{exe}");
         }
         assert!(!running(&["notoscleash.exe".into()]).oscleash);
+        assert!(["obs64.exe", "Streamlabs OBS.exe", "obs"].iter().all(|n| running(&[(*n).into()]).streaming));
+        assert!(!running(&["obsidian.exe".into(), "jobs.exe".into()]).streaming);
         assert_eq!(running(&["vrchat.exe".into(), "shockosc.exe".into()]), OtherApps::default());
         assert!(is_shock_button_service("Shock Button") && is_shock_button_service("VRC-Shock-Button-1234"));
         assert!(!is_shock_button_service("VRChat-Client-ABC") && !is_shock_button_service("Nyamote-1"));

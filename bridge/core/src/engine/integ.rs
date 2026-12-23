@@ -28,6 +28,10 @@ pub struct LiveIntegrations {
     pub shockers_found: Vec<(String, String)>,
     /// The VRC Shock Button, Pregnancy-OSC and OSCLeash run (watched only while their switches are on).
     pub apps: OtherApps,
+    /// The window hides names: the wearer streams.
+    pub streaming: bool,
+    /// OscGoesBrrr runs, so it can get the pregnancy's kicks.
+    pub ogb: bool,
     /// Pregnancy status as the panel shows it.
     pub pregnancy: Option<Pregnancy>,
     pub preg: super::PregView,
@@ -86,6 +90,7 @@ impl Engine {
     pub fn set_integrations(&mut self, settings: IntegrationSettings) -> Vec<Action> {
         let mut out = Vec::new();
         self.integ.settings = settings;
+        self.set_streaming();
         self.fertile_sent = None;
         let s = &self.integ.settings;
         let (toys_on, lovense_on) = (s.toys_on(), s.lovense_on());
@@ -501,9 +506,7 @@ impl Engine {
         }
         self.integ.last_shock.insert(shocker.clone(), now);
         let intensity = intensity.clamp(1, caps.max_intensity);
-        let step = caps.duration_step_ms.max(1);
-        let duration_ms = duration_ms.saturating_add(step / 2) / step * step;
-        let duration_ms = duration_ms.clamp(caps.min_duration_ms, caps.max_duration_ms.max(caps.min_duration_ms));
+        let duration_ms = fit_ms(&caps, duration_ms);
         let mut out = vec![Action::Shock { shocker, action, intensity, duration_ms }];
         let secs = f32::from(duration_ms) / 1000.0;
         let (title, how) = match action {
@@ -565,6 +568,13 @@ impl Engine {
     fn safe_mode_stop_pending(&self) -> bool {
         self.stopped_by_vrc_safe_mode
     }
+}
+
+/// A length the shocker takes: in its steps, and under the wearer's limit.
+pub(super) fn fit_ms(caps: &nyamote_protocol::bridge::Shocker, ms: u16) -> u16 {
+    let step = caps.duration_step_ms.max(1);
+    let ms = ms.saturating_add(step / 2) / step * step;
+    ms.clamp(caps.min_duration_ms, caps.max_duration_ms.max(caps.min_duration_ms))
 }
 
 fn minutes(secs: u32) -> String {

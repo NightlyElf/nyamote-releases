@@ -78,7 +78,7 @@ impl Running {
     /// Start what was turned on, stop what was turned off, restart what changed.
     pub fn update(&mut self, s: &IntegrationSettings) {
         let ev = self.events.clone();
-        let want_apps = s.shock_button_on() || s.pregnancy_on() || s.leash.enabled;
+        let want_apps = s.shock_button_on() || s.pregnancy_on() || s.leash.enabled || s.stream == super::StreamMode::Auto;
         let apps_were_on = self.apps.is_some();
         sync(&mut self.apps, want_apps.then_some(()), |_| tokio::spawn(apps::watch(procs::System, ev.clone())));
         if apps_were_on && self.apps.is_none() {
@@ -373,9 +373,14 @@ impl Running {
         }
     }
 
-    pub fn ui(&self, ev: &UiEvent) {
+    /// `streaming`: who asks stays out of the notification.
+    pub fn ui(&self, ev: &UiEvent, streaming: bool) {
         if let Some(xs) = &self.xs {
-            xs.show(ev, |t| self.xs_settings.shows(t));
+            let hidden = match ev {
+                UiEvent::Ask { viewer, panel, .. } if streaming => Some(UiEvent::Ask { viewer: *viewer, name: "Someone".into(), panel: panel.clone() }),
+                _ => None,
+            };
+            xs.show(hidden.as_ref().unwrap_or(ev), |t| self.xs_settings.shows(t));
         }
     }
 }

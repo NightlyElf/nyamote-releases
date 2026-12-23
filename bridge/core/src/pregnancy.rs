@@ -264,6 +264,19 @@ pub struct Wait {
     pub until: i64,
     /// Decided at the start, so looking early changes nothing.
     pub babies: u8,
+    /// How often someone finished inside so far.
+    #[serde(default = "once")]
+    pub times: u8,
+    /// How much that was in all, in ml. See [`INSIDE_ML`].
+    #[serde(default)]
+    pub ml: f64,
+}
+
+/// How much someone leaves inside each time, in ml. Nobody knows how big they are.
+pub const INSIDE_ML: std::ops::RangeInclusive<u32> = 36..=128;
+
+fn once() -> u8 {
+    1
 }
 
 /// Eggs keeping warm.
@@ -480,6 +493,7 @@ impl Slot {
         };
         let hit = rng.gen_range(0..100) < chance;
         if let Some(w) = &mut self.wait {
+            w.times = w.times.saturating_add(1);
             // Another try in the same wait can still work, and does not make it longer.
             if hit && w.babies == 0 {
                 w.babies = Self::roll_babies(plan, rng);
@@ -487,7 +501,7 @@ impl Slot {
             return None;
         }
         let babies = if hit { Self::roll_babies(plan, rng) } else { 0 };
-        self.wait = Some(Wait { since: now, until: now + plan.wait_ms(), babies });
+        self.wait = Some(Wait { since: now, until: now + plan.wait_ms(), babies, times: 1, ml: 0.0 });
         Some(Happened::Waiting)
     }
 

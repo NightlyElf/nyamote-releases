@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use nyamote_protocol::bridge::{NoticeLevel, Pregnancy, PregnancySource, MAX_PARTNER};
 use nyamote_protocol::rules::*;
 use nyamote_protocol::{cycle, Value};
+use rand::Rng;
 use serde::{Deserialize, Serialize};
 
 use super::{Action, Engine, OscOut, UiEvent, Vrc};
@@ -15,7 +16,7 @@ use crate::depth::{Zone, ZoneKind};
 use crate::finish::{Came, Finish};
 use crate::integrations::xsoverlay::Topic;
 use crate::integrations::ToySource;
-use crate::pregnancy::{vaginal, Book, Chance, Happened, Moves, Now, Past, Plan, Slot, LABOR_FROM};
+use crate::pregnancy::{vaginal, Book, Chance, Happened, Moves, Now, Past, Plan, Slot, INSIDE_ML, LABOR_FROM};
 use crate::speech::{phrases, Heard, Kind, Pack, SpeechEvent, SpeechLive, SpeechSettings};
 use crate::vrclog::Instance;
 
@@ -81,7 +82,18 @@ pub struct PregView {
     /// Waiting for an answer: did they finish inside?
     pub asking: bool,
     pub partner: Option<String>,
+    /// What the bridge keeps going while this avatar has no pregnancy system, or VRChat is closed.
+    pub kept: Option<Pregnancy>,
+    /// While waiting to find out: how often someone finished inside. Only for the bridge window.
+    pub times: u8,
+    /// And how much that is, in ml.
+    pub ml: f64,
+    /// The last 20, newest first.
     pub past: Vec<Past>,
+    /// Over everything that is kept.
+    pub births: usize,
+    pub babies: u32,
+    pub eggs: u32,
 }
 
 #[derive(Debug, Default)]
@@ -808,7 +820,14 @@ impl Engine {
     fn preg_came(&mut self, out: &mut Vec<Action>) {
         self.preg.asked = None;
         let fertile = self.fertile_now();
-        self.with_slot(out, |s, plan, _, now, rng| s.try_now(plan, fertile, now, rng).into_iter().collect());
+        self.with_slot(out, |s, plan, _, now, rng| {
+            let before = s.wait.as_ref().map_or(0, |w| w.times);
+            let happened = s.try_now(plan, fertile, now, rng);
+            if let Some(w) = s.wait.as_mut().filter(|w| w.times != before) {
+                w.ml += f64::from(rng.gen_range(INSIDE_ML));
+            }
+            happened.into_iter().collect()
+        });
         self.preg_save(out);
         self.push_apps(out);
     }
@@ -823,6 +842,43 @@ impl Engine {
         self.push_apps(out);
     }
 
+    /// The pregnancy the bridge runs, from its book.
+    fn slot_status(&self) -> Pregnancy {
+        let now = self.preg.now;
+        let slot = self.slot().cloned().unwrap_or_default();
+        let next = slot.clutches.iter().map(|c| c.hatch).min();
+        let mut s = Pregnancy {
+            source: PregnancySource::Nyamote,
+            labor: slot.labor(&self.preg.moves),
+            movement: self.preg.moves.movement,
+            kicks: self.preg.moves.kicks,
+            clutch: slot.clutches.iter().map(|c| c.eggs).fold(0, u8::saturating_add),
+            hatch_at: next.map(|t| t / 1000),
+            eggs: self.plan().eggs,
+            waiting: slot.wait.is_some(),
+            wait_until: slot.wait.as_ref().map(|w| w.until / 1000),
+            ..Pregnancy::default()
+        };
+        match &slot.now {
+            Some(p) => {
+                let week = p.week(now);
+                s.pregnant = true;
+                s.progress = (p.stage(now) * 100.0).round() as u8;
+                s.week10 = Some((week * 10.0) as u16);
+                // The picture shows an embryo for each egg, so their number is no surprise.
+                s.children = if p.eggs || week >= COUNT_FROM { p.babies } else { 0 };
+                s.due_at = p.due().map(|t| t / 1000);
+                s.paused = p.paused.is_some();
+                s.eggs = p.eggs;
+                s.extra = if self.plan().grow_extra { (p.extra(now) * 100.0).round() as u8 } else { 0 };
+                s.partner = if self.plan().show_partner { p.partner.clone() } else { None };
+            }
+            None if s.waiting => {}
+            None => s.fertile = Some(self.fertile_now()),
+        }
+        s
+    }
+
     /// What the panels show for an avatar with the Pregnancy System.
     pub(super) fn preg_status(&self) -> Option<Pregnancy> {
         let stage_name = self.stage_param()?;
@@ -832,39 +888,7 @@ impl Engine {
         let int = |n| either(n).map(|v| v.round().clamp(0.0, 255.0) as u8);
         let hidden = num(PREG_HIDE).is_some_and(|v| v != 0.0);
         if self.running() {
-            let now = self.preg.now;
-            let slot = self.slot().cloned().unwrap_or_default();
-            let next = slot.clutches.iter().map(|c| c.hatch).min();
-            let mut s = Pregnancy {
-                source: PregnancySource::Nyamote,
-                labor: slot.labor(&self.preg.moves),
-                movement: self.preg.moves.movement,
-                kicks: self.preg.moves.kicks,
-                clutch: slot.clutches.iter().map(|c| c.eggs).fold(0, u8::saturating_add),
-                hatch_at: next.map(|t| t / 1000),
-                hidden,
-                eggs: self.plan().eggs,
-                waiting: slot.wait.is_some(),
-                wait_until: slot.wait.as_ref().map(|w| w.until / 1000),
-                ..Pregnancy::default()
-            };
-            match &slot.now {
-                Some(p) => {
-                    let week = p.week(now);
-                    s.pregnant = true;
-                    s.progress = (p.stage(now) * 100.0).round() as u8;
-                    s.week10 = Some((week * 10.0) as u16);
-                    s.children = if week >= COUNT_FROM { p.babies } else { 0 };
-                    s.due_at = p.due().map(|t| t / 1000);
-                    s.paused = p.paused.is_some();
-                    s.eggs = p.eggs;
-                    s.extra = if self.plan().grow_extra { (p.extra(now) * 100.0).round() as u8 } else { 0 };
-                    s.partner = if self.plan().show_partner { p.partner.clone() } else { None };
-                }
-                None if s.waiting => {}
-                None => s.fertile = Some(self.fertile_now()),
-            }
-            return Some(s);
+            return Some(Pregnancy { hidden, ..self.slot_status() });
         }
         let stage = num(stage_name).unwrap_or(0.0).clamp(0.0, 1.0);
         let companion = self.companion();
@@ -896,6 +920,9 @@ impl Engine {
             return PregView::default();
         }
         let slot = self.slot();
+        let past = slot.map(|s| s.past.as_slice()).unwrap_or_default();
+        let born = |eggs| past.iter().filter(|p| p.eggs == eggs).map(|p| u32::from(p.babies)).sum();
+        let going = slot.is_some_and(|s| s.now.is_some() || s.wait.is_some() || !s.clutches.is_empty());
         PregView {
             system: self.stage_param().is_some(),
             companion: self.companion(),
@@ -905,7 +932,14 @@ impl Engine {
             hiding: self.running() && self.hide_here(),
             asking: self.running() && self.preg.asked.is_some(),
             partner: slot.and_then(|s| s.now.as_ref()?.partner.clone()),
-            past: slot.map(|s| s.past.iter().rev().take(20).cloned().collect()).unwrap_or_default(),
+            // Nobody feels it move meanwhile.
+            kept: (going && self.plan().run && self.stage_param().is_none() && !self.companion()).then(|| Pregnancy { movement: 0, ..self.slot_status() }),
+            times: slot.and_then(|s| s.wait.as_ref()).map_or(0, |w| w.times),
+            ml: slot.and_then(|s| s.wait.as_ref()).map_or(0.0, |w| w.ml),
+            past: past.iter().rev().take(20).cloned().collect(),
+            births: past.len(),
+            babies: born(false),
+            eggs: born(true),
         }
     }
 }
@@ -1055,6 +1089,19 @@ mod tests {
     }
 
     #[test]
+    fn eggs_are_counted_from_the_start_and_babies_are_not() {
+        for eggs in [true, false] {
+            let mut r = Rig::new(true, FULL);
+            let mut s = settings(true);
+            s.adult.pregnancy.plan.eggs = eggs;
+            r.e.set_integrations(s);
+            r.e.preg_command(PregCmd::Start { week: 5.0 });
+            r.run(1);
+            assert_eq!((r.status().eggs, r.status().children > 0), (eggs, eggs));
+        }
+    }
+
+    #[test]
     fn the_companion_app_goes_first() {
         let mut r = Rig::new(true, FULL);
         r.e.preg_command(PregCmd::Start { week: 10.0 });
@@ -1127,8 +1174,14 @@ mod tests {
     #[test]
     fn the_ending_counts_or_asks() {
         let mut r = Rig::new(true, FULL);
+        assert_eq!(r.e.preg_view().times, 0);
         finish_inside(&mut r);
         assert!(r.status().waiting);
+        assert_eq!(r.e.preg_view().times, 1);
+        r.run(60);
+        finish_inside(&mut r);
+        assert_eq!(r.e.preg_view().times, 2, "another one in the same wait adds up");
+        assert!((72.0..=256.0).contains(&r.e.preg_view().ml), "36 to 128 ml each");
 
         let asks = |out: &[Action]| out.iter().filter(|a| matches!(a, Action::Ui(UiEvent::Came))).count();
         let mut r = Rig::new(true, FULL);
@@ -1337,6 +1390,25 @@ mod tests {
         r.e.preg_command(PregCmd::Start { week: 10.0 });
         wear(&mut r);
         assert!(!r.status().pregnant);
+    }
+
+    #[test]
+    fn the_window_keeps_showing_it_on_other_avatars_and_adds_up_the_births() {
+        let mut r = Rig::new(true, FULL);
+        r.e.preg_command(PregCmd::Start { week: 0.0 });
+        r.e.preg_command(PregCmd::Birth);
+        let v = r.e.preg_view();
+        assert_eq!((v.births, v.eggs), (1, 0));
+        assert_eq!(v.babies, u32::from(v.past[0].babies));
+        r.e.preg_command(PregCmd::Start { week: 10.0 });
+        assert_eq!(r.e.preg_view().kept, None, "the status has it");
+        let two = "avtr_00000000-0000-0000-0000-000000000002";
+        r.e.on_avatar_change(two.into());
+        r.e.on_avatar(nyamote_protocol::oscquery::AvatarDesc { id: Some(two.into()), ..desc_with(&[("Hat", Bool)]) });
+        r.run(1);
+        assert_eq!(r.e.preg_status(), None);
+        let kept = r.e.preg_view().kept.unwrap();
+        assert!(kept.pregnant && kept.week10 == Some(100));
     }
 
     #[test]

@@ -47,6 +47,16 @@ pub struct Sum {
     /// Others that were there long enough: as many as zones in use at the same time. SPS doesn't say who, so
     /// the same person counts again in another session or instance.
     pub partners: u32,
+    /// How often the wearer finished, with their own plug, and how much that was in ml. See [`amount`].
+    pub came: u32,
+    pub ml: f64,
+}
+
+/// How much the wearer comes each time, in ml: a fantasy amount, 125 ml at an eye height of 1.6 m. It grows
+/// like a body does: twice as tall is eight times as much.
+pub fn amount(meters: Option<f32>) -> f64 {
+    let m = meters.filter(|m| m.is_finite() && *m > 0.0).unwrap_or(1.6);
+    125.0 * (f64::from(m) / 1.6).powi(3)
 }
 
 impl Sum {
@@ -58,6 +68,8 @@ impl Sum {
         self.depth_ms += o.depth_ms;
         self.sessions += o.sessions;
         self.partners += o.partners;
+        self.came += o.came;
+        self.ml += o.ml;
     }
 
     fn contact(&mut self, depth: f32, dt: u64) {

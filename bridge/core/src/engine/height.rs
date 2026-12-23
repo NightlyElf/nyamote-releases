@@ -111,6 +111,15 @@ fn next_jackal(cur: f32, way: Way, s: &HeightSettings) -> Option<u8> {
 }
 
 impl Engine {
+    /// How tall the avatar is now, in metres, whatever scaled it. None: VRChat hasn't told yet.
+    pub(super) fn tall(&self) -> Option<f32> {
+        let jackal = self.avatar.as_ref().and_then(|a| {
+            let preset = a.values.get(JACKAL_SCALE)?.as_f32() as usize;
+            JACKAL_HEIGHTS.get(preset.checked_sub(1)?).copied()
+        });
+        jackal.or_else(|| self.size.now(Instant::now()))
+    }
+
     /// Why others are not listened to now.
     fn size_paused(&self) -> Option<Paused> {
         if self.safe_mode || self.stopped_by_vrc_safe_mode {
@@ -270,6 +279,7 @@ mod tests {
         assert_eq!(say(&mut e, Way::Bigger, true), set(10));
         assert_eq!(say(&mut e, Way::Smaller, true), set(9));
         assert_eq!(say(&mut e, Way::Smaller, true), set(8), "0.8 m");
+        assert_eq!(e.tall(), Some(0.8), "Jackal's size, not the eye height VRChat tells");
         assert_eq!(jackal_index(0.8, 0.2, 5.0), Some(8));
     }
 

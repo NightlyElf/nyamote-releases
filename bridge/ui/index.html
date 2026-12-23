@@ -6,6 +6,7 @@
   <title>Nyamote</title>
   <link rel="stylesheet" href="fonts/fonts.css">
   <link rel="stylesheet" href="style.css">
+  <script src="preg.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -29,6 +30,7 @@
       <button data-tab="record">Record <span id="rec-dot" class="rec-dot" title="Recording" hidden></span></button>
       <button data-tab="integrations">Integrations <span id="integ-count" class="count warn" title="Need attention" hidden></span></button>
       <button id="stats-tab" data-tab="stats" hidden>Stats</button>
+      <button id="preg-tab" data-tab="preg" hidden>Pregnancy</button>
       <button data-tab="help">Help <span id="report-count" class="count" title="New replies" hidden></span></button>
       <button data-tab="settings">Settings <span id="update-dot" class="count" title="Update available" hidden>1</span></button>
     </nav>
@@ -265,6 +267,10 @@
           </div>
         </section>
         <div id="stats-sums" class="stat-cards"></div>
+        <section id="stats-came" class="card pad" hidden>
+          <div class="ch">How much you cum <span id="stats-shot" class="hint"></span></div>
+          <div id="stats-came-sums" class="stat-tiles"></div>
+        </section>
         <div class="grid2">
           <section class="card pad">
             <div class="ch">Thrusts a day <span id="stats-day" class="hint">Last 14 days</span></div>
@@ -278,6 +284,33 @@
           <span class="hint">Depth is a share of the plug's length. A short brush isn't kept as a session.</span>
           <button id="stats-reset" class="small danger">Reset stats</button>
         </div>
+      </section>
+
+      <section id="tab-preg" class="view wide" hidden>
+        <header class="page-h">
+          <h1>Pregnancy</h1>
+          <p>Panels only show it with the Womb card on, and always in the anime style.</p>
+        </header>
+        <div class="grid2">
+          <section class="card pad">
+            <div id="preg-art"></div>
+            <div class="ch"><span id="preg-title">Not pregnant</span><span id="preg-pills" class="acts"></span><span id="preg-pct" class="mono dim"></span></div>
+            <progress id="preg-bar" max="100" value="0" aria-label="Progress" hidden></progress>
+            <ol id="preg-steps" class="preg-steps" hidden></ol>
+            <span id="preg-sub" class="hint"></span>
+            <span id="preg-away" class="hint" hidden>It goes on, but this avatar doesn't have the pregnancy system, or VRChat isn't running.</span>
+          </section>
+          <section class="card pad">
+            <label class="row switch"><span>Anime Style<span class="hint">Off: the womb cut open, like in a medical book.</span></span><input type="checkbox" id="preg-anime"><span class="knob"></span></label>
+            <div class="row"><span>Womb Color<span class="hint">Only in this window. Panels keep the usual pink.</span></span><span class="acts"><button id="preg-color-reset" class="small" hidden>Reset</button><input type="color" id="preg-color" aria-label="Womb Color"></span></div>
+            <label class="row switch"><span>Realistic Amounts<span class="hint">Off: fantasy amounts. Also changes them on the Stats page.</span></span><input type="checkbox" id="preg-real"><span class="knob"></span></label>
+            <div class="ch">Details <button id="preg-settings" class="small">Settings and controls</button></div>
+            <div id="preg-facts"></div>
+          </section>
+        </div>
+        <section class="card pad"><div class="ch">How it grows</div><div id="preg-stages" class="preg-stages"></div></section>
+        <div id="preg-sums" class="stat-cards"></div>
+        <section class="card pad"><div class="ch">Past pregnancies <span class="hint">The last 20, kept on this PC</span></div><div id="preg-past" class="stat-table"></div></section>
       </section>
 
       <section id="tab-help" class="view wide" hidden>

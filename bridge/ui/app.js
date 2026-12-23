@@ -27,6 +27,8 @@ function el(tag, attrs = {}, ...children) {
   for (const [k, v] of Object.entries(attrs)) {
     if (k === 'class') node.className = v;
     else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+    // The CSP refuses style attributes, but not styles set from here.
+    else if (k === 'style') node.style.cssText = v;
     else node.setAttribute(k, v);
   }
   for (const c of children) if (c != null && c !== false) node.append(c);
@@ -47,6 +49,7 @@ function showTab(name) {
   if (name === 'record') loadRecTargets();
   if (name === 'integrations') { renderInteg(); loadParams(); }
   if (name === 'stats') loadStats();
+  if (name === 'preg') pregPage.render();
   consoleTab(name === 'help');
 }
 for (const b of document.querySelectorAll('#tabs button')) b.addEventListener('click', () => showTab(b.dataset.tab));
@@ -1034,6 +1037,7 @@ function renderInteg() {
   const sel = INTEGS.find((x) => x.id === integSel && integShown(x, live));
   $('integ-detail').replaceChildren(...(sel ? sel.cards(integ, live) : []));
   $('stats-tab').hidden = !integ.adult.sps.enabled;
+  $('preg-tab').hidden = !integ.adult.pregnancy.enabled;
   $('start-steamvr').checked = integ.steamvr.enabled;
   $('sleep-row').hidden = LINUX || !integ.sleep.enabled;
   renderTiles();
@@ -1076,7 +1080,23 @@ function onStatusInteg() {
   if (key !== integKey && !typing) renderInteg();
   else { renderTiles(); renderLive(); }
   renderStatsLive();
+  pregPage.render();
 }
+$('preg-anime').addEventListener('change', async (e) => {
+  await saveInteg((n) => { n.adult.pregnancy.cutaway = !e.target.checked; });
+  pregPage.render();
+});
+const wombColor = async (v) => {
+  await saveInteg((n) => { n.adult.pregnancy.womb_color = v; });
+  pregPage.render();
+};
+$('preg-color').addEventListener('change', (e) => wombColor(e.target.value));
+$('preg-color-reset').addEventListener('click', () => { $('preg-color').blur(); wombColor(''); });
+$('preg-real').addEventListener('change', async (e) => {
+  await saveInteg((n) => { n.adult.real_amounts = e.target.checked; });
+  pregPage.render();
+});
+$('preg-settings').addEventListener('click', () => { goTo('pregnancy'); showTab('integrations'); });
 // Late enough that a click on a button of the pane still lands.
 $('integ-detail').addEventListener('focusout', () => setTimeout(onStatusInteg, 300));
 
@@ -1122,6 +1142,9 @@ function spsCards(i) {
     s.partners && numberRow('Counts after', s.partner_s, 5, 600, (n, v) => { n.adult.sps.partner_s = v; }, 's'),
     s.partners && status?.experiment && toggle('Rhythm check (experimental)', 'Holes that keep moving at exactly the same moments count as one partner, so one person in two holes isn\'t counted twice.', s.rhythm, (n, v) => { n.adult.sps.rhythm = v; }),
     s.partners && el('p', { class: 'hint foot-note' }, 'Either way round: they in you or you in them. Holes in use at the same time each count as a partner, and so does your own plug. Nyamote can\'t tell people apart: one person in two holes can count as two, two in one hole count as one, and the same person counts again in the next session or instance.')));
+  cards.push(card(toggle('I have a cock', 'Counts when you finish with your avatar\'s SPS plug, and how much. The bigger you are, the more. On the Stats page only.', s.cock, (n, v) => { n.adult.sps.cock = v; }),
+    s.cock && toggle('Realistic amounts', 'Off: fantasy amounts. Past numbers change too, and so does the fluid in Pregnancy.', i.adult.real_amounts, (n, v) => { n.adult.real_amounts = v; }),
+    s.cock && el('p', { class: 'hint foot-note' }, `${i.adult.real_amounts ? 4 : 125} ml each time at 1.6 m; twice as tall is eight times as much. Nyamote tells it from thrusts, then deep and still, then out, so it can miss one or count one too many.`)));
   cards.push(card(toggle('Chatbox line', 'Everyone near you in VRChat can read it. Leave it off if another app writes in your chatbox.', s.chatbox, (n, v) => { n.adult.sps.chatbox = v; }),
     s.chatbox && el('div', { class: 'row field' }, el('span', { class: 'dim' }, 'Text'), (() => {
       const t = el('input', { type: 'text', spellcheck: 'false', maxlength: '144', 'aria-label': 'Chatbox text', onchange: (e) => saveInteg((n) => { n.adult.sps.chat_text = e.target.value.trim(); }) });
@@ -1170,6 +1193,7 @@ function renderStatsLive() {
   $('stats-time').textContent = secs >= 3600 ? new Date(secs * 1000).toISOString().slice(11, 19) : `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
   $('stats-pace').textContent = String(s.pace ?? 0);
   $('stats-depth').textContent = `${s.depth ?? 0}%`;
+  $('stats-shot').textContent = s.shot ? `About ${pregPage.volume(pregPage.real(s.shot))} each time at your height now` : '';
   if (spsKey() !== statsKey && Date.now() - statsAt > 2000) loadStats();
 }
 
@@ -1184,6 +1208,11 @@ function drawStats(v) {
   const box = (title, s) => el('section', { class: 'card pad' }, el('span', { class: 'hint' }, title), el('b', {}, num.format(s.thrusts)),
     el('span', { class: 'hint' }, `${s.thrusts === 1 ? 'thrust' : 'thrusts'} · ${span(s.ms)} · ${count(s.sessions, 'session', 'sessions')}${partners ? ` · ${count(s.partners, 'partner', 'partners')}` : ''}`));
   $('stats-sums').replaceChildren(box('Today', v.today), box('Last 7 days', v.week), box('All time', v.total));
+
+  const cock = integ?.adult.sps.cock;
+  $('stats-came').hidden = !cock && !v.total.came;
+  $('stats-came-sums').replaceChildren(...[['Today', v.today], ['Last 7 days', v.week], ['All time', v.total]].map(([t, s]) =>
+    el('div', {}, el('span', { class: 'hint' }, t), el('b', {}, s.came ? pregPage.volume(pregPage.real(s.ml)) : '0 ml'), el('span', { class: 'hint' }, count(s.came, 'time', 'times')))));
 
   const most = Math.max(1, ...v.days.map(([, s]) => s.thrusts));
   const day = (d) => new Date(`${d}T12:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
@@ -1256,6 +1285,7 @@ function pregnancyCards(i, live) {
       c.enabled, (n, on) => { n.adult.pregnancy.enabled = on; }),
     c.enabled && liveRow('Status', 'live-pregnancy'),
     c.enabled && liveRow('Run by', 'live-preg-by'),
+    c.enabled && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Pictures and numbers'), el('button', { class: 'small', onclick: () => showTab('preg') }, 'Open Pregnancy')),
     c.enabled && toggle('Run it from Nyamote', 'Growth, kicks, labor and birth without another app. When Pregnancy OSC runs, Nyamote steps back.', plan.run, set('run')))];
   if (!c.enabled) return cards;
 

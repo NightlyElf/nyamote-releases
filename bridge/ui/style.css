@@ -358,6 +358,8 @@ button.danger.solid { background: var(--danger); border-color: var(--danger); co
 
 /* Stats */
 .stat-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+#stats-came .stat-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#stats-came .stat-tiles div { display: grid; }
 .stat-tiles b { font-size: 24px; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .stat-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .stat-cards b { display: block; font-size: 24px; line-height: 1.3; }
@@ -413,6 +415,37 @@ button.link.dim-link { color: var(--dim); }
 .pick-list button .hint { flex: none; margin: 0; }
 
 /* Pregnancy */
+#preg-bar { display: block; width: 100%; height: 10px; border: 0; border-radius: 999px; overflow: hidden; background: var(--s3); appearance: none; margin-bottom: 8px; }
+#preg-bar::-webkit-progress-bar { background: var(--s3); }
+#preg-bar::-webkit-progress-value { background: #ff6d9b; border-radius: 999px; }
+#preg-title { font-size: 17px; margin-right: auto; }
+#preg-facts .stat-line span:last-child { text-align: right; overflow-wrap: anywhere; min-width: 0; }
+#preg-facts .stat-line span:first-child { flex: none; }
+.preg-steps { display: flex; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 12px; color: var(--dim); }
+.preg-steps li { flex: 1; padding-top: 6px; border-top: 4px solid var(--s3); }
+.preg-steps li.done { border-color: #ffb3cb; }
+.preg-steps li.on { border-color: #ff6d9b; color: var(--text); font-weight: 600; }
+.preg-stages { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+.preg-stages .stage { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 8px 4px; border: 1px solid transparent; border-radius: 10px; font-size: 13px; }
+.preg-stages .stage.on { border-color: var(--accent); background: var(--s2); }
+.preg-stages .stage.later .preg-art { opacity: .4; }
+@media (max-width: 860px) { .preg-stages { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.preg-art { position: relative; width: 100%; max-width: 480px; margin: 0 auto 8px; }
+.preg-art img { display: block; width: 100%; height: auto; border-radius: 10px; }
+.preg-art .egg { position: absolute; width: auto; border-radius: 0; }
+.preg-art .layer, .preg-art .hollow { position: absolute; inset: 0; border-radius: 0; }
+/* The colour of the wearer, with the light and dark of the picture. */
+.preg-art { isolation: isolate; }
+.preg-art .tint { position: absolute; inset: 0; border-radius: 10px; mix-blend-mode: color; mask-size: 100% 100%; }
+.row input[type="color"] { flex: none; width: 44px; height: 28px; padding: 2px; border: 1px solid var(--line); border-radius: 6px; background: var(--s2); cursor: pointer; }
+/* The front of the nest, over the eggs. */
+.preg-art .rim { position: absolute; inset: 0; clip-path: polygon(100% 61%, 78.0% 61.0%, 76.6% 64.6%, 72.5% 67.8%, 66.0% 70.3%, 58.0% 71.9%, 49.0% 72.5%, 40.0% 71.9%, 32.0% 70.3%, 25.5% 67.8%, 21.4% 64.6%, 20.0% 61.0%, 0 61%, 0 100%, 100% 100%); }
+.preg-art .preg-n { position: absolute; right: 8px; bottom: 8px; padding: 2px 10px; border-radius: 999px; background: rgb(0 0 0 / .65); color: #fff; font-weight: 700; }
+.preg-art.thump img { animation: preg-thump .35s ease-out 2; }
+.preg-art.squeeze img { animation: preg-squeeze 5s ease-in-out infinite; }
+@keyframes preg-thump { 40% { scale: 1.02 .99; } }
+@keyframes preg-squeeze { 50% { scale: .97 1.01; } }
+@media (prefers-reduced-motion: reduce) { .preg-art img { animation: none !important; } }
 .row > button { flex: none; }
 .row.wrap { flex-wrap: wrap; justify-content: flex-start; gap: 8px; }
 .foot-note { margin: 0; padding: 0 14px 12px; }

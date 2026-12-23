@@ -278,6 +278,8 @@ impl XsOverlaySettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct AdultSettings {
+    /// The window shows cum in realistic amounts. Kept are always the fantasy ones, so past numbers follow.
+    pub real_amounts: bool,
     pub openshock: OpenShockSettings,
     pub pishock: PiShockSettings,
     pub toys: ToySettings,
@@ -312,11 +314,13 @@ pub struct SpsSettings {
     pub partner_s: u16,
     /// Zones that move together count as one partner (only for groups that may try new features).
     pub rhythm: bool,
+    /// The wearer has a cock: count when they finish with the avatar's plug, and how much.
+    pub cock: bool,
 }
 
 impl Default for SpsSettings {
     fn default() -> Self {
-        Self { enabled: false, idle_min: 5, show: SpsShow::default(), chatbox: false, chat_text: "♡ {thrusts} thrusts in {time}".into(), partners: false, partner_s: 30, rhythm: false }
+        Self { enabled: false, idle_min: 5, show: SpsShow::default(), chatbox: false, chat_text: "♡ {thrusts} thrusts in {time}".into(), partners: false, partner_s: 30, rhythm: false, cock: false }
     }
 }
 
@@ -436,6 +440,10 @@ impl Default for ShockButtonSettings {
 pub struct PregnancySettings {
     pub enabled: bool,
     pub plan: crate::pregnancy::Plan,
+    /// The bridge window shows the womb cut open instead of the anime style pictures. Panels never do.
+    pub cutaway: bool,
+    /// The womb's color in the bridge window as `#rrggbb`; empty: its own pink. Panels never get it.
+    pub womb_color: String,
     /// The speech test (only for groups that may try new features).
     pub speech: crate::speech::SpeechSettings,
 }

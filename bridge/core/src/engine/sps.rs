@@ -10,7 +10,9 @@ use serde::Serialize;
 use super::{Action, Engine, OscOut};
 use crate::depth::{self, Zone, ZoneKind};
 use crate::integrations::xsoverlay::Topic;
-use crate::spstats::{Book, Reading, Records, Sum, Tracker, View};
+use crate::finish::Finish;
+use crate::pregnancy::Plan;
+use crate::spstats::{amount, Book, Reading, Records, Sum, Tracker, View};
 
 /// The window hears about a change at most this often, the server a little less.
 const SHOW_EVERY: i64 = 500;
@@ -38,7 +40,9 @@ pub struct SpsLive {
     pub pace: u16,
     /// The session going on: thrusts, and seconds from its first to its last contact.
     pub session: Option<(u64, u64)>,
-    /// Goes up when the book changed in another way: a session closed, or a reset.
+    /// What the wearer would come now, in ml; 0 when that isn't counted.
+    pub shot: f64,
+    /// Goes up when the book changed in another way: a session closed, the wearer finished, or a reset.
     pub rev: u32,
 }
 
@@ -48,6 +52,8 @@ pub(super) struct Sps {
     /// The avatar's zones, when something here wants them: the stats, the thrust counter or a pregnancy.
     pub zones: Vec<Zone>,
     tracker: Tracker,
+    /// Follows the wearer's own plug.
+    finish: Finish,
     pub live: SpsLive,
     shown_at: i64,
     sent: Option<SpsStats>,
@@ -166,6 +172,8 @@ impl Engine {
         }
         let readings: Vec<Reading> =
             zones.iter().zip(depths).map(|(z, depth)| Reading { kind: z.kind, name: &z.name, depth }).collect();
+        let plug = readings.iter().filter(|r| r.kind == ZoneKind::Plug).flat_map(|r| r.depth).fold(0.0, f32::max);
+        let shot = if cfg.cock { amount(self.tall()) } else { 0.0 };
         let rhythm = cfg.rhythm && self.status.experiment;
         let s = &mut self.sps;
         s.tracker.rhythm = rhythm;
@@ -173,6 +181,14 @@ impl Engine {
         let (records, sessions) = (s.book.records.clone(), s.book.total.sessions);
         s.tracker.partner_ms = cfg.partners.then(|| partner_ms(cfg.partner_s));
         let closed = s.tracker.step(&mut s.book, now, &readings, idle);
+        // Told from how it ends, like someone finishing in the wearer.
+        if cfg.cock && s.finish.step(plug, &Plan::default(), now) {
+            if let Some(n) = &mut s.book.now {
+                n.sum.came += 1;
+                n.sum.ml += shot;
+                s.live.rev += 1;
+            }
+        }
         s.zones = zones;
         if closed {
             s.live.rev += 1;
@@ -196,6 +212,7 @@ impl Engine {
             depth: percent(s.tracker.depth),
             pace: s.tracker.pace(now),
             session,
+            shot,
             rev: s.live.rev,
         };
         let new = s.live != live;
@@ -400,6 +417,28 @@ mod tests {
 
     fn chats(out: &[Action]) -> Vec<String> {
         out.iter().filter_map(|a| if let Action::Osc(OscOut::Chatbox(t)) = a { Some(t.clone()) } else { None }).collect()
+    }
+
+    #[test]
+    fn the_wearer_finishing_counts_by_their_height() {
+        for cock in [true, false] {
+            let mut r = Rig::new(|s| s.cock = cock);
+            r.e.on_avatar(desc_with(&[("OGB/Pen/P/PenOthers", ParamKind::Float), (nyamote_protocol::rules::HEIGHT_PARAM, ParamKind::Float)]));
+            let finish = |r: &mut Rig| {
+                for d in [0.9, 0.3].repeat(16).into_iter().chain([0.9]) {
+                    r.e.on_param("OGB/Pen/P/PenOthers", Value::Float(d));
+                    r.ticks(5);
+                }
+                r.ticks(80);
+                r.e.on_param("OGB/Pen/P/PenOthers", Value::Float(0.0));
+                r.ticks(1300);
+            };
+            finish(&mut r);
+            r.e.on_param(nyamote_protocol::rules::HEIGHT_PARAM, Value::Float(3.2));
+            finish(&mut r);
+            let sum = r.e.sps_view(r.now).total;
+            assert_eq!((sum.came, sum.ml.round()), if cock { (2, 1125.0) } else { (0, 0.0) }, "125 ml, then eight times that");
+        }
     }
 
     #[test]

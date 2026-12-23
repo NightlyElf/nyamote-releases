@@ -82,6 +82,9 @@ pub enum BridgeMsg {
     Counted { counts: Vec<Count> },
     /// The wearer reset a counter to zero from the bridge window.
     CounterReset { kind: CounterKind },
+    /// The SPS stats the wearer lets panels show, at most once a second. `None` when there is nothing to
+    /// show (off, or not sharing). Older servers ignore it.
+    SpsStats { stats: Option<SpsStats> },
 }
 
 /// How many of one kind.
@@ -134,6 +137,76 @@ pub struct IntegrationState {
     /// Timed locks (Chaster, Emlalock) the wearer shows. Older bridges leave it out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub locks: Vec<TimeLock>,
+    /// SPS stats run and the wearer lets panels show some. Older bridges leave it out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sps: bool,
+}
+
+/// SPS stats for the panels. Each part is there only when the wearer shows it. The history itself stays
+/// on the wearer's PC.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpsStats {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub now: Option<SpsNow>,
+    /// The session going on; zeros between sessions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<SpsSum>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub today: Option<SpsSum>,
+    /// The last 7 days, today included.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub week: Option<SpsSum>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<SpsSum>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub records: Option<SpsRecords>,
+    /// All thrusts by the wearer themself, and by others.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub solo: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub partner: Option<u64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub zones: Vec<SpsZone>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpsNow {
+    pub active: bool,
+    /// Percent of the plug.
+    pub depth: u8,
+    /// Thrusts per minute.
+    pub pace: u16,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpsSum {
+    pub thrusts: u64,
+    pub secs: u64,
+    #[serde(default)]
+    pub sessions: u32,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpsRecords {
+    /// The longest session, in seconds.
+    pub longest: u32,
+    /// The most thrusts in a session.
+    pub most: u64,
+    /// Thrusts per minute.
+    pub fastest: u16,
+    /// Percent.
+    pub deepest: u8,
+}
+
+/// A socket or plug, by its name on the avatar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpsZone {
+    pub name: String,
+    #[serde(default)]
+    pub plug: bool,
+    pub thrusts: u64,
+    pub secs: u64,
 }
 
 /// A chastity device, cuffs or a lockbox kept shut by a timer at Chaster or Emlalock. Viewers may only

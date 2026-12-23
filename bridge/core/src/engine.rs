@@ -22,9 +22,12 @@ mod integ;
 mod leash;
 mod preg;
 mod record;
+mod sps;
 
 pub use record::{RecordPhase, RecordView};
 pub use counters::CounterLive;
+pub(crate) use counters::Strokes;
+pub use sps::SpsLive;
 pub use integ::LiveIntegrations;
 pub use preg::{PregCmd, PregView};
 
@@ -58,6 +61,8 @@ pub enum Action {
     SaveLocks(Vec<crate::integrations::locks::Added>),
     /// Write the pregnancy file.
     SavePregnancy(Box<crate::pregnancy::Book>),
+    /// Write the SPS stats file.
+    SaveSps(Box<crate::spstats::Book>),
 }
 
 /// One OSC message for VRChat.
@@ -71,6 +76,8 @@ pub enum OscOut {
     Input { axis: &'static str, value: f32 },
     /// `/input/<name>` with an int: 1 held down, 0 let go.
     Button { name: &'static str, down: bool },
+    /// The wearer's own chatbox line; empty clears it.
+    Chatbox(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -254,6 +261,7 @@ pub struct Engine {
     /// The VPS fertile value last sent, for which avatar.
     fertile_sent: Option<(String, bool)>,
     preg: preg::Preg,
+    sps: sps::Sps,
     status: Status,
 }
 
@@ -281,6 +289,7 @@ impl Engine {
             cycle: (0, 0, false),
             fertile_sent: None,
             preg: preg::Preg::default(),
+            sps: sps::Sps::default(),
             status: Status { sharing: true, safe_mode, ..Status::default() },
         }
     }
@@ -293,6 +302,7 @@ impl Engine {
         s.record = self.rec.view();
         s.integrations.counters = self.counters_live();
         s.integrations.preg = self.preg_view();
+        s.integrations.sps = self.sps.live.clone();
         s.safety = (1..=self.safety_count())
             .map(|n| {
                 let name = self.safety_names.get(usize::from(n) - 1).map(|s| s.trim()).filter(|s| !s.is_empty());
@@ -480,6 +490,7 @@ impl Engine {
         }
         // The server keeps integration state across connections, so all of it is sent again.
         self.integ.sent = None;
+        self.sps_unsent();
         self.push_integrations(&mut out);
         let i = &self.status.integrations;
         out.push(Action::Server(BridgeMsg::HeartRate { bpm: i.heart_rate }));

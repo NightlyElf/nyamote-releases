@@ -223,8 +223,58 @@ pub struct AdultSettings {
     pub coyote: CoyoteSettings,
     /// Count thrusts (from SPS, or a thrust counter prefab).
     pub thrust: CounterCfg,
+    /// Sessions, thrusts, time, depth and pace from SPS.
+    pub sps: SpsSettings,
     pub chaster: ChasterSettings,
     pub emlalock: EmlalockSettings,
+}
+
+/// SPS stats, kept on this PC.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpsSettings {
+    pub enabled: bool,
+    /// Minutes without contact that end a session, 1–60.
+    pub idle_min: u8,
+    /// What panels with the SPS stats widget get.
+    pub show: SpsShow,
+    /// Write `chat_text` in the VRChat chatbox during a session.
+    pub chatbox: bool,
+    /// May hold {thrusts}, {time}, {pace}, {depth}, {today} and {total}.
+    pub chat_text: String,
+}
+
+impl Default for SpsSettings {
+    fn default() -> Self {
+        Self { enabled: false, idle_min: 5, show: SpsShow::default(), chatbox: false, chat_text: "♡ {thrusts} thrusts in {time}".into() }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpsShow {
+    /// Contact, depth and pace right now.
+    pub now: bool,
+    pub session: bool,
+    /// Today and the last 7 days.
+    pub today: bool,
+    pub total: bool,
+    pub records: bool,
+    pub split: bool,
+    /// Each zone, by its name on the avatar.
+    pub zones: bool,
+}
+
+impl Default for SpsShow {
+    fn default() -> Self {
+        Self { now: true, session: true, today: false, total: true, records: false, split: false, zones: false }
+    }
+}
+
+impl SpsShow {
+    pub fn any(&self) -> bool {
+        self.now || self.session || self.today || self.total || self.records || self.split || self.zones
+    }
 }
 
 /// Locks on the wearer's Chaster account.

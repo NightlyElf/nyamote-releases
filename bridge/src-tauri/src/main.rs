@@ -403,6 +403,17 @@ fn reset_counter(state: State<'_, App>, kind: nyamote_bridge::CounterKind) {
     state.bridge.send(Command::ResetCounter(kind));
 }
 
+/// The SPS stats for the Stats page. Nothing is asked of the server.
+#[tauri::command]
+async fn sps_stats(state: State<'_, App>) -> CmdResult<nyamote_bridge::spstats::View> {
+    state.bridge.sps_view().await.ok_or_else(|| "The bridge is closing.".to_owned())
+}
+
+#[tauri::command]
+fn reset_sps(state: State<'_, App>) {
+    state.bridge.send(Command::ResetSps);
+}
+
 #[tauri::command]
 async fn record_targets(state: State<'_, App>, avatar: String) -> CmdResult<serde_json::Value> {
     let (url, token) = server_login(&state)?;
@@ -501,6 +512,7 @@ fn main() {
                 integrations: settings.integrations.clone(),
                 pregnancy_file: Some(data_dir.join("pregnancy.json")),
                 locks_file: Some(data_dir.join("locks.json")),
+                sps_file: Some(data_dir.join("sps-stats.json")),
                 ..Options::default()
             };
             let bridge = tauri::async_runtime::block_on(start(opts))?;
@@ -605,6 +617,8 @@ fn main() {
             record_stop,
             record_discard,
             reset_counter,
+            sps_stats,
+            reset_sps,
             pregnancy,
             record_targets,
             record_add,

@@ -66,6 +66,8 @@ pub fn encode(out: &OscOut) -> Vec<u8> {
         OscOut::Height(m) => (EYE_HEIGHT_ADDRESS.to_owned(), vec![OscType::Float(*m)]),
         OscOut::AvatarChange(id) => (AVATAR_CHANGE.to_owned(), vec![OscType::String(id.clone())]),
         OscOut::Input { axis, value } => (format!("/input/{axis}"), vec![OscType::Float(*value)]),
+        // Sent at once, without the notification sound.
+        OscOut::Chatbox(text) => ("/chatbox/input".to_owned(), vec![OscType::String(text.clone()), OscType::Bool(true), OscType::Bool(false)]),
         OscOut::Button { name, down } => (format!("/input/{name}"), vec![OscType::Int(i32::from(*down))]),
     };
     rosc::encoder::encode(&OscPacket::Message(OscMessage { addr, args })).unwrap_or_default()
@@ -195,6 +197,14 @@ pub fn pick_address(addrs: &[IpAddr]) -> Option<IpAddr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chatbox_line_is_shown_at_once_and_silently() {
+        let (_, p) = rosc::decoder::decode_udp(&encode(&OscOut::Chatbox("hi ♡".into()))).unwrap();
+        let OscPacket::Message(m) = p else { panic!("not a message") };
+        assert_eq!(m.addr, "/chatbox/input");
+        assert_eq!(m.args, vec![OscType::String("hi ♡".into()), OscType::Bool(true), OscType::Bool(false)]);
+    }
 
     #[test]
     fn osc_round_trip() {

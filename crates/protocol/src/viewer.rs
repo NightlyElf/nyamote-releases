@@ -103,6 +103,8 @@ pub enum ViewOut {
     Estim { status: Option<EstimLive> },
     /// Headpat, boop and thrust counts. Older clients ignore it.
     Counters { counts: Vec<CounterView> },
+    /// SPS stats, only on panels with that widget; `None` when there is nothing to show. Older clients ignore it.
+    SpsStats { stats: Option<crate::bridge::SpsStats> },
     NowPlaying { track: Option<Track> },
     /// Sharing stopped or the bridge went offline.
     Online { online: bool },
@@ -193,6 +195,9 @@ pub struct PanelView {
     /// Counters the panel shows (headpats, boops, and on 18+ panels thrusts); live counts come in `Counters`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub counters: Vec<crate::prefabs::CounterKind>,
+    /// The SPS stats card (panels with that widget); the numbers come in `SpsStats`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sps: bool,
     /// The id of the panel's theme (older apps know some by id).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
@@ -437,6 +442,7 @@ mod tests {
             cycle: Some(CycleView { start: 10, length: 2_419_200, now: 20 }),
             asleep: Some(true),
             counters: vec![crate::prefabs::CounterKind::Headpat],
+            sps: false,
             theme: Some("nyamote".into()),
             look: Some(ThemeLook { id: "nyamote".into(), light: false, colors: [("bg".to_string(), "#0b0c0f".to_string())].into() }),
             cosmetics: None,

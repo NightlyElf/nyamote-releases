@@ -30,6 +30,7 @@ pub struct LiveIntegrations {
     /// Pregnancy status as the panel shows it.
     pub pregnancy: Option<Pregnancy>,
     pub preg: super::PregView,
+    pub sps: super::SpsLive,
     /// The Coyote e-stim box, while connected.
     pub estim: Option<EstimLive>,
     /// Switched-on counters (headpats, boops, thrusts).
@@ -134,6 +135,7 @@ impl Engine {
             estim: self.estim_listed(),
             counters: self.counters_listed(),
             locks: self.locks_listed(),
+            sps: s.adult.sps.enabled && s.adult.sps.show.any(),
         }
     }
 

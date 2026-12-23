@@ -46,6 +46,7 @@ function showTab(name) {
   if (name === 'help') loadReports();
   if (name === 'record') loadRecTargets();
   if (name === 'integrations') { renderInteg(); loadParams(); }
+  if (name === 'stats') loadStats();
   consoleTab(name === 'help');
 }
 for (const b of document.querySelectorAll('#tabs button')) b.addEventListener('click', () => showTab(b.dataset.tab));
@@ -799,6 +800,15 @@ const INTEGS = [
     state: (i, live) => counterState(i.adult.thrust, live, 'thrust'),
     cards: (i) => [counterCard('thrust', 'Thrust counter', 'Counts thrusts from SPS on your avatar, or follows a thrust counter prefab. Shown on panels with the Thrust counter widget on.',
       i.adult.thrust, (n) => n.adult.thrust)] },
+  { id: 'sps', name: 'SPS stats', adult: true, group: 'avatar',
+    on: (i) => i.adult.sps.enabled,
+    state: (i, live) => {
+      if (!i.adult.sps.enabled) return ['off', 'Off'];
+      const s = live.sps ?? {};
+      if (!s.zones) return ['warn', 'No SPS on this avatar'];
+      return ['ok', s.session ? `${count(s.session[0], 'thrust', 'thrusts')} this session` : plural(s.zones, 'zone', 'zones')];
+    },
+    cards: spsCards },
   { id: 'pregnancy', name: 'Pregnancy', adult: true, group: 'avatar',
     on: (i) => i.adult.pregnancy.enabled,
     state: (i, live) => {
@@ -962,6 +972,7 @@ function renderInteg() {
   // An integration that isn't listed doesn't keep its settings on the page.
   const sel = INTEGS.find((x) => x.id === integSel && integShown(x, live));
   $('integ-detail').replaceChildren(...(sel ? sel.cards(integ, live) : []));
+  $('stats-tab').hidden = !integ.adult.sps.enabled;
   $('start-steamvr').checked = integ.steamvr.enabled;
   $('sleep-row').hidden = LINUX || !integ.sleep.enabled;
   renderTiles();
@@ -1003,6 +1014,7 @@ function onStatusInteg() {
   const typing = $('integ-detail').contains(document.activeElement) && document.activeElement.matches('input[type="text"], input[type="number"], input[type="password"]');
   if (key !== integKey && !typing) renderInteg();
   else { renderTiles(); renderLive(); }
+  renderStatsLive();
 }
 // Late enough that a click on a button of the pane still lands.
 $('integ-detail').addEventListener('focusout', () => setTimeout(onStatusInteg, 300));
@@ -1024,6 +1036,116 @@ function counterCard(kind, title, hint, cfg, at) {
         }
       } }, 'Reset')));
 }
+
+// --- SPS stats --------------------------------------------------------------
+
+const num = new Intl.NumberFormat();
+const count = (n, one, many) => `${num.format(n)} ${n === 1 ? one : many}`;
+
+const SPS_SHOW = [
+  ['now', 'Right now', 'Depth and pace, live.'], ['session', 'This session', ''], ['today', 'Today and last 7 days', ''], ['total', 'All time', ''],
+  ['records', 'Records', ''], ['split', 'Solo and with others', ''], ['zones', 'Zones', 'By their names on your avatar.'],
+];
+
+function spsCards(i) {
+  const s = i.adult.sps;
+  const cards = [card(
+    toggle('SPS stats', 'Sessions, thrusts, time, depth and pace from SPS on your avatar. The history stays on this PC.', s.enabled, (n, v) => { n.adult.sps.enabled = v; }),
+    s.enabled && numberRow('Session ends after', s.idle_min, 1, 60, (n, v) => { n.adult.sps.idle_min = v; }, 'min'),
+    s.enabled && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Your numbers'), el('button', { class: 'small', onclick: () => showTab('stats') }, 'Open Stats')))];
+  if (!s.enabled) return cards;
+  cards.push(card(el('div', { class: 'row head' }, 'What viewers see'),
+    ...SPS_SHOW.map(([k, title, hint]) => toggle(title, hint, s.show[k], (n, v) => { n.adult.sps.show[k] = v; })),
+    el('p', { class: 'hint foot-note' }, 'Only on panels with the SPS stats widget on, and only while you share.')));
+  cards.push(card(toggle('Chatbox line', 'Everyone near you in VRChat can read it. Leave it off if another app writes in your chatbox.', s.chatbox, (n, v) => { n.adult.sps.chatbox = v; }),
+    s.chatbox && el('div', { class: 'row field' }, el('span', { class: 'dim' }, 'Text'), (() => {
+      const t = el('input', { type: 'text', spellcheck: 'false', maxlength: '144', 'aria-label': 'Chatbox text', onchange: (e) => saveInteg((n) => { n.adult.sps.chat_text = e.target.value.trim(); }) });
+      t.value = s.chat_text;
+      return el('span', { class: 'num' }, t);
+    })()),
+    s.chatbox && el('p', { class: 'hint foot-note' }, 'You can use {thrusts}, {time}, {pace}, {depth}, {today} and {total}. It shows during a session, and not in Safety mode.')));
+  return cards;
+}
+
+/** 45 s, 12 min, 3 h 5 min */
+function span(ms) {
+  const s = Math.floor(ms / 1000), m = Math.floor(s / 60);
+  return s < 60 ? `${s} s` : m < 60 ? `${m} min` : `${num.format(Math.floor(m / 60))} h ${m % 60} min`;
+}
+const pct = (d) => `${Math.round(d * 100)}%`;
+
+let statsAt = 0;
+let statsKey = '';
+let statsBusy = false;
+
+/** The whole book, asked from the bridge while the page is open and something changed. */
+async function loadStats() {
+  if (statsBusy) return;
+  statsBusy = true;
+  statsAt = Date.now();
+  statsKey = spsKey();
+  try { drawStats(await invoke('sps_stats')); showError('stats-error', null); }
+  catch (err) { showError('stats-error', err); }
+  statsBusy = false;
+  renderStatsLive();
+}
+
+const spsKey = () => { const s = status?.integrations?.sps ?? {}; return JSON.stringify([s.rev, s.session]); };
+
+function renderStatsLive() {
+  const on = !!integ?.adult.sps.enabled;
+  $('stats-tab').hidden = !on;
+  if ($('tab-stats').hidden) return;
+  if (!on) return showTab('integrations');
+  const s = status?.integrations?.sps ?? {};
+  const [thrusts, secs] = s.session ?? [0, 0];
+  $('stats-live-title').textContent = s.active ? 'Active now' : s.session ? 'Session paused' : 'Between sessions';
+  $('stats-live-sub').textContent = s.zones ? `${plural(s.zones, 'zone', 'zones')} on this avatar` : 'No SPS on this avatar';
+  $('stats-thrusts').textContent = num.format(thrusts);
+  $('stats-time').textContent = secs >= 3600 ? new Date(secs * 1000).toISOString().slice(11, 19) : `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+  $('stats-pace').textContent = String(s.pace ?? 0);
+  $('stats-depth').textContent = `${s.depth ?? 0}%`;
+  if (spsKey() !== statsKey && Date.now() - statsAt > 2000) loadStats();
+}
+
+function statsTable(id, head, rows, empty) {
+  $(id).replaceChildren(...(rows.length
+    ? [el('table', {}, el('thead', {}, el('tr', {}, ...head.map((h) => el('th', {}, h)))), el('tbody', {}, ...rows.map((r) => el('tr', {}, ...r.map((c) => el('td', { title: c }, c))))))]
+    : [el('p', { class: 'empty-s' }, empty)]));
+}
+
+function drawStats(v) {
+  const box = (title, s) => el('section', { class: 'card pad' }, el('span', { class: 'hint' }, title), el('b', {}, num.format(s.thrusts)),
+    el('span', { class: 'hint' }, `${s.thrusts === 1 ? 'thrust' : 'thrusts'} · ${span(s.ms)} · ${count(s.sessions, 'session', 'sessions')}`));
+  $('stats-sums').replaceChildren(box('Today', v.today), box('Last 7 days', v.week), box('All time', v.total));
+
+  const most = Math.max(1, ...v.days.map(([, s]) => s.thrusts));
+  const day = (d) => new Date(`${d}T12:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  const say = (t) => { $('stats-day').textContent = t; };
+  $('stats-days').replaceChildren(...v.days.map(([d, s], n) => {
+    const text = `${day(d)}: ${count(s.thrusts, 'thrust', 'thrusts')}, ${span(s.ms)}`;
+    const show = () => say(text), hide = () => say('Last 14 days');
+    return el('div', { class: 'bar', tabindex: '0', role: 'img', 'aria-label': text, onmouseenter: show, onmouseleave: hide, onfocus: show, onblur: hide },
+      el('span', { class: 'fill', style: `height: ${s.thrusts ? Math.max(3, Math.round(s.thrusts / most * 146)) : 0}px` }), el('span', { class: 'lbl' }, n % 2 ? String(Number(d.slice(8))) : ''));
+  }));
+
+  const r = v.records;
+  $('stats-records').replaceChildren(...[
+    ['Longest session', span(r.longest_ms)], ['Most thrusts in a session', num.format(r.most_thrusts)], ['Fastest pace', `${r.fastest} a minute`],
+    ['Deepest', pct(v.total.deepest)], ['Average depth', pct(v.average)], ['With others', count(v.total.thrusts - v.total.solo, 'thrust', 'thrusts')], ['Solo', count(v.total.solo, 'thrust', 'thrusts')],
+  ].map(([k, x]) => el('div', { class: 'stat-line' }, el('span', { class: 'dim' }, k), el('span', {}, x))));
+
+  statsTable('stats-zones', ['Zone', 'Thrusts', 'Sessions', 'Time', 'Deepest', 'Average'],
+    v.zones.map(([z, avg]) => [z.kind === 'plug' ? `${z.name} (plug)` : z.name, num.format(z.thrusts), num.format(z.sessions), span(z.ms), pct(z.deepest), pct(avg)]), 'Nothing yet.');
+  statsTable('stats-sessions', ['Started', 'Length', 'Thrusts', 'Fastest', 'Average depth', 'Zones'],
+    v.sessions.map(([s, avg]) => [when(s.start / 1000), span(s.end - s.start), num.format(s.thrusts), `${s.fastest} a minute`, pct(avg), s.zones.map((z) => z.name).join(', ')]), 'Your sessions show up here once they end.');
+}
+
+$('stats-reset').addEventListener('click', async () => {
+  if (await ask('Every session, total and record is deleted from this PC. This can\'t be undone.', { title: 'Reset your SPS stats?', ok: 'Reset', danger: true })) {
+    try { await invoke('reset_sps'); await loadStats(); } catch (err) { showError('stats-error', err); }
+  }
+});
 
 // --- pregnancy --------------------------------------------------------------
 

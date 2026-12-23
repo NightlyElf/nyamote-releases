@@ -61,7 +61,7 @@ fn is_depth(name: &str) -> bool {
 
 /// Finds strokes in a depth signal: one count per rise, with hysteresis so jitter is not a stroke.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Strokes {
+pub(crate) struct Strokes {
     /// Waiting for the depth to rise (true) or to fall back (false).
     rising: bool,
     low: f32,
@@ -76,7 +76,7 @@ impl Default for Strokes {
 
 impl Strokes {
     /// The depth now; true when a stroke just counted.
-    fn feed(&mut self, depth: f32) -> bool {
+    pub(crate) fn feed(&mut self, depth: f32) -> bool {
         if self.rising {
             self.low = self.low.min(depth);
             if depth - self.low >= RISE && depth > MIN_DEPTH {
@@ -125,6 +125,8 @@ impl Engine {
         c.depths.clear();
         c.strokes = Strokes::default();
         c.sources = Default::default();
+        self.refresh_sps();
+        let c = &mut self.counters;
         let Some(a) = &self.avatar else { return };
         let s = &self.integ.settings;
         for kind in CounterKind::ALL {

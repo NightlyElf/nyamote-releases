@@ -28,6 +28,7 @@
       <button data-tab="viewers">Viewers <span id="viewer-count" class="count" hidden></span></button>
       <button data-tab="record">Record <span id="rec-dot" class="rec-dot" title="Recording" hidden></span></button>
       <button data-tab="integrations">Integrations <span id="integ-count" class="count warn" title="Need attention" hidden></span></button>
+      <button id="stats-tab" data-tab="stats" hidden>Stats</button>
       <button data-tab="help">Help <span id="report-count" class="count" title="New replies" hidden></span></button>
       <button data-tab="settings">Settings <span id="update-dot" class="count" title="Update available" hidden>1</span></button>
     </nav>
@@ -245,6 +246,37 @@
             <p id="integ-none" class="empty-s" hidden>Nothing matches this filter.</p>
           </div>
           <aside id="integ-detail" class="integ-detail" aria-live="polite"></aside>
+        </div>
+      </section>
+
+      <section id="tab-stats" class="view wide" hidden>
+        <header class="page-h">
+          <h1>SPS stats</h1>
+          <p>Kept on this PC. Panels only get what you pick in Integrations.</p>
+        </header>
+        <p id="stats-error" class="error" hidden></p>
+        <section class="card pad">
+          <div class="ch"><span id="stats-live-title">Between sessions</span><span id="stats-live-sub" class="hint"></span></div>
+          <div class="stat-tiles">
+            <div><span class="hint">Thrusts</span><b id="stats-thrusts">0</b></div>
+            <div><span class="hint">Session time</span><b id="stats-time">0:00</b></div>
+            <div><span class="hint">Pace, a minute</span><b id="stats-pace">0</b></div>
+            <div><span class="hint">Depth</span><b id="stats-depth">0%</b></div>
+          </div>
+        </section>
+        <div id="stats-sums" class="stat-cards"></div>
+        <div class="grid2">
+          <section class="card pad">
+            <div class="ch">Thrusts a day <span id="stats-day" class="hint">Last 14 days</span></div>
+            <div id="stats-days" class="bars"></div>
+          </section>
+          <section class="card pad"><div class="ch">Records</div><div id="stats-records"></div></section>
+        </div>
+        <section class="card pad"><div class="ch">Zones</div><div id="stats-zones" class="stat-table"></div></section>
+        <section class="card pad"><div class="ch">Past sessions</div><div id="stats-sessions" class="stat-table"></div></section>
+        <div class="row foot">
+          <span class="hint">Depth is a share of the plug's length. A short brush isn't kept as a session.</span>
+          <button id="stats-reset" class="small danger">Reset stats</button>
         </div>
       </section>
 

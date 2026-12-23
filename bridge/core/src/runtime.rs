@@ -59,6 +59,8 @@ pub struct Options {
     pub pregnancy_file: Option<PathBuf>,
     /// Where the time viewers added to locks is kept.
     pub locks_file: Option<PathBuf>,
+    /// Where the SPS stats are kept.
+    pub sps_file: Option<PathBuf>,
     /// The wearer's integrations (all off by default).
     pub integrations: IntegrationSettings,
 }
@@ -80,6 +82,7 @@ impl Default for Options {
             vrchat_log_dir: vrclog::default_log_dir(),
             pregnancy_file: None,
             locks_file: None,
+            sps_file: None,
             integrations: IntegrationSettings::default(),
         }
     }
@@ -111,6 +114,10 @@ pub enum Command {
     RecordDiscard,
     /// Set a counter back to zero, here and on the server.
     ResetCounter(nyamote_protocol::prefabs::CounterKind),
+    /// Everything the Stats page shows.
+    SpsView(oneshot::Sender<crate::spstats::View>),
+    /// Throw the SPS stats away.
+    ResetSps,
     /// The wearer runs or changes their pregnancy.
     Pregnancy(crate::engine::PregCmd),
     /// Read the locks of a service again, after the wearer opened one.
@@ -167,6 +174,13 @@ impl Handle {
         rx.await.unwrap_or_default()
     }
 
+    /// The SPS stats, for the Stats page. They never leave this PC as a whole.
+    pub async fn sps_view(&self) -> Option<crate::spstats::View> {
+        let (tx, rx) = oneshot::channel();
+        self.send(Command::SpsView(tx));
+        rx.await.ok()
+    }
+
     /// Stop sharing (reason: app closing) and wait, briefly, for the server to hear it.
     pub async fn shutdown(&self) {
         let (tx, rx) = oneshot::channel();
@@ -212,6 +226,9 @@ pub async fn start(opts: Options) -> Result<Handle> {
     if let Some(f) = &opts.locks_file {
         engine.set_lock_added(crate::integrations::locks::load_added(f));
     }
+    if let Some(f) = &opts.sps_file {
+        engine.set_sps_book(crate::spstats::Book::load(f));
+    }
     let (status_tx, status_rx) = watch::channel(engine.status());
     let (events_tx, _) = broadcast::channel(32);
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
@@ -240,6 +257,7 @@ pub async fn start(opts: Options) -> Result<Handle> {
         shock_button_port: None,
         pregnancy_file: opts.pregnancy_file.clone(),
         locks_file: opts.locks_file.clone(),
+        sps_file: opts.sps_file.clone(),
     };
     rt.set_integrations(opts.integrations);
     rt.connect(opts.server_url, opts.token);
@@ -294,6 +312,7 @@ struct Runtime {
     shock_button_port: Option<u16>,
     pregnancy_file: Option<PathBuf>,
     locks_file: Option<PathBuf>,
+    sps_file: Option<PathBuf>,
 }
 
 async fn next_link_event(link: &mut Option<LinkTask>) -> Option<LinkEvent> {
@@ -373,6 +392,10 @@ impl Runtime {
                     if let Some(a) = self.engine.take_counts(Instant::now()) {
                         self.apply(vec![a]);
                     }
+                    let (actions, new) = self.engine.sps_tick(unix_ms() as i64);
+                    if new || !actions.is_empty() {
+                        self.apply(actions);
+                    }
                 }
                 _ = probe.tick() => {
                     let actions = self.engine.on_clock((unix_ms() / 1000) as i64);
@@ -432,6 +455,13 @@ impl Runtime {
                         }
                     }
                 }
+                Action::SaveSps(book) => {
+                    if let Some(f) = &self.sps_file {
+                        if let Err(e) = book.save(f) {
+                            tracing::warn!("saving the SPS stats: {e:#}");
+                        }
+                    }
+                }
                 Action::SavePregnancy(book) => {
                     if let Some(f) = &self.pregnancy_file {
                         if let Err(e) = book.save(f) {
@@ -477,6 +507,11 @@ impl Runtime {
             Command::RecordStop => self.engine.stop_recording(unix_ms()),
             Command::RecordDiscard => self.engine.discard_recording(),
             Command::ResetCounter(kind) => self.engine.reset_counter(kind),
+            Command::SpsView(tx) => {
+                let _ = tx.send(self.engine.sps_view(unix_ms() as i64));
+                Vec::new()
+            }
+            Command::ResetSps => self.engine.sps_reset(),
             Command::Pregnancy(cmd) => self.engine.preg_command(cmd),
             Command::ReadLocks(service) => {
                 self.running.lock(crate::integrations::locks::LockCmd { service, id: String::new(), seconds: 0 });
@@ -665,6 +700,7 @@ impl Runtime {
         let mut actions = self.engine.set_sharing(false, StopReason::AppClosing);
         actions.extend(self.engine.stop_toys());
         actions.extend(self.engine.preg_close());
+        actions.extend(self.engine.sps_end());
         self.apply(actions);
         // Dropping the device feeds lets them stop every toy before the process ends.
         self.running.update(&IntegrationSettings::default());

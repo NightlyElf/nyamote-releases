@@ -356,6 +356,23 @@ button.danger.solid { background: var(--danger); border-color: var(--danger); co
 .integ-detail .about { padding: 2px 14px 12px; margin: 0; font-size: 12.5px; color: var(--dim); }
 @media (max-width: 900px) { .integ-wrap { flex-direction: column-reverse; } .integ-detail { width: 100%; position: static; } }
 
+/* Stats */
+.stat-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.stat-tiles b { font-size: 24px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.stat-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.stat-cards b { display: block; font-size: 24px; line-height: 1.3; }
+.bars { display: flex; height: 170px; }
+.bar { flex: 1; min-width: 0; padding: 0 1px; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; outline: none; border-radius: 4px; }
+.bar:hover, .bar:focus-visible { background: var(--s2); }
+.bar .fill { width: 100%; max-width: 22px; background: var(--accent); border-radius: 4px 4px 0 0; flex: none; }
+.bar .lbl { flex: none; width: 100%; height: 20px; line-height: 20px; border-top: 1px solid var(--line); font-size: 11px; color: var(--dim); text-align: center; }
+.stat-line { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; font-size: 13.5px; }
+.stat-table { overflow: auto; max-height: 340px; }
+.stat-table table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.stat-table th { text-align: left; font-weight: 400; font-size: 12px; color: var(--dim); padding: 4px 12px 6px 0; position: sticky; top: 0; background: var(--s1); }
+.stat-table td { padding: 7px 12px 7px 0; border-top: 1px solid var(--s3); max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 720px) { .stat-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .stat-cards { grid-template-columns: 1fr; } }
+
 /* Help */
 .grid2.top > * { min-width: 0; }
 .console-card { display: flex; flex-direction: column; }

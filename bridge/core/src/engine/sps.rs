@@ -1,0 +1,439 @@
+//! SPS stats: reads the avatar's sockets and plugs, keeps the wearer's book, tells the panels what the
+//! wearer picked, and writes a line in the VRChat chatbox when they want one.
+
+use nyamote_protocol::bridge::{BridgeMsg, SpsNow, SpsRecords, SpsStats, SpsSum, SpsZone};
+use nyamote_protocol::value::{ParamKind, Value};
+use serde::Serialize;
+
+use super::{Action, Engine, OscOut};
+use crate::depth::{self, Zone, ZoneKind};
+use crate::spstats::{Book, Reading, Sum, Tracker, View};
+
+/// The window hears about a change at most this often, the server a little less.
+const SHOW_EVERY: i64 = 500;
+const SEND_EVERY: i64 = 1000;
+const SAVE_EVERY: i64 = 60_000;
+/// VRChat drops chatbox lines that come faster than about one in 1.5 seconds.
+const CHAT_EVERY: i64 = 3000;
+/// VRChat hides a line after a while, so an unchanged one is sent again.
+const CHAT_AGAIN: i64 = 20_000;
+/// The line goes away this long after the last contact.
+const CHAT_AFTER: i64 = 30_000;
+/// VRChat's own limit.
+pub const CHAT_MAX: usize = 144;
+/// Zones a panel lists.
+const PANEL_ZONES: usize = 8;
+
+/// What the window shows live.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct SpsLive {
+    /// Sockets and plugs on this avatar.
+    pub zones: usize,
+    /// Someone is in now, how deep (percent) and how fast (thrusts per minute).
+    pub active: bool,
+    pub depth: u8,
+    pub pace: u16,
+    /// The session going on: thrusts, and seconds from its first to its last contact.
+    pub session: Option<(u64, u64)>,
+    /// Goes up when the book changed in another way: a session closed, or a reset.
+    pub rev: u32,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Sps {
+    book: Book,
+    zones: Vec<Zone>,
+    tracker: Tracker,
+    pub live: SpsLive,
+    shown_at: i64,
+    sent: Option<SpsStats>,
+    sent_at: i64,
+    saved_at: i64,
+    /// The chatbox line VRChat shows now; empty for none.
+    chat: String,
+    chat_at: i64,
+}
+
+fn secs(ms: u64) -> u32 {
+    (ms / 1000).min(u64::from(u32::MAX)) as u32
+}
+
+fn wire_sum(s: &Sum) -> SpsSum {
+    SpsSum { thrusts: s.thrusts, secs: s.ms / 1000, sessions: s.sessions }
+}
+
+fn percent(d: f32) -> u8 {
+    (d * 100.0).round().clamp(0.0, 100.0) as u8
+}
+
+/// `4:05`, or `1:04:05`.
+fn clock(secs: u64) -> String {
+    let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
+    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
+}
+
+/// The wearer's line with the numbers filled in.
+fn chat_line(text: &str, vals: &[(&str, String)]) -> String {
+    let mut out = text.to_owned();
+    for (k, v) in vals {
+        out = out.replace(&format!("{{{k}}}"), v);
+    }
+    out.chars().filter(|c| !c.is_control()).take(CHAT_MAX).collect()
+}
+
+impl Engine {
+    /// The stats kept so far, from the file.
+    pub fn set_sps_book(&mut self, book: Book) {
+        self.sps.book = book;
+    }
+
+    pub fn sps_view(&self, now: i64) -> View {
+        View::of(&self.sps.book, now)
+    }
+
+    /// Everything back to zero, the session going on too.
+    pub fn sps_reset(&mut self) -> Vec<Action> {
+        self.sps.book = Book::default();
+        self.sps.tracker.clear();
+        self.sps.live.rev += 1;
+        self.sps.shown_at = 0;
+        self.sps.sent_at = 0;
+        vec![Action::SaveSps(Box::default())]
+    }
+
+    /// The avatar or the settings changed: which zones are there now.
+    pub(super) fn refresh_sps(&mut self) {
+        let on = self.integ.settings.adult.sps.enabled;
+        let found = match &self.avatar {
+            Some(a) if on => depth::zones(a.params.keys().map(String::as_str)),
+            _ => Vec::new(),
+        };
+        let s = &mut self.sps;
+        if found.len() != s.zones.len() || found.iter().zip(&s.zones).any(|(a, b)| !a.same(b)) {
+            s.zones = found;
+            s.tracker.forget_zones();
+        }
+        s.shown_at = 0;
+    }
+
+    /// Called every ~50 ms. True when the window has something new to show.
+    pub fn sps_tick(&mut self, now: i64) -> (Vec<Action>, bool) {
+        let mut out = Vec::new();
+        let cfg = self.integ.settings.adult.sps.clone();
+        if !cfg.enabled {
+            if self.sps.book.now.is_some() {
+                self.sps_close(&mut out);
+            }
+            self.sps_chat(&mut out, now, None);
+            self.sps_send(&mut out, now, None);
+            let quiet = SpsLive { rev: self.sps.live.rev, ..SpsLive::default() };
+            let new = self.sps.live != quiet;
+            self.sps.live = quiet;
+            return (out, new);
+        }
+        let due = self.sps.shown_at == 0 || !(0..SHOW_EVERY).contains(&(now - self.sps.shown_at));
+        if due && !self.sps.zones.is_empty() {
+            self.sps_wake(&mut out);
+        }
+        let mut zones = std::mem::take(&mut self.sps.zones);
+        let depths: Vec<[f32; 2]> = match &self.avatar {
+            Some(a) => zones.iter_mut().map(|z| z.read(|n| a.values.get(n).map(|v| v.as_f32()))).collect(),
+            None => Vec::new(),
+        };
+        let readings: Vec<Reading> =
+            zones.iter().zip(depths).map(|(z, depth)| Reading { kind: z.kind, name: &z.name, depth }).collect();
+        let s = &mut self.sps;
+        let idle = i64::from(cfg.idle_min.clamp(1, 60)) * 60_000;
+        let closed = s.tracker.step(&mut s.book, now, &readings, idle);
+        s.zones = zones;
+        if closed {
+            s.live.rev += 1;
+        }
+        if closed || (s.book.now.is_some() && !(0..SAVE_EVERY).contains(&(now - s.saved_at))) {
+            s.saved_at = now;
+            out.push(Action::SaveSps(Box::new(s.book.clone())));
+        }
+        if !due && !closed {
+            return (out, false);
+        }
+        s.shown_at = now;
+        let session = s.book.now.as_ref().map(|n| (n.sum.thrusts, (n.length_ms() / 1000) as u64));
+        let live = SpsLive {
+            zones: s.zones.len(),
+            active: s.tracker.depth > 0.0,
+            depth: percent(s.tracker.depth),
+            pace: s.tracker.pace(now),
+            session,
+            rev: s.live.rev,
+        };
+        let new = s.live != live;
+        s.live = live;
+
+        let stats = (self.sharing && cfg.show.any()).then(|| self.sps_stats(now));
+        self.sps_send(&mut out, now, stats);
+        let line = self.sps_line(now);
+        self.sps_chat(&mut out, now, line);
+        (out, new)
+    }
+
+    /// Some avatars send their contacts only after this is on.
+    fn sps_wake(&mut self, out: &mut Vec<Action>) {
+        let Some(a) = self.avatar.as_mut() else { return };
+        for flag in ["OGB_ENABLED", "OGB/Enabled"] {
+            let off = a.params.get(flag).is_some_and(|p| p.access.writable() && p.kind == ParamKind::Bool)
+                && !a.values.get(flag).is_some_and(|v| v.as_f32() != 0.0);
+            if off {
+                // VRChat's echo is then not a change.
+                a.values.insert(flag.to_owned(), Value::Bool(true));
+                out.push(Action::Osc(OscOut::Param { name: flag.to_owned(), value: Value::Bool(true) }));
+            }
+        }
+    }
+
+    fn sps_close(&mut self, out: &mut Vec<Action>) {
+        self.sps.book.finish();
+        self.sps.tracker.clear();
+        self.sps.live.rev += 1;
+        out.push(Action::SaveSps(Box::new(self.sps.book.clone())));
+    }
+
+    /// The bridge is closing: keep the session and take the line out of the chatbox.
+    pub fn sps_end(&mut self) -> Vec<Action> {
+        let mut out = Vec::new();
+        if self.sps.book.now.is_some() {
+            self.sps_close(&mut out);
+        }
+        self.sps_chat(&mut out, i64::MAX, None);
+        out
+    }
+
+    /// Only what the wearer lets viewers see.
+    fn sps_stats(&self, now: i64) -> SpsStats {
+        let (s, show) = (&self.sps, &self.integ.settings.adult.sps.show);
+        let b = s.book.with_now();
+        SpsStats {
+            now: show.now.then(|| SpsNow { active: s.live.active, depth: s.live.depth, pace: s.live.pace }),
+            session: show.session.then(|| match &s.book.now {
+                Some(n) => SpsSum { thrusts: n.sum.thrusts, secs: (n.length_ms() / 1000) as u64, sessions: 0 },
+                None => SpsSum::default(),
+            }),
+            today: show.today.then(|| wire_sum(&b.last_days(1, now))),
+            week: show.today.then(|| wire_sum(&b.last_days(7, now))),
+            total: show.total.then(|| wire_sum(&b.total)),
+            records: show.records.then(|| SpsRecords {
+                longest: secs(b.records.longest_ms.max(0) as u64),
+                most: b.records.most_thrusts,
+                fastest: b.records.fastest,
+                deepest: percent(b.total.deepest),
+            }),
+            solo: show.split.then_some(b.total.solo),
+            partner: show.split.then(|| b.total.thrusts - b.total.solo),
+            zones: if show.zones {
+                let mut z: Vec<_> = b.zones.iter().filter(|z| z.sum.thrusts > 0).collect();
+                z.sort_by_key(|z| std::cmp::Reverse(z.sum.thrusts));
+                z.into_iter()
+                    .take(PANEL_ZONES)
+                    .map(|z| SpsZone { name: z.name.clone(), plug: z.kind == ZoneKind::Plug, thrusts: z.sum.thrusts, secs: z.sum.ms / 1000 })
+                    .collect()
+            } else {
+                Vec::new()
+            },
+        }
+    }
+
+    fn sps_send(&mut self, out: &mut Vec<Action>, now: i64, stats: Option<SpsStats>) {
+        // Hiding them does not wait.
+        if !self.connected || self.sps.sent == stats || (stats.is_some() && (0..SEND_EVERY).contains(&(now - self.sps.sent_at))) {
+            return;
+        }
+        self.sps.sent = stats.clone();
+        self.sps.sent_at = now;
+        out.push(Action::Server(BridgeMsg::SpsStats { stats }));
+    }
+
+    /// A new connection: the server knows nothing yet.
+    pub(super) fn sps_unsent(&mut self) {
+        self.sps.sent = None;
+        self.sps.sent_at = 0;
+    }
+
+    /// The chatbox line now, if there should be one.
+    fn sps_line(&self, now: i64) -> Option<String> {
+        let cfg = &self.integ.settings.adult.sps;
+        let n = self.sps.book.now.as_ref()?;
+        if !cfg.chatbox || self.safe_mode || self.avatar.is_none() || n.sum.thrusts == 0 || now - n.end > CHAT_AFTER {
+            return None;
+        }
+        let b = self.sps.book.with_now();
+        let line = chat_line(
+            &cfg.chat_text,
+            &[
+                ("thrusts", n.sum.thrusts.to_string()),
+                ("time", clock((n.length_ms() / 1000) as u64)),
+                ("pace", self.sps.live.pace.to_string()),
+                ("depth", self.sps.live.depth.to_string()),
+                ("today", b.last_days(1, now).thrusts.to_string()),
+                ("total", b.total.thrusts.to_string()),
+            ],
+        );
+        (!line.trim().is_empty()).then_some(line)
+    }
+
+    fn sps_chat(&mut self, out: &mut Vec<Action>, now: i64, line: Option<String>) {
+        let s = &mut self.sps;
+        let line = line.unwrap_or_default();
+        let since = now.saturating_sub(s.chat_at);
+        let again = !line.is_empty() && since >= CHAT_AGAIN;
+        if (line == s.chat && !again) || (0..CHAT_EVERY).contains(&since) {
+            return;
+        }
+        s.chat = line.clone();
+        s.chat_at = now;
+        out.push(Action::Osc(OscOut::Chatbox(line)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{desc_with, ready};
+    use super::*;
+    use crate::integrations::IntegrationSettings;
+    use nyamote_protocol::bridge::{ServerMsg, StopReason};
+
+    const T0: i64 = 1_790_000_000_000;
+    const PARAMS: &[(&str, ParamKind)] =
+        &[("OGB/Orf/A/PenOthers", ParamKind::Float), ("OGB/Orf/A/PenSelf", ParamKind::Float), ("OGB_ENABLED", ParamKind::Bool)];
+
+    struct Rig {
+        e: Engine,
+        now: i64,
+    }
+
+    impl Rig {
+        fn new(change: impl Fn(&mut crate::integrations::SpsSettings)) -> Self {
+            let mut e = ready();
+            let mut s = IntegrationSettings::default();
+            s.adult.sps.enabled = true;
+            change(&mut s.adult.sps);
+            e.set_integrations(s);
+            e.on_avatar(desc_with(PARAMS));
+            Self { e, now: T0 }
+        }
+
+        fn ticks(&mut self, n: usize) -> Vec<Action> {
+            (0..n)
+                .flat_map(|_| {
+                    self.now += 50;
+                    self.e.sps_tick(self.now).0
+                })
+                .collect()
+        }
+
+        fn thrusts(&mut self, n: usize) -> Vec<Action> {
+            let mut out = Vec::new();
+            for _ in 0..n {
+                for d in [0.8, 0.3] {
+                    self.e.on_param("OGB/Orf/A/PenOthers", Value::Float(d));
+                    out.extend(self.ticks(5));
+                }
+            }
+            out
+        }
+
+        fn leave(&mut self) {
+            self.e.on_param("OGB/Orf/A/PenOthers", Value::Float(0.0));
+        }
+    }
+
+    fn stats(out: &[Action]) -> Vec<Option<SpsStats>> {
+        out.iter().filter_map(|a| if let Action::Server(BridgeMsg::SpsStats { stats }) = a { Some(stats.clone()) } else { None }).collect()
+    }
+
+    fn chats(out: &[Action]) -> Vec<String> {
+        out.iter().filter_map(|a| if let Action::Osc(OscOut::Chatbox(t)) = a { Some(t.clone()) } else { None }).collect()
+    }
+
+    #[test]
+    fn counts_and_sends_only_what_is_picked() {
+        let mut r = Rig::new(|_| {});
+        let out = r.thrusts(20);
+        assert!(out.contains(&Action::Osc(OscOut::Param { name: "OGB_ENABLED".into(), value: Value::Bool(true) })));
+        let sent = stats(&out);
+        assert!((9..=11).contains(&sent.len()), "once a second: {}", sent.len());
+        let last = sent.last().unwrap().clone().unwrap();
+        assert!(last.session.unwrap().thrusts >= 18 && last.now.unwrap().active);
+        assert!(last.total.is_some());
+        assert!(last.today.is_none() && last.records.is_none() && last.zones.is_empty() && last.solo.is_none());
+        let live = r.e.status().integrations.sps;
+        assert_eq!((live.zones, live.pace), (1, 120));
+        assert!(chats(&out).is_empty(), "no chatbox unless asked");
+        // The raw contacts themselves never leave.
+        assert!(!format!("{:?}", r.e.flush()).contains("OGB"));
+    }
+
+    #[test]
+    fn nothing_goes_out_while_not_sharing_or_off() {
+        let mut r = Rig::new(|_| {});
+        r.thrusts(5);
+        r.e.set_sharing(false, StopReason::Wearer);
+        let out = r.thrusts(5);
+        assert_eq!(stats(&out), vec![None]);
+        assert_eq!(r.e.sps_view(r.now).total.thrusts, 10, "the wearer's own stats go on");
+        r.e.set_sharing(true, StopReason::Wearer);
+        assert!(stats(&r.ticks(30))[0].is_some());
+        r.e.set_integrations(IntegrationSettings::default());
+        let out = r.ticks(1);
+        assert_eq!(stats(&out), vec![None]);
+        assert!(out.iter().any(|a| matches!(a, Action::SaveSps(b) if b.sessions.len() == 1)));
+        assert_eq!(r.ticks(100), vec![]);
+    }
+
+    #[test]
+    fn a_new_connection_hears_it_again() {
+        let mut r = Rig::new(|_| {});
+        r.thrusts(5);
+        r.leave();
+        r.ticks(400);
+        assert!(stats(&r.ticks(100)).is_empty(), "nothing new");
+        r.e.on_disconnected(super::super::Link::Connecting);
+        assert!(stats(&r.ticks(100)).is_empty());
+        r.e.on_connected();
+        r.e.on_server(ServerMsg::Config { blocklist: vec![], safety_names: vec![] }, std::time::Instant::now());
+        assert_eq!(stats(&r.ticks(100)).len(), 1);
+    }
+
+    #[test]
+    fn the_chatbox_line_is_slow_and_goes_away() {
+        let mut r = Rig::new(|s| {
+            s.chatbox = true;
+            s.chat_text = "{thrusts} in {time} {nope}".into();
+        });
+        let lines = chats(&r.thrusts(24));
+        assert!((4..=5).contains(&lines.len()), "{lines:?}");
+        assert!(lines[1].ends_with(" {nope}") && lines[1].contains(" in 0:0"), "{lines:?}");
+        r.leave();
+        let lines = chats(&r.ticks(1000));
+        assert_eq!(lines.last().unwrap(), "");
+        assert_eq!(lines.iter().filter(|l| l.is_empty()).count(), 1);
+        // Safety mode takes it away at the next chance.
+        assert!(!chats(&r.thrusts(10)).is_empty());
+        r.e.set_safe_mode(true);
+        assert_eq!(chats(&r.thrusts(20)), vec![""]);
+    }
+
+    #[test]
+    fn reset_and_close() {
+        let mut r = Rig::new(|_| {});
+        r.thrusts(10);
+        let saved = |out: Vec<Action>| out.into_iter().find_map(|a| if let Action::SaveSps(b) = a { Some(b) } else { None }).unwrap();
+        assert_eq!(saved(r.e.sps_end()).total.thrusts, 10);
+        assert_eq!(*saved(r.e.sps_reset()), Book::default());
+        assert_eq!(r.e.sps_view(r.now).total.thrusts, 0);
+    }
+
+    #[test]
+    fn the_line_fits() {
+        assert_eq!(chat_line(&"é".repeat(300), &[]).chars().count(), CHAT_MAX);
+        assert_eq!(clock(3_845), "1:04:05");
+    }
+}

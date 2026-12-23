@@ -4,9 +4,14 @@
 
 use serde::{Deserialize, Serialize};
 
+#[cfg_attr(not(windows), allow(dead_code))]
+mod backup;
 mod listen;
 pub mod pack;
 pub mod phrases;
+pub mod size;
+#[cfg(windows)]
+mod sound;
 #[cfg(windows)]
 mod vosk;
 
@@ -32,7 +37,10 @@ impl Lang {
 #[serde(default)]
 pub struct SpeechSettings {
     pub enabled: bool,
+    /// Comes from the Speech recognition integration. Before 0.10 it was picked here.
     pub lang: Lang,
+    /// A backup for people who speak two, from the same place. It has only its usual phrases.
+    pub second: Option<Lang>,
     /// Listen to the wearer's own microphone too.
     pub mic: bool,
     /// Phrases that count, and ones that only say it is close. Empty: the usual ones of the language.
@@ -68,12 +76,16 @@ pub enum Kind {
 #[derive(Debug, Clone, PartialEq)]
 pub enum SpeechEvent {
     State(State),
-    /// The pack, and how many MB are still to be downloaded.
-    Pack(Pack, u32),
+    /// The pack of a language, and how many MB are still to be downloaded.
+    Pack(Lang, Pack, u32),
     /// Phrases with words the language pack doesn't know.
     Unknown(Vec<String>),
     /// One of the wearer's phrases.
     Heard { kind: Kind, phrase: String, mic: bool },
+    /// What the listener of the Height integration does.
+    SizeState(State),
+    /// "Bigger" or "Smaller", from the wearer or someone else, and how loud (0–100).
+    Size { way: size::Way, mine: bool, loud: u8 },
 }
 
 /// A phrase that was heard, as the window shows it. Kept until the bridge closes.
@@ -95,6 +107,9 @@ pub struct SpeechLive {
     pub pack: Pack,
     /// The size of the download, in MB.
     pub mb: u32,
+    /// The same for the second language.
+    pub pack2: Pack,
+    pub mb2: u32,
     pub unknown: Vec<String>,
     pub heard: Vec<Heard>,
     /// The language's usual phrases.

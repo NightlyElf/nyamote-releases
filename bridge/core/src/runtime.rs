@@ -21,7 +21,8 @@ use crate::engine::{Action, Engine, Link, OscOut, PickParam, Status, UiEvent, Vr
 use crate::integrations::openshock::ShockCmd;
 use crate::integrations::running::Running;
 use crate::integrations::{Event, IntegrationSettings};
-use crate::speech::{Pack, SpeechEvent};
+use crate::speech::size::Way;
+use crate::speech::{Lang, Pack, SpeechEvent};
 use crate::link::{self, LinkEvent};
 use crate::oscquery_host;
 use crate::vrclog;
@@ -126,8 +127,10 @@ pub enum Command {
     Pregnancy(crate::engine::PregCmd),
     /// Send a notification to XSOverlay, to see that it works.
     TestOverlay,
-    /// Download the speech recogniser and the picked language.
-    DownloadSpeech,
+    /// Download the speech recogniser and this language.
+    DownloadSpeech(Lang),
+    /// The wearer pressed Bigger or Smaller.
+    Size(Way),
     /// Read the locks of a service again, after the wearer opened one.
     ReadLocks(crate::integrations::locks::LockService),
     /// The wearer changed the Integrations page.
@@ -390,8 +393,11 @@ impl Runtime {
                     }
                 }
                 Some(ev) = integ.recv() => {
-                    if matches!(ev, Event::Speech(SpeechEvent::Pack(Pack::Ready, _))) && self.engine.speech_waits_for_pack() {
-                        self.running.speech_ready();
+                    if let Event::Speech(SpeechEvent::Pack(lang, Pack::Ready, _)) = &ev {
+                        if self.engine.speech_waits_for_pack(*lang) {
+                            self.running.speech_ready();
+                        }
+                        self.running.size_ready(*lang);
                     }
                     let actions = self.engine.on_integration(ev, Instant::now());
                     self.apply(actions);
@@ -460,6 +466,7 @@ impl Runtime {
                 Action::Estim(cmd) => self.running.estim(cmd),
                 Action::Lock(cmd) => self.running.lock(cmd),
                 Action::Speech { settings, near } => self.running.speech(settings, near),
+                Action::SizeVoice(want) => self.running.size(want),
                 Action::SaveLocks(list) => {
                     if let Some(f) = &self.locks_file {
                         if let Err(e) = crate::integrations::locks::save_added(f, &list) {
@@ -529,10 +536,11 @@ impl Runtime {
                 self.running.ui(&UiEvent::Vr { quiet: false, title: "Nyamote".into(), body: "Notifications work.".into() });
                 Vec::new()
             }
-            Command::DownloadSpeech => {
-                self.running.speech_download(self.engine.integrations().adult.pregnancy.speech.lang);
+            Command::DownloadSpeech(lang) => {
+                self.running.speech_download(lang);
                 Vec::new()
             }
+            Command::Size(way) => self.engine.size_pressed(way),
             Command::ReadLocks(service) => {
                 self.running.lock(crate::integrations::locks::LockCmd { service, id: String::new(), seconds: 0 });
                 Vec::new()

@@ -187,7 +187,12 @@ function render() {
   const hears = s.integrations?.speech?.state?.is === 'listening' && el('div', { class: 'card join' },
     el('span', { class: 'grow' }, el('b', {}, 'Speech test is listening'), ' Only on this PC, and only while someone is in.'),
     el('button', { class: 'small', onclick: () => saveInteg((n) => { n.adult.pregnancy.speech.enabled = false; }) }, 'Turn off'));
-  $('asks').replaceChildren(...[came, hears].filter(Boolean), ...s.asks.map((a) => el('div', { class: 'card join' },
+  const size = s.integrations?.height, crowd = !!integ?.height.others && !!s.experiment && !size?.paused;
+  const sizes = size?.state?.is === 'listening' && el('div', { class: 'card join' },
+    el('span', { class: 'grow' }, el('b', {}, 'Listening for Bigger and Smaller'),
+      ` ${crowd ? (integ?.height.mic ? 'Your microphone and everyone you hear in VRChat.' : 'Everyone you hear in VRChat.') : 'Your microphone.'} Only on this PC.`),
+    el('button', { class: 'small', onclick: () => saveInteg((n) => { if (crowd) n.height.others = false; else n.height.voice = false; }) }, crowd ? 'Stop listening to others' : 'Turn off'));
+  $('asks').replaceChildren(...[came, hears, sizes].filter(Boolean), ...s.asks.map((a) => el('div', { class: 'card join' },
     el('span', { class: 'grow' }, el('b', {}, a.name), ` wants to join ${a.panel}`),
     el('button', { class: 'small primary', onclick: () => invoke('answer_ask', { viewer: a.viewer, admit: true }) }, 'Let in'),
     el('button', { class: 'small', onclick: () => invoke('answer_ask', { viewer: a.viewer, admit: false }) }, 'No'))));
@@ -666,7 +671,7 @@ const XS_TOPICS = [
   { id: 'join', name: 'Join requests', hint: 'Someone asks to use your panel', when: () => true },
   { id: 'pregnancy', name: 'Pregnancy', hint: 'Pregnant, week 12 and 28, labor, birth', when: (i) => i.adult.pregnancy.enabled },
   { id: 'kicks', name: 'Kicks', hint: 'Every time the belly moves', quiet: true, when: (i) => i.adult.pregnancy.enabled },
-  { id: 'speech', name: 'Speech test', hint: 'A phrase that would have counted', when: (i) => i.adult.pregnancy.enabled && i.adult.pregnancy.speech?.enabled },
+  { id: 'speech', name: 'Speech test', hint: 'A phrase that would have counted', when: (i) => i.adult.pregnancy.enabled && i.speech.enabled && i.adult.pregnancy.speech?.enabled },
   { id: 'sps', name: 'SPS stats', hint: 'Thrusts, time and records after a session', when: (i) => i.adult.sps.enabled },
   { id: 'shocks', name: 'Shocks', hint: 'What a viewer sent to your shocker', when: (i) => i.adult.openshock.enabled || i.adult.pishock.enabled || i.adult.shock_button.enabled },
   { id: 'toys', name: 'Toys', hint: 'Connected, disconnected, viewers start using them', when: (i) => i.adult.toys.enabled || i.adult.lovense.enabled },
@@ -743,6 +748,27 @@ const INTEGS = [
       i.leash.enabled && numberRow('Slack', i.leash.deadzone, 0, 90, (n, v) => { n.leash.deadzone = v; }, '%'),
       i.leash.enabled && numberRow('Run past', i.leash.run ?? 70, 1, 100, (n, v) => { n.leash.run = v; }, '%'),
       i.leash.enabled && liveRow('Status', 'live-leash'))] },
+  { id: 'height', name: 'Height', group: 'avatar',
+    on: (i) => i.height.enabled,
+    state: (i, live) => {
+      if (!i.height.enabled) return ['off', 'Off'];
+      const h = live.height ?? {};
+      if (i.height.system === 'jackal' && !h.jackal) return ['warn', 'No Jackal scaling on this avatar'];
+      return h.meters ? ['ok', `${meters(h.meters)} m`] : ['warn', 'Waiting for VRChat'];
+    },
+    cards: heightCards },
+  { id: 'speech', name: 'Speech recognition', group: 'info', windows: true,
+    on: (i) => i.speech.enabled,
+    state: (i, live) => {
+      if (!i.speech.enabled) return ['off', 'Off'];
+      const packs = [live.speech?.pack, i.speech.second && i.speech.second !== i.speech.lang && live.speech?.pack2].filter(Boolean);
+      const coming = packs.find((p) => p.is === 'downloading');
+      if (coming) return ['ok', packText(coming)];
+      if (!packs.length || packs.some((p) => p.is !== 'ready')) return ['warn', 'Needs the language pack'];
+      if (!i.height.voice && !i.adult.pregnancy.speech.enabled) return ['warn', 'Not used yet'];
+      return ['ok', live.height?.state?.is === 'listening' || live.speech?.state?.is === 'listening' ? 'Listening' : 'Ready'];
+    },
+    cards: voiceCards },
   { id: 'headpat', name: 'Headpat counter', group: 'avatar',
     on: (i) => i.counters.headpat.enabled,
     state: (i, live) => counterState(i.counters.headpat, live, 'headpat'),
@@ -984,7 +1010,8 @@ function lockCards(service, i, live) {
 
 /** What the settings pane is built from besides the settings. */
 function integShape(live) {
-  return JSON.stringify([live.shockers_found ?? [], (live.toys ?? []).map((t) => t.id), live.locks ?? [], integSel === 'pregnancy' && [pregShape(live), speechShape(live)]]);
+  return JSON.stringify([live.shockers_found ?? [], (live.toys ?? []).map((t) => t.id), live.locks ?? [], integSel === 'pregnancy' && [pregShape(live), speechShape(live)],
+    integSel === 'speech' && speechShape(live), integSel === 'height' && status?.experiment, integSel === 'sps' && status?.experiment]);
 }
 
 /** The list of tiles and the picked integration's settings. Rebuilt when the settings, the pick,
@@ -1091,6 +1118,10 @@ function spsCards(i) {
   cards.push(card(el('div', { class: 'row head' }, 'What viewers see'),
     ...SPS_SHOW.map(([k, title, hint]) => toggle(title, hint, s.show[k], (n, v) => { n.adult.sps.show[k] = v; })),
     el('p', { class: 'hint foot-note' }, 'Only on panels with the SPS stats widget on, and only while you share.')));
+  cards.push(card(toggle('Count partners', 'Shows on the Stats page. Only a number, kept on this PC: panels don\'t show it.', s.partners, (n, v) => { n.adult.sps.partners = v; }),
+    s.partners && numberRow('Counts after', s.partner_s, 5, 600, (n, v) => { n.adult.sps.partner_s = v; }, 's'),
+    s.partners && status?.experiment && toggle('Rhythm check (experimental)', 'Holes that keep moving at exactly the same moments count as one partner, so one person in two holes isn\'t counted twice.', s.rhythm, (n, v) => { n.adult.sps.rhythm = v; }),
+    s.partners && el('p', { class: 'hint foot-note' }, 'Either way round: they in you or you in them. Holes in use at the same time each count as a partner, and so does your own plug. Nyamote can\'t tell people apart: one person in two holes can count as two, two in one hole count as one, and the same person counts again in the next session or instance.')));
   cards.push(card(toggle('Chatbox line', 'Everyone near you in VRChat can read it. Leave it off if another app writes in your chatbox.', s.chatbox, (n, v) => { n.adult.sps.chatbox = v; }),
     s.chatbox && el('div', { class: 'row field' }, el('span', { class: 'dim' }, 'Text'), (() => {
       const t = el('input', { type: 'text', spellcheck: 'false', maxlength: '144', 'aria-label': 'Chatbox text', onchange: (e) => saveInteg((n) => { n.adult.sps.chat_text = e.target.value.trim(); }) });
@@ -1149,8 +1180,9 @@ function statsTable(id, head, rows, empty) {
 }
 
 function drawStats(v) {
+  const partners = integ?.adult.sps.partners || v.total.partners > 0;
   const box = (title, s) => el('section', { class: 'card pad' }, el('span', { class: 'hint' }, title), el('b', {}, num.format(s.thrusts)),
-    el('span', { class: 'hint' }, `${s.thrusts === 1 ? 'thrust' : 'thrusts'} · ${span(s.ms)} · ${count(s.sessions, 'session', 'sessions')}`));
+    el('span', { class: 'hint' }, `${s.thrusts === 1 ? 'thrust' : 'thrusts'} · ${span(s.ms)} · ${count(s.sessions, 'session', 'sessions')}${partners ? ` · ${count(s.partners, 'partner', 'partners')}` : ''}`));
   $('stats-sums').replaceChildren(box('Today', v.today), box('Last 7 days', v.week), box('All time', v.total));
 
   const most = Math.max(1, ...v.days.map(([, s]) => s.thrusts));
@@ -1301,12 +1333,15 @@ function pregnancyCards(i, live) {
   return cards;
 }
 
+const goTo = (id) => { integFilter = 'all'; integSel = id; renderInteg(); };
+const meters = (m) => num.format(m);
+
 const SPEECH_LANGS = [['en', 'English'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish']];
 
 function speechText(s) {
   switch (s?.state?.is) {
     case 'unsupported': return 'Only on Windows for now';
-    case 'waiting': return s.pack?.is === 'ready' ? 'Not listening: nobody is in' : 'Needs the language pack';
+    case 'waiting': return anyPack(s) ? 'Not listening: nobody is in' : 'Needs the language pack, under Speech recognition';
     case 'loading': return 'Starting';
     case 'no_vrchat': return 'VRChat isn\'t running';
     case 'listening': return 'Listening';
@@ -1315,8 +1350,8 @@ function speechText(s) {
   }
 }
 
-function packText(s) {
-  const p = s?.pack ?? {};
+function packText(p) {
+  p ??= {};
   if (p.is === 'ready') return 'Downloaded';
   if (p.is === 'downloading') return `Downloading, ${p.n}%`;
   return p.is === 'failed' ? `Didn't work: ${p.n}` : 'Not downloaded';
@@ -1325,13 +1360,123 @@ function packText(s) {
 /** What rebuilds the speech card; the percent only changes its text. */
 function speechShape(live) {
   const s = live?.speech ?? {};
-  return [status?.experiment, s.state?.is === 'unsupported', s.pack?.is, s.mb, s.unknown, s.heard?.[0]?.at, s.heard?.length];
+  return [status?.experiment, s.state?.is === 'unsupported', s.pack?.is, s.mb, s.pack2?.is, s.mb2, s.unknown, s.heard?.[0]?.at, s.heard?.length];
 }
 
-/** The speech test, only for accounts whose group may try new features. */
-function speechCard(c, live) {
-  if (!status?.experiment) return null;
-  const s = live.speech ?? {}, cfg = c.speech ?? {};
+/** One language and one download for everything that listens, and a switch for each of those. */
+function voiceCards(i, live) {
+  const v = i.speech, s = live.speech ?? {};
+  // One download at a time.
+  const busy = [s.pack, s.pack2].some((p) => p?.is === 'downloading');
+  const second = v.second !== v.lang && v.second;
+  const name = (l) => SPEECH_LANGS.find(([id]) => id === l)?.[1] ?? l;
+  const pack = (lang, p, mb, id) => [
+    el('div', { class: 'row' }, el('span', { class: 'dim' }, second ? `${name(lang)} pack` : 'Language pack'), el('span', { id }, packText(p))),
+    p?.is !== 'ready' && !busy && el('div', { class: 'row wrap' },
+      el('button', { class: 'small primary', onclick: () => invoke('download_speech', { lang }).catch(showIntegError) }, `Download${second ? ` ${name(lang)}` : ''} (${mb} MB)`))];
+  const cards = [card(
+    toggle('Speech recognition', 'Lets other integrations listen for a few words. It runs on this PC; the sound is never saved or sent.', v.enabled, (n, on) => { n.speech.enabled = on; }),
+    v.enabled && selectRow('Language', v.lang, SPEECH_LANGS, (n, lang) => {
+      n.speech.lang = lang;
+      if (n.speech.second === lang) n.speech.second = null;
+      Object.assign(n.adult.pregnancy.speech, { count: [], close: [] });
+    }),
+    v.enabled && selectRow('Second language', second || '', [['', 'None'], ...SPEECH_LANGS.filter(([id]) => id !== v.lang)], (n, lang) => { n.speech.second = lang || null; }),
+    v.enabled && second && el('p', { class: 'hint foot-note' }, 'A backup: it counts when nothing was heard in the first language. Listening for two uses about twice the memory and processor.'),
+    ...(v.enabled ? pack(v.lang, s.pack, s.mb, 'live-speech-pack') : []),
+    ...(v.enabled && second ? pack(second, s.pack2, s.mb2, 'live-speech-pack2') : []),
+    v.enabled && (s.pack?.is !== 'ready' || (second && s.pack2?.is !== 'ready')) && el('p', { class: 'hint foot-note' }, 'From github.com and alphacephei.com, the makers of Vosk, the free speech recogniser Nyamote uses.'))];
+  if (!v.enabled) return cards;
+  const open = (id, on, name, off = `${name} is off. Turn it on there first.`) => el('div', { class: 'row' }, el('span', { class: 'hint' }, on ? `More options are in ${name}.` : off),
+    el('button', { class: 'small', onclick: () => goTo(id) }, `Open ${name}`));
+  cards.push(card(el('div', { class: 'row head' }, 'Use it for'),
+    toggle('Height', 'Say "Bigger" or "Smaller" to change your avatar\'s size.', i.height.voice, (n, on) => { n.height.voice = on; }),
+    i.height.voice && open('height', i.height.enabled, 'Height'),
+    status?.experiment && speechSwitch(i.adult.pregnancy.speech ?? {}),
+    status?.experiment && i.adult.pregnancy.speech?.enabled && open('pregnancy', i.adult.pregnancy.enabled && i.adult.pregnancy.plan.run && i.adult.pregnancy.plan.sps, 'Pregnancy', 'It needs "Run it from Nyamote" and "From SPS sockets" on in Pregnancy.')));
+  return cards;
+}
+
+const HEIGHT_DID = { limit: 'already at your limit', no_height: 'VRChat hasn\'t told your height yet', no_jackal: 'no Jackal scaling on this avatar' };
+const HEIGHT_PAUSED = { safety: 'Paused: Safety mode is on', panel_lock: 'Paused: the panel lock is on' };
+
+const anyPack = (s) => s?.pack?.is === 'ready' || s?.pack2?.is === 'ready';
+function heightVoiceText(h, s) {
+  if (!anyPack(s)) return 'Needs the language pack, under Speech recognition';
+  switch (h?.state?.is) {
+    case 'loading': return 'Starting';
+    case 'no_vrchat': return 'VRChat isn\'t running';
+    case 'listening': return 'Listening';
+    case 'failed': return h.state.why;
+    default: return 'Not listening';
+  }
+}
+
+function heightLast(h) {
+  const l = h?.last;
+  if (!l) return 'Nothing yet';
+  const who = l.mine ? 'you' : `someone, loudness ${l.loud}`;
+  return `${l.way === 'bigger' ? 'Bigger' : 'Smaller'} (${who})${HEIGHT_DID[l.did] ? `: ${HEIGHT_DID[l.did]}` : ''}`;
+}
+
+/** Bigger and Smaller: with which system, how far, and who may say it. */
+function heightCards(i) {
+  const h = i.height, on = h.enabled, jackal = h.system === 'jackal';
+  const [lo, hi] = jackal ? [0.01, 10000] : [0.1, 100];
+  const limit = (title, key) => {
+    const input = el('input', { type: 'number', min: String(lo), max: String(hi), step: '0.1', 'aria-label': title, onchange: (e) => {
+      const v = Number(e.target.value);
+      if (!e.target.value || !Number.isFinite(v)) return renderInteg();
+      saveInteg((n) => {
+        n.height[key] = Math.min(hi, Math.max(lo, v));
+        if (n.height.min > n.height.max) n.height[key === 'min' ? 'max' : 'min'] = n.height[key];
+      });
+    } });
+    // Settings hold short numbers; what comes back has all of its digits.
+    input.value = String(Number(h[key].toFixed(2)));
+    return el('div', { class: 'row' }, el('span', { class: 'dim' }, title), el('span', { class: 'num' }, input, el('span', { class: 'dim' }, 'm')));
+  };
+  const press = (way, text) => el('button', { class: 'small', onclick: () => invoke('resize', { way }).catch(showIntegError) }, text);
+  const cards = [card(
+    toggle('Height', 'Makes your avatar bigger or smaller, one step at a time.', on, (n, v) => { n.height.enabled = v; }),
+    on && selectRow('Height system', h.system, [['vrchat', 'VRChat scaling'], ['jackal', 'Jackal Scaling System']], (n, v) => {
+      n.height.system = v;
+      if (v === 'vrchat') { n.height.min = Math.min(100, Math.max(0.1, n.height.min)); n.height.max = Math.min(100, Math.max(0.1, n.height.max)); }
+    }),
+    on && el('p', { class: 'hint foot-note' }, jackal ? 'Needs the Jackal Scaling System on your avatar and its OSC program running.' : 'Works in worlds that allow avatar scaling.'),
+    on && limit('Smallest', 'min'),
+    on && limit('Biggest', 'max'),
+    on && (jackal ? el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Step'), el('span', {}, 'Jackal\'s next size'))
+      : numberRow('Step', h.step, 1, 100, (n, v) => { n.height.step = v; }, '%')),
+    on && liveRow('Height now', 'live-height'),
+    on && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Try it'), el('span', { class: 'num' }, press('smaller', 'Smaller'), press('bigger', 'Bigger'))))];
+  if (!on || LINUX) return cards;
+  if (!i.speech.enabled || !h.voice) {
+    cards.push(card(el('div', { class: 'row' }, el('span', {}, 'Change it with your voice', el('span', { class: 'hint' }, 'Turn on Speech recognition and its Height switch.')),
+      el('button', { class: 'small', onclick: () => goTo('speech') }, 'Open'))));
+    return cards;
+  }
+  const crowd = el('input', { type: 'checkbox', onchange: async (e) => {
+    const yes = e.target.checked;
+    if (yes && !await ask('The whole time VRChat runs, Nyamote listens to VRChat\'s sound on this PC, in every instance, until you turn this off. That includes everyone you can hear. Voices too quiet to be close are left out. The sound is never saved or sent. In some places listening like this without permission can be a crime, so tell the people you\'re with, and turn it off where you can\'t ask everyone.',
+      { title: 'Listen to other people?', ok: 'Turn on' })) { e.target.checked = false; return; }
+    saveInteg((n) => { n.height.others = yes; });
+  } });
+  crowd.checked = h.others;
+  cards.push(card(el('div', { class: 'row head' }, 'With your voice'),
+    toggle('I can say it', 'Your microphone is listened to the whole time VRChat runs, also while you are muted there. It can pick up people in your room.', h.mic, (n, v) => { n.height.mic = v; }),
+    status?.experiment && el('label', { class: 'row switch' }, el('span', {}, 'People close to me can say it (experimental)',
+      el('span', { class: 'hint' }, 'Listens to everyone you can hear, but only loud, close voices count. Pauses in Safety mode and with the panel lock on.')), crowd, el('span', { class: 'knob' })),
+    status?.experiment && h.others && numberRow('How loud they have to be', h.loud, 1, 100, (n, v) => { n.height.loud = v; }, '/ 100'),
+    status?.experiment && h.others && el('p', { class: 'hint foot-note' }, 'VRChat makes far voices quieter, so louder means closer. Higher: only people right next to you. If nobody gets through, lower it. Loud music counts as loud too.'),
+    status?.experiment && h.others && liveRow('Other people', 'live-height-others'),
+    liveRow('Status', 'live-height-voice'),
+    liveRow('Last heard', 'live-height-last')));
+  return cards;
+}
+
+/** The speech test's switch, under Speech recognition. */
+function speechSwitch(cfg) {
   const on = el('input', { type: 'checkbox', onchange: async (e) => {
     const yes = e.target.checked;
     if (yes && !await ask('While someone is in one of your sockets, and 15 seconds after, Nyamote listens to VRChat\'s sound on this PC. That includes everyone you can hear. The sound is never saved or sent; only your own phrases are listed here until you close Nyamote. In some places you need people\'s permission to listen like this, so tell the people you\'re with.',
@@ -1339,9 +1484,15 @@ function speechCard(c, live) {
     saveInteg((n) => { n.adult.pregnancy.speech.enabled = yes; });
   } });
   on.checked = !!cfg.enabled;
-  const head = el('label', { class: 'row switch' }, el('span', {}, 'Speech test (experimental)',
+  const head = el('label', { class: 'row switch' }, el('span', {}, 'Pregnancy speech test (experimental)',
     el('span', { class: 'hint' }, 'Listens for phrases like "I\'m cumming". It only shows what it would have counted; your pregnancy doesn\'t change.')), on, el('span', { class: 'knob' }));
-  if (!cfg.enabled) return card(head);
+  return head;
+}
+
+/** The speech test in Pregnancy, while it is on, and only for accounts whose group may try new features. */
+function speechCard(c, live) {
+  const s = live.speech ?? {}, cfg = c.speech ?? {};
+  if (!status?.experiment || !integ.speech.enabled || !cfg.enabled) return null;
   const set = (f) => saveInteg((n) => f(n.adult.pregnancy.speech));
   const phrases = (title, key, usual) => {
     const box = el('textarea', { rows: '3', spellcheck: 'false', maxlength: '2400', placeholder: (usual ?? []).join('\n'), 'aria-label': title,
@@ -1349,17 +1500,8 @@ function speechCard(c, live) {
     box.value = (cfg[key] ?? []).join('\n');
     return el('div', { class: 'row field' }, el('span', {}, title, el('span', { class: 'hint' }, 'One per line. Leave empty for the usual ones.')), box);
   };
-  const ready = s.pack?.is === 'ready', busy = s.pack?.is === 'downloading';
-  if (s.state?.is === 'unsupported') return card(head, liveRow('Status', 'live-speech'));
-  return card(head,
+  return card(el('div', { class: 'row head' }, 'Speech test (experimental)', el('button', { class: 'small', onclick: () => goTo('speech') }, 'Speech recognition')),
     liveRow('Status', 'live-speech'),
-    selectRow('Language', cfg.lang, SPEECH_LANGS, (n, v) => {
-      Object.assign(n.adult.pregnancy.speech, { lang: v, count: [], close: [] });
-    }),
-    el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Language pack'), el('span', { id: 'live-speech-pack' }, packText(s))),
-    !ready && !busy && el('div', { class: 'row wrap' },
-      el('button', { class: 'small primary', onclick: () => invoke('download_speech').catch(showIntegError) }, `Download (${s.mb} MB)`)),
-    !ready && el('p', { class: 'hint foot-note' }, 'From github.com and alphacephei.com, the makers of Vosk, the free speech recogniser Nyamote uses.'),
     toggle('My microphone too', 'Off: only what you hear in VRChat.', cfg.mic, (n, v) => { n.adult.pregnancy.speech.mic = v; }),
     phrases('These count', 'count', s.count),
     phrases('These mean they are close', 'close', s.close),
@@ -1388,7 +1530,13 @@ function renderLive() {
   set('live-pregnancy', live.pregnancy ? pregText(live.pregnancy) : 'No pregnancy system on this avatar');
   set('live-preg-by', pregBy(live));
   set('live-speech', speechText(live.speech));
-  set('live-speech-pack', packText(live.speech));
+  set('live-speech-pack', packText(live.speech?.pack));
+  set('live-speech-pack2', packText(live.speech?.pack2));
+  const h = live.height ?? {};
+  set('live-height', h.meters ? `${meters(h.meters)} m` : 'VRChat hasn\'t told it yet');
+  set('live-height-voice', heightVoiceText(h, live.speech));
+  set('live-height-others', HEIGHT_PAUSED[h.paused] ?? 'Listening while VRChat runs');
+  set('live-height-last', heightLast(h));
   const sockets = live.preg?.sockets ?? 0;
   set('live-preg-sockets', sockets ? plural(sockets, 'socket', 'sockets') : 'None on this avatar');
 }

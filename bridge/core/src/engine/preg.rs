@@ -211,6 +211,7 @@ impl Engine {
         self.preg.instance = Some(i);
         self.preg.shown_here = false;
         let mut out = Vec::new();
+        self.new_company();
         self.preg_hide(&mut out, false);
         self.push_apps(&mut out);
         out
@@ -683,17 +684,19 @@ impl Engine {
 
     /// The speech test may run: switched on, allowed, and the bridge runs the pregnancy.
     fn speech_on(&self) -> bool {
-        self.integ.settings.adult.pregnancy.speech.enabled && self.status.experiment && self.integ.settings.pregnancy_on()
+        self.integ.settings.speech.enabled && self.integ.settings.adult.pregnancy.speech.enabled && self.status.experiment && self.integ.settings.pregnancy_on()
     }
 
     /// Tell the listener when it is wanted, and when someone is in.
     pub(super) fn speech_watch(&mut self, out: &mut Vec<Action>, now: i64) {
-        let settings = self.speech_on().then(|| self.integ.settings.adult.pregnancy.speech.clone());
+        let settings = self.speech_on().then(|| SpeechSettings { lang: self.integ.settings.speech.lang, second: self.integ.settings.speech.second(), ..self.integ.settings.adult.pregnancy.speech.clone() });
         let near = settings.is_some() && self.preg_wants_zones() && self.running() && !self.preg.loading && self.preg.finish.near(LISTEN_FOR, now);
         if self.preg.speech != (settings.clone(), near) {
             self.preg.speech = (settings.clone(), near);
             if settings.is_none() {
-                self.status.integrations.speech = SpeechLive::default();
+                // The language pack is not only for the test.
+                let was = std::mem::take(&mut self.status.integrations.speech);
+                self.status.integrations.speech = SpeechLive { pack: was.pack, mb: was.mb, pack2: was.pack2, mb2: was.mb2, ..SpeechLive::default() };
             }
             out.push(Action::Speech { settings, near });
         }
@@ -701,7 +704,7 @@ impl Engine {
 
     /// The speech test for the window, with the usual phrases of the picked language.
     pub(super) fn speech_view(&self) -> SpeechLive {
-        let lang = self.integ.settings.adult.pregnancy.speech.lang;
+        let lang = self.integ.settings.speech.lang;
         SpeechLive {
             count: phrases::usual(lang, Kind::Count).to_vec(),
             close: phrases::usual(lang, Kind::Close).to_vec(),
@@ -710,14 +713,26 @@ impl Engine {
     }
 
     /// The listener has nothing to work with yet, or gave up.
-    pub fn speech_waits_for_pack(&self) -> bool {
-        self.preg.speech.0.is_some() && !matches!(self.status.integrations.speech.pack, Pack::Ready)
+    pub fn speech_waits_for_pack(&self, lang: crate::speech::Lang) -> bool {
+        {
+            let live = &self.status.integrations.speech;
+            self.preg.speech.0.as_ref().is_some_and(|s| (s.lang == lang && live.pack != Pack::Ready) || (s.second == Some(lang) && live.pack2 != Pack::Ready))
+        }
     }
 
     pub(super) fn on_speech(&mut self, ev: SpeechEvent, out: &mut Vec<Action>) {
         match ev {
             SpeechEvent::State(s) => self.status.integrations.speech.state = s,
-            SpeechEvent::Pack(p, mb) => (self.status.integrations.speech.pack, self.status.integrations.speech.mb) = (p, mb),
+            SpeechEvent::Pack(lang, p, mb) => {
+                let (v, live) = (self.integ.settings.speech, &mut self.status.integrations.speech);
+                if v.lang == lang {
+                    (live.pack, live.mb) = (p, mb);
+                } else if v.second() == Some(lang) {
+                    (live.pack2, live.mb2) = (p, mb);
+                }
+            }
+            SpeechEvent::SizeState(s) => self.status.integrations.height.state = s,
+            SpeechEvent::Size { way, mine, loud } => self.on_size_said(way, mine, loud, out),
             SpeechEvent::Unknown(list) => self.status.integrations.speech.unknown = list,
             SpeechEvent::Heard { kind, phrase, mic } => {
                 if !self.speech_on() {
@@ -1164,6 +1179,7 @@ mod tests {
         };
         let mut s = r.e.integrations().clone();
         s.adult.pregnancy.speech.enabled = true;
+        s.speech.enabled = true;
         r.e.set_integrations(s);
         assert!(told(&r.run(1)).is_empty(), "their group may not");
         r.e.on_server(nyamote_protocol::bridge::ServerMsg::Features { experiment: true }, Instant::now());

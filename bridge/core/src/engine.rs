@@ -10,7 +10,7 @@ use nyamote_protocol::oscquery::AvatarDesc;
 use nyamote_protocol::osc::is_avatar_id;
 use nyamote_protocol::prefabs::CounterKind;
 use nyamote_protocol::rules::{
-    glob_match, is_blocked, is_reserved, safety_index, safety_param, DEFAULT_BLOCKLIST, MAX_SAFETY_TRIGGERS, PANEL_LOCK,
+    glob_match, is_blocked, is_reserved, safety_index, safety_param, DEFAULT_BLOCKLIST, HEIGHT_PARAM, MAX_SAFETY_TRIGGERS, PANEL_LOCK,
 };
 use nyamote_protocol::value::ParamKind;
 use nyamote_protocol::{ParamInfo, Value, PROTOCOL_VERSION};
@@ -20,6 +20,7 @@ use crate::integrations::xsoverlay::Topic;
 
 mod apps;
 mod counters;
+mod height;
 mod integ;
 mod leash;
 mod preg;
@@ -28,6 +29,7 @@ mod sps;
 
 pub use record::{RecordPhase, RecordView};
 pub use counters::CounterLive;
+pub use height::HeightLive;
 pub(crate) use counters::Strokes;
 pub use sps::SpsLive;
 pub use integ::LiveIntegrations;
@@ -61,6 +63,8 @@ pub enum Action {
     Lock(crate::integrations::locks::LockCmd),
     /// The speech test: its settings (`None`: off), and whether someone is in.
     Speech { settings: Option<crate::speech::SpeechSettings>, near: bool },
+    /// The voice control of the height: whom to listen to (`None`: off).
+    SizeVoice(Option<crate::speech::size::Want>),
     /// Write the file with the time viewers added.
     SaveLocks(Vec<crate::integrations::locks::Added>),
     /// Write the pregnancy file.
@@ -272,6 +276,7 @@ pub struct Engine {
     fertile_sent: Option<(String, bool)>,
     preg: preg::Preg,
     sps: sps::Sps,
+    size: height::Size,
     status: Status,
 }
 
@@ -300,6 +305,7 @@ impl Engine {
             fertile_sent: None,
             preg: preg::Preg::default(),
             sps: sps::Sps::default(),
+            size: height::Size::default(),
             status: Status { sharing: true, safe_mode, ..Status::default() },
         }
     }
@@ -314,6 +320,7 @@ impl Engine {
         s.integrations.preg = self.preg_view();
         s.integrations.speech = self.speech_view();
         s.integrations.sps = self.sps.live.clone();
+        s.integrations.height = self.height_view();
         s.safety = (1..=self.safety_count())
             .map(|n| {
                 let name = self.safety_names.get(usize::from(n) - 1).map(|s| s.trim()).filter(|s| !s.is_empty());
@@ -556,6 +563,9 @@ impl Engine {
             }
             params.insert(p.name.clone(), p);
         }
+        if let Some(v) = values.get(HEIGHT_PARAM) {
+            self.size.reported(v.as_f32());
+        }
         self.avatar = Some(Avatar { id, name: desc.name, params, values });
         self.pending.clear();
         self.fertile_sent = None;
@@ -570,6 +580,7 @@ impl Engine {
     pub fn on_avatar_unloaded(&mut self) -> Vec<Action> {
         self.preg_leaving();
         self.avatar = None;
+        self.size.forget();
         self.pending.clear();
         self.panel_lock = false;
         self.refresh_counters();
@@ -602,6 +613,7 @@ impl Engine {
         if self.avatar.as_ref().map(|a| &a.id) != Some(&id) {
             self.avatar = Some(Avatar { id: id.clone(), name: None, params: BTreeMap::new(), values: BTreeMap::new() });
             self.panel_lock = false;
+            self.size.forget();
             self.refresh_counters();
             let mut out = self.drop_leash();
             self.recording_avatar_changed(&mut out, &id);
@@ -620,6 +632,9 @@ impl Engine {
             if self.panel_lock {
                 out.extend(self.stop_toys());
             }
+        }
+        if name == HEIGHT_PARAM {
+            self.size.reported(value.as_f32());
         }
         if let Some(n) = safety_index(name) {
             self.set_safety_bit(n, value.as_f32() != 0.0);
@@ -888,7 +903,6 @@ impl Engine {
 mod tests {
     use super::*;
     use nyamote_protocol::{Access, ParamKind};
-    use nyamote_protocol::rules::HEIGHT_PARAM;
 
     const AV: &str = "avtr_3e1f0c2a-7b31-4d6e-9a0b-1234567890ab";
     const AV2: &str = "avtr_9b0c1d2e-3f40-4a5b-8c6d-7e8f90a1b2c3";

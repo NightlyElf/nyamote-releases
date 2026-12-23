@@ -33,6 +33,7 @@ pub struct LiveIntegrations {
     pub preg: super::PregView,
     pub sps: super::SpsLive,
     pub speech: crate::speech::SpeechLive,
+    pub height: super::HeightLive,
     /// The Coyote e-stim box, while connected.
     pub estim: Option<EstimLive>,
     /// Switched-on counters (headpats, boops, thrusts).

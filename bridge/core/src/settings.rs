@@ -37,13 +37,18 @@ impl Settings {
     /// is sealed and written back at once.
     pub fn load(dir: &Path) -> Self {
         let Ok(text) = std::fs::read_to_string(Self::path(dir)) else { return Self::default() };
-        let settings: Self = match serde_json::from_str(&text) {
+        let mut settings: Self = match serde_json::from_str(&text) {
             Ok(s) => s,
             Err(e) => {
                 tracing::warn!("settings unreadable: {e}");
                 return Self::default();
             }
         };
+        // Speech recognition was a part of the pregnancy's speech test before it had its own switch.
+        let i = &mut settings.integrations;
+        if i.adult.pregnancy.speech.enabled && !has_voice(&text) {
+            i.speech = crate::integrations::VoiceSettings { enabled: true, lang: i.adult.pregnancy.speech.lang, second: None };
+        }
         if has_plain_secret(&text) {
             match settings.save(dir) {
                 Ok(()) => tracing::info!("secrets in the settings file are now sealed"),
@@ -71,6 +76,10 @@ impl Settings {
     pub fn paired(&self) -> bool {
         self.server_url.is_some() && self.token.is_some()
     }
+}
+
+fn has_voice(text: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(text).is_ok_and(|v| v.pointer("/integrations/speech").is_some())
 }
 
 /// Whether the file still holds a secret written in plain text by an older version.
@@ -119,6 +128,17 @@ mod tests {
         let raw = std::fs::read_to_string(Settings::path(dir.path())).unwrap();
         assert!(!raw.contains("plain-token-abc"), "{raw}");
         assert_eq!(Settings::load(dir.path()), s);
+    }
+
+    #[test]
+    fn the_speech_test_stays_on_in_its_language() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(Settings::path(dir.path()), r#"{"integrations":{"adult":{"pregnancy":{"speech":{"enabled":true,"lang":"de"}}}}}"#).unwrap();
+        let mut s = Settings::load(dir.path());
+        assert!(s.integrations.speech.enabled && s.integrations.speech.lang == crate::speech::Lang::De);
+        s.integrations.speech.enabled = false;
+        s.save(dir.path()).unwrap();
+        assert!(!Settings::load(dir.path()).integrations.speech.enabled, "turned off later stays off");
     }
 
     #[test]

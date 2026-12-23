@@ -11,6 +11,7 @@ use super::openshock::ShockCmd;
 use super::toys::ToyCmd;
 use super::{apps, coyote, heart_rate, lovense, music, openshock, oyasumi, pishock, procs, pulsoid, toys, xsoverlay, Event, HrSource, IntegrationSettings, ToySource, XsOverlaySettings};
 use crate::engine::UiEvent;
+use crate::speech::size::{SizeListener, Want as SizeWant};
 use crate::speech::{pack, Lang, Listener, Pack, SpeechEvent, SpeechSettings, State as SpeechState};
 
 /// A task that ends when its sender is dropped (so it can stop its devices first).
@@ -50,6 +51,12 @@ pub struct Running {
     speech_dir: Option<PathBuf>,
     speech: Option<(SpeechSettings, Listener)>,
     speech_near: bool,
+    /// The voice control of the height.
+    size: Option<(SizeWant, Option<SizeListener>)>,
+    /// The languages whose packs the window was told about.
+    langs: Vec<Lang>,
+    /// Languages the voice control of the height was started without.
+    size_missing: Vec<Lang>,
     speech_tx: mpsc::UnboundedSender<SpeechEvent>,
     download: Option<Task<Lang>>,
 }
@@ -65,7 +72,7 @@ impl Running {
                 }
             }
         });
-        Self { speech_dir, speech: None, speech_near: false, speech_tx, download: None, events, apps: None, sleep: None, music: None, heart: None, shock: None, pishock: None, intiface: None, lovense: None, coyote: None, chaster: None, emlalock: None, xs: None, xs_settings: XsOverlaySettings::default() }
+        Self { speech_dir, speech: None, speech_near: false, size: None, langs: Vec::new(), size_missing: Vec::new(), speech_tx, download: None, events, apps: None, sleep: None, music: None, heart: None, shock: None, pishock: None, intiface: None, lovense: None, coyote: None, chaster: None, emlalock: None, xs: None, xs_settings: XsOverlaySettings::default() }
     }
 
     /// Start what was turned on, stop what was turned off, restart what changed.
@@ -199,6 +206,14 @@ impl Running {
             let _ = f.tx.send(EstimCmd::Limits(s.adult.coyote.max));
         }
 
+        let langs: Vec<Lang> = if s.speech.enabled { [Some(s.speech.lang), s.speech.second()].into_iter().flatten().collect() } else { Vec::new() };
+        if self.langs != langs {
+            if let (Some(dir), true) = (&self.speech_dir, cfg!(windows)) {
+                langs.iter().for_each(|l| self.pack_state(dir, *l));
+            }
+            self.langs = langs;
+        }
+
         self.xs_settings = s.xsoverlay.clone();
         if s.xsoverlay.enabled != self.xs.is_some() {
             self.xs = if s.xsoverlay.enabled {
@@ -233,12 +248,55 @@ impl Running {
             return;
         }
         let Some(dir) = self.speech_dir.clone() else { return };
-        if self.download.as_ref().is_none_or(|d| d.handle.is_finished()) {
-            let there = pack::installed(&dir, s.lang).is_some();
-            let _ = self.speech_tx.send(SpeechEvent::Pack(if there { Pack::Ready } else { Pack::Missing }, pack::size_mb(&dir, s.lang)));
-        }
+        self.pack_state(&dir, s.lang);
+        s.second.into_iter().for_each(|l| self.pack_state(&dir, l));
         let l = Listener::start(s.clone(), dir, self.speech_tx.clone());
         self.speech = Some((s, l));
+    }
+
+    /// Whether the language is there. A download that runs tells it itself.
+    fn pack_state(&self, dir: &std::path::Path, lang: Lang) {
+        if self.download.as_ref().is_none_or(|d| d.key != lang || d.handle.is_finished()) {
+            let there = pack::installed(dir, lang).is_some();
+            let _ = self.speech_tx.send(SpeechEvent::Pack(lang, if there { Pack::Ready } else { Pack::Missing }, pack::size_mb(dir, lang)));
+        }
+    }
+
+    /// The voice control of the height: whom to listen to, or off.
+    pub fn size(&mut self, want: Option<SizeWant>) {
+        if self.size.as_ref().map(|s| s.0) == want {
+            return;
+        }
+        self.size = None;
+        let _ = self.speech_tx.send(SpeechEvent::SizeState(SpeechState::Off));
+        if let Some(w) = want {
+            self.size_start(w);
+        }
+    }
+
+    fn size_start(&mut self, w: SizeWant) {
+        if !cfg!(windows) {
+            let _ = self.speech_tx.send(SpeechEvent::SizeState(SpeechState::Unsupported));
+            return;
+        }
+        let Some(dir) = self.speech_dir.clone() else { return };
+        let langs = || [Some(w.lang), w.second].into_iter().flatten();
+        langs().for_each(|l| self.pack_state(&dir, l));
+        self.size_missing = langs().filter(|l| pack::installed(&dir, *l).is_none()).collect();
+        // Without the language there is nothing to run yet: `size_ready` starts it.
+        let l = (self.size_missing.len() < langs().count()).then(|| SizeListener::start(w, dir, self.speech_tx.clone()));
+        self.size = Some((w, l));
+    }
+
+    /// A language pack is there now.
+    pub fn size_ready(&mut self, lang: Lang) {
+        if !self.size_missing.contains(&lang) {
+            return;
+        }
+        if let Some((w, old)) = self.size.take() {
+            drop(old);
+            self.size_start(w);
+        }
     }
 
     /// The wearer pressed Download.
@@ -248,12 +306,19 @@ impl Running {
             return;
         }
         let tx = self.speech_tx.clone();
+        let others: Vec<Lang> = self.langs.iter().copied().filter(|l| *l != lang).collect();
         let handle = tokio::spawn(async move {
             let tell = |p| {
-                let _ = tx.send(SpeechEvent::Pack(p, pack::size_mb(&dir, lang)));
+                let _ = tx.send(SpeechEvent::Pack(lang, p, pack::size_mb(&dir, lang)));
             };
             match pack::download(&dir, lang, |n| tell(Pack::Downloading(n))).await {
-                Ok(()) => tell(Pack::Ready),
+                Ok(()) => {
+                    tell(Pack::Ready);
+                    // They share the recogniser, so less is left for the other one.
+                    for l in others.into_iter().filter(|l| pack::installed(&dir, *l).is_none()) {
+                        let _ = tx.send(SpeechEvent::Pack(l, Pack::Missing, pack::size_mb(&dir, l)));
+                    }
+                }
                 Err(e) => {
                     tracing::warn!("speech pack: {e:#}");
                     tell(Pack::Failed(format!("{e:#}")));

@@ -36,6 +36,8 @@ pub struct IntegrationSettings {
     pub steamvr: SteamVrSettings,
     pub sleep: SleepSettings,
     pub leash: LeashSettings,
+    pub height: HeightSettings,
+    pub speech: VoiceSettings,
     pub xsoverlay: XsOverlaySettings,
     pub counters: CounterSettings,
     pub adult: AdultSettings,
@@ -203,6 +205,60 @@ impl Default for LeashSettings {
     }
 }
 
+/// Speech recognition on this PC, for the integrations that use it: each has its own switch
+/// (`height.voice`, `adult.pregnancy.speech.enabled`) that works only while this is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct VoiceSettings {
+    pub enabled: bool,
+    pub lang: crate::speech::Lang,
+    /// Listened for at the same time, and used when the first language heard nothing.
+    pub second: Option<crate::speech::Lang>,
+}
+
+impl VoiceSettings {
+    pub fn second(&self) -> Option<crate::speech::Lang> {
+        self.second.filter(|l| *l != self.lang)
+    }
+}
+
+/// The avatar's height, changed by saying "Bigger" or "Smaller" or with the window's buttons.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HeightSettings {
+    pub enabled: bool,
+    pub system: HeightSystem,
+    /// It never goes past these, in metres.
+    pub min: f32,
+    pub max: f32,
+    /// Percent per step, 1–100. Jackal goes to its next size instead.
+    pub step: u8,
+    /// Speech recognition listens for "Bigger" and "Smaller".
+    pub voice: bool,
+    /// The wearer's own microphone is listened to.
+    pub mic: bool,
+    /// People heard in VRChat may say it too (only for groups that may try new features).
+    pub others: bool,
+    /// How loud someone else has to be, 0–100. VRChat makes far voices quieter.
+    pub loud: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HeightSystem {
+    /// VRChat's own avatar scaling.
+    #[default]
+    Vrchat,
+    /// The Jackal Scaling System on the avatar, with its OSC program.
+    Jackal,
+}
+
+impl Default for HeightSettings {
+    fn default() -> Self {
+        Self { enabled: false, system: HeightSystem::Vrchat, min: 0.2, max: 5.0, step: 10, voice: false, mic: true, others: false, loud: 50 }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct XsOverlaySettings {
@@ -250,11 +306,17 @@ pub struct SpsSettings {
     pub chatbox: bool,
     /// May hold {thrusts}, {time}, {pace}, {depth}, {today} and {total}.
     pub chat_text: String,
+    /// Count partners, without who they are.
+    pub partners: bool,
+    /// Seconds of contact that make someone a partner, 5–600.
+    pub partner_s: u16,
+    /// Zones that move together count as one partner (only for groups that may try new features).
+    pub rhythm: bool,
 }
 
 impl Default for SpsSettings {
     fn default() -> Self {
-        Self { enabled: false, idle_min: 5, show: SpsShow::default(), chatbox: false, chat_text: "♡ {thrusts} thrusts in {time}".into() }
+        Self { enabled: false, idle_min: 5, show: SpsShow::default(), chatbox: false, chat_text: "♡ {thrusts} thrusts in {time}".into(), partners: false, partner_s: 30, rhythm: false }
     }
 }
 
@@ -626,7 +688,7 @@ pub enum Event {
     Locks { service: locks::LockService, locks: Vec<locks::LockFound> },
     /// The service did not take a change of the timer.
     LockRefused { service: locks::LockService, seconds: i32 },
-    /// The speech test.
+    /// The speech test, and the voice control of the height.
     Speech(crate::speech::SpeechEvent),
     /// Something the wearer should know (a device refused, a token is wrong).
     Problem { title: String, body: String },

@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use nyamote_protocol::osc::{param_address, param_name, AVATAR_CHANGE, OSCQUERY_SERVICE, OSC_SERVICE, VRCHAT_SERVICE_PREFIX};
 use nyamote_protocol::oscquery::{self, AvatarDesc};
-use nyamote_protocol::rules::EYE_HEIGHT_ADDRESS;
+use nyamote_protocol::rules::{EYE_HEIGHT_ADDRESS, HEIGHT_PARAM};
 use nyamote_protocol::Value;
 use rosc::{OscMessage, OscPacket, OscType};
 use tokio::sync::mpsc;
@@ -38,6 +38,11 @@ fn walk(p: OscPacket, out: &mut Vec<OscIn>) {
             if m.addr == AVATAR_CHANGE {
                 if let Some(OscType::String(id)) = first {
                     out.push(OscIn::AvatarChange(id));
+                }
+            } else if m.addr == EYE_HEIGHT_ADDRESS {
+                // VRChat tells a new height here too; to the bridge both are the same.
+                if let Some(OscType::Float(f)) = first {
+                    out.push(OscIn::Param { name: HEIGHT_PARAM.to_owned(), value: Value::Float(f) });
                 }
             } else if let Some(name) = param_name(&m.addr) {
                 let value = match first {
@@ -221,6 +226,7 @@ mod tests {
             OscIn::Param { name: "Outfit".into(), value: Value::Int(3) },
             OscIn::AvatarChange("avtr_x".into()),
         ]);
+        assert_eq!(decode(&encode(&OscOut::Height(2.0))), [OscIn::Param { name: HEIGHT_PARAM.into(), value: Value::Float(2.0) }]);
         // Other addresses and garbage are ignored.
         assert!(decode(&encode(&OscOut::Input { axis: "Vertical", value: 1.0 })).is_empty());
         assert!(decode(b"nonsense").is_empty());

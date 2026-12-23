@@ -58,6 +58,11 @@ pub(super) struct Sps {
     chat_at: i64,
 }
 
+/// Contact that makes someone a partner.
+fn partner_ms(secs: u16) -> u64 {
+    u64::from(secs.clamp(5, 600)) * 1000
+}
+
 fn secs(ms: u64) -> u32 {
     (ms / 1000).min(u64::from(u32::MAX)) as u32
 }
@@ -105,6 +110,11 @@ impl Engine {
         vec![Action::SaveSps(Box::default())]
     }
 
+    /// Another instance: whoever comes now is someone new.
+    pub(super) fn new_company(&mut self) {
+        self.sps.tracker.new_partner();
+    }
+
     /// The avatar or the settings changed: which zones are there now.
     pub(super) fn refresh_sps(&mut self) {
         let on = self.integ.settings.adult.sps.enabled || self.integ.settings.adult.thrust.enabled || self.preg_wants_zones();
@@ -137,6 +147,7 @@ impl Engine {
         self.count_depth(depths.iter().flatten().copied().fold(0.0, f32::max), Instant::now());
         self.preg_watch(&mut out, &zones, &depths, now);
         self.speech_watch(&mut out, now);
+        self.size_watch(&mut out);
         self.count_news(&mut out);
         if !cfg.enabled {
             self.sps.zones = zones;
@@ -155,9 +166,12 @@ impl Engine {
         }
         let readings: Vec<Reading> =
             zones.iter().zip(depths).map(|(z, depth)| Reading { kind: z.kind, name: &z.name, depth }).collect();
+        let rhythm = cfg.rhythm && self.status.experiment;
         let s = &mut self.sps;
+        s.tracker.rhythm = rhythm;
         let idle = i64::from(cfg.idle_min.clamp(1, 60)) * 60_000;
         let (records, sessions) = (s.book.records.clone(), s.book.total.sessions);
+        s.tracker.partner_ms = cfg.partners.then(|| partner_ms(cfg.partner_s));
         let closed = s.tracker.step(&mut s.book, now, &readings, idle);
         s.zones = zones;
         if closed {
@@ -454,6 +468,24 @@ mod tests {
         assert!(!chats(&r.thrusts(10)).is_empty());
         r.e.set_safe_mode(true);
         assert_eq!(chats(&r.thrusts(20)), vec![""]);
+    }
+
+    #[test]
+    fn partners_are_counted_when_wanted() {
+        use crate::vrclog::Instance;
+        let mut r = Rig::new(|s| (s.partners, s.partner_s) = (true, 5));
+        let count = |r: &Rig| r.e.sps_view(r.now).total.partners;
+        r.thrusts(5);
+        assert_eq!(count(&r), 0, "not long enough yet");
+        r.thrusts(20);
+        assert_eq!(count(&r), 1);
+        r.e.on_instance(Instance::Private);
+        r.thrusts(20);
+        assert_eq!(count(&r), 2, "someone else");
+
+        let mut r = Rig::new(|_| {});
+        r.thrusts(40);
+        assert_eq!(count(&r), 0);
     }
 
     #[test]

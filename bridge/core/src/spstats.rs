@@ -1,7 +1,7 @@
 //! SPS stats: sessions, thrusts, time, depth and pace, per zone and all together. This is only the
 //! arithmetic and the file; the engine feeds it depths. The file stays on the wearer's PC.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use chrono::{DateTime, Datelike, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
@@ -22,6 +22,11 @@ const KEEP_MS: u64 = 15_000;
 const PACE_MS: i64 = 10_000;
 /// A record pace needs this many thrusts in that time.
 const PACE_RECORD: usize = 8;
+/// The rhythm check compares the strokes of this long, once both zones have this many.
+const RHYTHM_MS: i64 = 15_000;
+const RHYTHM_MIN: usize = 5;
+/// Two zones that nobody was in together for this long have to match anew.
+const RHYTHM_FORGET: i64 = 10_000;
 const MAX_SESSIONS: usize = 100;
 const MAX_DAYS: usize = 400;
 const MAX_ZONES: usize = 64;
@@ -39,6 +44,9 @@ pub struct Sum {
     /// Depth times ms; over `ms` it is the average.
     pub depth_ms: f64,
     pub sessions: u32,
+    /// Others that were there long enough: as many as zones in use at the same time. SPS doesn't say who, so
+    /// the same person counts again in another session or instance.
+    pub partners: u32,
 }
 
 impl Sum {
@@ -49,6 +57,7 @@ impl Sum {
         self.deepest = self.deepest.max(o.deepest);
         self.depth_ms += o.depth_ms;
         self.sessions += o.sessions;
+        self.partners += o.partners;
     }
 
     fn contact(&mut self, depth: f32, dt: u64) {
@@ -102,7 +111,7 @@ impl Session {
     }
 
     fn worth_keeping(&self) -> bool {
-        self.sum.thrusts >= KEEP_THRUSTS || self.sum.ms >= KEEP_MS
+        self.sum.thrusts >= KEEP_THRUSTS || self.sum.ms >= KEEP_MS || self.sum.partners > 0
     }
 }
 
@@ -235,6 +244,39 @@ struct Following {
     stroke_at: i64,
     depth: f32,
     moved_at: i64,
+    /// Strokes by someone else, for the rhythm check, and when they were last in.
+    others: VecDeque<i64>,
+    others_at: i64,
+}
+
+type ZoneId = (ZoneKind, String);
+
+/// What the strokes of two zones say about who is in them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rhythm {
+    Same,
+    Different,
+    /// Both move, but not for long enough to tell.
+    Early,
+    /// One of them is still.
+    Still,
+}
+
+/// Whether the strokes of two zones go together. The faster they are, the closer they have to be.
+fn rhythm(a: &VecDeque<i64>, b: &VecDeque<i64>) -> Rhythm {
+    if a.is_empty() || b.is_empty() {
+        return Rhythm::Still;
+    }
+    if a.len() < RHYTHM_MIN || b.len() < RHYTHM_MIN {
+        return Rhythm::Early;
+    }
+    let gap = |l: &VecDeque<i64>| (l[l.len() - 1] - l[0]) / (l.len() as i64 - 1);
+    let near = (gap(a).min(gap(b)) / 5).clamp(50, 120);
+    let fits = |x: &VecDeque<i64>, y: &VecDeque<i64>| {
+        let n = x.iter().filter(|t| y.iter().any(|u| (*t - u).abs() <= near)).count();
+        n * 5 >= x.len() * 4
+    };
+    if fits(a, b) && fits(b, a) { Rhythm::Same } else { Rhythm::Different }
 }
 
 /// Follows the depths and writes them into the book.
@@ -245,12 +287,22 @@ pub struct Tracker {
     last: i64,
     /// The deepest contact now, 0 without any.
     pub depth: f32,
+    /// Ms of contact with someone else that make a partner; `None`: not counted.
+    pub partner_ms: Option<u64>,
+    /// Ms with at least one, two, … zones in use by others so far. Each that is long enough was counted.
+    with: Vec<u64>,
+    counted: usize,
+    /// The rhythm check: zones that move together have one partner.
+    pub rhythm: bool,
+    /// Pairs that did, so holding still afterwards doesn't part them.
+    same: BTreeSet<(ZoneId, ZoneId)>,
 }
 
 impl Tracker {
     /// Another avatar: what was followed is gone, the session goes on.
     pub fn forget_zones(&mut self) {
         self.zones.clear();
+        self.same.clear();
         self.depth = 0.0;
     }
 
@@ -258,15 +310,59 @@ impl Tracker {
         *self = Self::default();
     }
 
+    /// Whoever is with the wearer next is someone new.
+    pub fn new_partner(&mut self) {
+        self.with.clear();
+        self.counted = 0;
+        self.same.clear();
+    }
+
+    /// How many others are in these zones.
+    fn heads(&mut self, company: &[(ZoneKind, &str)], now: i64) -> usize {
+        if !self.rhythm || company.len() < 2 {
+            return company.len();
+        }
+        let zones = &self.zones;
+        let here = |z: &ZoneId| zones.get(z).is_some_and(|f| now - f.others_at <= RHYTHM_FORGET);
+        self.same.retain(|(a, b)| here(a) && here(b));
+        let ids: Vec<ZoneId> = company.iter().map(|(k, n)| (*k, (*n).to_owned())).collect();
+        let mut heads = 0;
+        for (i, b) in ids.iter().enumerate() {
+            let mut known = false;
+            for a in &ids[..i] {
+                let (Some(x), Some(y)) = (self.zones.get(a), self.zones.get(b)) else { continue };
+                let pair = if a < b { (a.clone(), b.clone()) } else { (b.clone(), a.clone()) };
+                known |= match rhythm(&x.others, &y.others) {
+                    Rhythm::Same => {
+                        self.same.insert(pair);
+                        true
+                    }
+                    Rhythm::Different => {
+                        self.same.remove(&pair);
+                        false
+                    }
+                    // Not counted as two before it is clear.
+                    Rhythm::Early => true,
+                    Rhythm::Still => self.same.contains(&pair),
+                };
+            }
+            heads += usize::from(!known);
+        }
+        heads
+    }
+
     /// The zones now. Call it often; true when a session was just closed (kept or not).
     pub fn step(&mut self, book: &mut Book, now: i64, readings: &[Reading], idle_ms: i64) -> bool {
         // After the PC slept, the gap is not contact.
         let dt = if self.last == 0 { 0 } else { (now - self.last).clamp(0, 1000) as u64 };
         self.last = now;
+        // An avatar can list one zone in two ways; by name it is one.
+        let mut company: Vec<(ZoneKind, &str)> = Vec::new();
         let mut closed = false;
         if book.now.as_ref().is_some_and(|s| now - s.end > idle_ms || now < s.end) {
             book.finish();
             self.recent.clear();
+            self.new_partner();
             closed = true;
         }
         self.depth = 0.0;
@@ -281,14 +377,27 @@ impl Tracker {
                 f.moved_at = now;
             }
             let stroke = f.strokes.feed(depth) && now - f.stroke_at >= STROKE_GAP;
+            while f.others.front().is_some_and(|t| now - t > RHYTHM_MS) {
+                f.others.pop_front();
+            }
             if depth <= CONTACT || now - f.moved_at > STUCK {
                 continue;
             }
             if stroke {
                 f.stroke_at = now;
+                if !solo {
+                    f.others.push_back(now);
+                }
                 self.recent.push_back(now);
             }
             self.depth = self.depth.max(depth);
+            // They in the wearer, or the wearer in them.
+            if r.depth[1] > CONTACT {
+                f.others_at = now;
+            }
+            if r.depth[1] > CONTACT && !company.contains(&(r.kind, r.name)) {
+                company.push((r.kind, r.name));
+            }
             let s = book.now.get_or_insert_with(|| Session { start: now, end: now, ..Session::default() });
             if let Some(z) = zone_in(&mut s.zones, r.kind, r.name) {
                 z.sum.contact(depth, dt);
@@ -297,6 +406,16 @@ impl Tracker {
             }
             s.sum.thrusts += u64::from(stroke);
             s.sum.solo += u64::from(stroke && solo);
+        }
+        if let (Some(need), Some(s)) = (self.partner_ms, book.now.as_mut()) {
+            let heads = self.heads(&company, now);
+            if self.with.len() < heads {
+                self.with.resize(heads, 0);
+            }
+            self.with[..heads].iter_mut().for_each(|ms| *ms += dt);
+            let many = self.with.iter().filter(|ms| **ms >= need).count();
+            s.sum.partners += many.saturating_sub(self.counted) as u32;
+            self.counted = self.counted.max(many);
         }
         while self.recent.front().is_some_and(|t| now - t > PACE_MS) {
             self.recent.pop_front();
@@ -476,6 +595,82 @@ mod tests {
         std::fs::write(&path, "{").unwrap();
         assert_eq!(Book::load(&path), Book::default());
         assert!(path.with_extension("broken.json").exists());
+    }
+
+    #[test]
+    fn a_partner_counts_once_a_session_either_way_round() {
+        let mut r = Rig::new();
+        r.t.partner_ms = Some(10_000);
+        r.thrusts(40, "A", true);
+        assert_eq!(r.book.now.as_ref().unwrap().sum.partners, 0, "alone");
+        r.thrusts(12, "A", false);
+        assert_eq!(r.book.now.as_ref().unwrap().sum.partners, 0, "6 of 10 s");
+        for _ in 0..100 {
+            r.at(&[Reading { kind: ZoneKind::Plug, name: "P", depth: [0.9, 0.5] }]);
+        }
+        assert_eq!(r.book.now.as_ref().unwrap().sum.partners, 1, "5 s more, the other way round");
+        r.thrusts(60, "A", false);
+        assert_eq!(r.book.now.as_ref().unwrap().sum.partners, 1, "still them");
+        r.rest(IDLE + 1000);
+        r.thrusts(30, "A", false);
+        assert_eq!((r.book.total.partners, r.book.with_now().total.partners), (1, 2));
+        assert_eq!(r.book.with_now().last_days(1, r.now).partners, 2);
+    }
+
+    #[test]
+    fn as_many_partners_as_zones_in_use_at_once() {
+        let mut r = Rig::new();
+        r.t.partner_ms = Some(10_000);
+        let now = |r: &Rig| r.book.now.as_ref().unwrap().sum.partners;
+        // `secs` with these in use, moving so they aren't stuck.
+        let with = |r: &mut Rig, secs: i32, zones: &[(ZoneKind, &str)]| {
+            for i in 0..secs * 20 {
+                let d = if i % 10 < 5 { 0.8 } else { 0.3 };
+                let list: Vec<_> = zones.iter().map(|(kind, name)| Reading { kind: *kind, name, depth: [0.0, d] }).collect();
+                r.at(&list);
+            }
+        };
+        let (a, b, c) = ((ZoneKind::Socket, "A"), (ZoneKind::Socket, "B"), (ZoneKind::Socket, "C"));
+        with(&mut r, 15, &[a]);
+        with(&mut r, 15, &[b]);
+        with(&mut r, 15, &[a, a]);
+        assert_eq!(now(&r), 1, "one after the other, or one zone listed twice");
+        with(&mut r, 5, &[a, b, c]);
+        assert_eq!(now(&r), 1, "too short");
+        with(&mut r, 6, &[a, b, c]);
+        assert_eq!(now(&r), 3);
+        with(&mut r, 15, &[a, c]);
+        assert_eq!(now(&r), 3);
+        with(&mut r, 11, &[a, b, c, (ZoneKind::Plug, "P")]);
+        assert_eq!(now(&r), 4, "and the wearer in a fourth");
+    }
+
+    /// Partners after `secs` with zones A and B, thrusting every `a` and `b` ms, the second one `late` ms after
+    /// the first; then `still` seconds of holding.
+    fn duo(rhythm: bool, secs: i64, (a, b, late): (i64, i64, i64), still: i64) -> u32 {
+        let mut r = Rig::new();
+        (r.t.partner_ms, r.t.rhythm) = (Some(10_000), rhythm);
+        for i in 0..(secs + still) * 20 {
+            let t = i * 50;
+            let depth = |every: i64, late: i64| if t >= secs * 1000 { 0.6 } else if (t + every - late) % every < every / 2 { 0.8 } else { 0.3 };
+            r.at(&[
+                Reading { kind: ZoneKind::Socket, name: "A", depth: [0.0, depth(a, 0)] },
+                Reading { kind: ZoneKind::Socket, name: "B", depth: [0.0, depth(b, late)] },
+            ]);
+        }
+        r.book.now.unwrap().sum.partners
+    }
+
+    #[test]
+    fn zones_that_move_together_have_one_partner() {
+        assert_eq!(duo(false, 40, (500, 500, 0), 0), 2, "only with the check on");
+        assert_eq!(duo(true, 40, (500, 500, 0), 0), 1);
+        assert_eq!(duo(true, 40, (800, 800, 100), 0), 1, "a little later in the second one");
+        assert_eq!(duo(true, 40, (500, 500, 0), 40), 1, "then holding still: still the same person");
+        assert_eq!(duo(true, 40, (500, 700, 0), 0), 2, "another pace");
+        assert_eq!(duo(true, 40, (600, 600, 300), 0), 2, "in turns");
+        assert_eq!(duo(true, 40, (250, 300, 0), 0), 2, "both fast");
+        assert_eq!(duo(true, 0, (500, 500, 0), 40), 2, "nobody moves: nothing to compare once going in is long ago");
     }
 
     #[test]

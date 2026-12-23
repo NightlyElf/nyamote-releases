@@ -415,10 +415,16 @@ fn test_overlay(state: State<'_, App>) {
     state.bridge.send(Command::TestOverlay);
 }
 
-/// The wearer pressed Download on the speech test.
+/// The wearer pressed Download on the speech test or the Height integration.
 #[tauri::command]
-fn download_speech(state: State<'_, App>) {
-    state.bridge.send(Command::DownloadSpeech);
+fn download_speech(state: State<'_, App>, lang: nyamote_bridge::speech::Lang) {
+    state.bridge.send(Command::DownloadSpeech(lang));
+}
+
+/// The Height integration's Bigger and Smaller buttons.
+#[tauri::command]
+fn resize(state: State<'_, App>, way: nyamote_bridge::speech::size::Way) {
+    state.bridge.send(Command::Size(way));
 }
 
 #[tauri::command]
@@ -633,6 +639,7 @@ fn main() {
             sps_stats,
             reset_sps,
             download_speech,
+            resize,
             test_overlay,
             pregnancy,
             record_targets,

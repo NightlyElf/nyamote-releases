@@ -4,6 +4,7 @@
 use serde_json::{json, Map, Value as Json};
 
 use crate::osc::{param_name, AVATAR_CHANGE, PARAM_PREFIX};
+use crate::rules::{EYE_HEIGHT_ADDRESS, HEIGHT_PARAM};
 use crate::{Access, ParamInfo, ParamKind, Value};
 
 /// What VRChat says about the avatar now worn.
@@ -26,8 +27,10 @@ fn walk(node: &Json, out: &mut AvatarDesc) {
     let path = node.get("FULL_PATH").and_then(Json::as_str).unwrap_or("");
     if path == AVATAR_CHANGE {
         out.id = first_value(node).and_then(|v| v.as_str()).map(str::to_owned);
+    } else if path == EYE_HEIGHT_ADDRESS {
+        height(node, out);
     } else if let Some(name) = param_name(path) {
-        if let Some(p) = param_from_node(name, node) {
+        if let Some(p) = param_from_node(name, node).filter(|p| !out.params.iter().any(|o| p.name == HEIGHT_PARAM && o.name == p.name)) {
             out.params.push(p);
         }
     }
@@ -36,6 +39,14 @@ fn walk(node: &Json, out: &mut AvatarDesc) {
             walk(child, out);
         }
     }
+}
+
+/// The eye height has its own address besides the parameter, which not every avatar lists.
+fn height(node: &Json, out: &mut AvatarDesc) {
+    let Some(m) = first_value(node).and_then(Json::as_f64) else { return };
+    let value = Some(Value::Float(m as f32));
+    out.params.retain(|p| p.name != HEIGHT_PARAM);
+    out.params.push(ParamInfo { name: HEIGHT_PARAM.to_owned(), kind: ParamKind::Float, value, access: Access::Read });
 }
 
 fn first_value(node: &Json) -> Option<&Json> {
@@ -134,6 +145,17 @@ pub fn build_tree(avatar_id: &str, params: &[(String, Value)]) -> Json {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_eye_height_is_read_once() {
+        for listed in [vec![], vec![(HEIGHT_PARAM.to_owned(), Value::Float(1.0))]] {
+            let mut tree = build_tree("avtr_x", &listed);
+            tree["CONTENTS"]["eyeheight"] = json!({"FULL_PATH": EYE_HEIGHT_ADDRESS, "ACCESS": 3, "TYPE": "f", "VALUE": [1.5]});
+            let desc = parse_tree(&tree);
+            assert_eq!(desc.params.len(), 1);
+            assert_eq!((desc.params[0].value, desc.params[0].access), (Some(Value::Float(1.5)), Access::Read));
+        }
+    }
 
     #[test]
     fn tree_round_trip() {

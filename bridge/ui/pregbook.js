@@ -73,7 +73,7 @@ const pregBook = (() => {
   }
 
   function parent(n) {
-    const hint = n.people.length ? 'The names of who was in the instance are saved on this PC only. They are erased when you pick one or say you don\'t know.' : '';
+    const hint = n.people.length ? 'The names are saved on this PC only, and erased once you answer.' : '';
     return section('Other parent', ...picker({ name: n.partner, people: n.people, guessed: n.guessed },
       (name) => preg({ do: 'partner', name }), () => preg({ do: 'forget' })), hint && el('p', { class: 'hint' }, hint), ...looks(n));
   }
@@ -277,7 +277,7 @@ const pregBook = (() => {
     const n = book.now, early = n && n.week10 < 60;
     const take = n && button('Take a scan', () => preg({ do: 'scan' }), 'small primary');
     if (take && early) take.disabled = true;
-    return [section(['Scans', take], el('p', { class: 'hint' }, 'The pictures and numbers are made up to fit the week. It shows how many there are, so it can spoil the surprise before week 12.'),
+    return [section(['Scans', take], el('p', { class: 'hint' }, 'Made up to fit the week. It shows how many there are, so it can spoil the surprise.'),
       n?.scans.length ? el('div', { class: 'scans' }, ...[...n.scans].reverse().map(scanCard))
         : nothing(!n ? 'Scans need a pregnancy that Nyamote runs. Those of past ones are in the journal.' : early ? 'There is something to see from week 6.' : 'No scans yet.'))];
   }
@@ -288,7 +288,7 @@ const pregBook = (() => {
     const head = ['Carrying yours', on && button('I finished inside someone', async () => {
       if (await ask('Nyamote rolls the dice and tells you when the wait is over.', { title: 'Did you finish inside someone?', ok: 'Yes' })) preg({ do: 'sired' });
     })];
-    const intro = el('p', { class: 'hint' }, on ? 'When your avatar\'s plug finishes in someone, they can get pregnant from you. It is only kept here: they don\'t see it and their avatar doesn\'t change.'
+    const intro = el('p', { class: 'hint' }, on ? 'When your plug finishes in someone, they can get pregnant from you. Only you see it.'
       : 'Turn on "I can get others pregnant" in the Pregnancy settings to use this.');
     return [section(head, intro, ...(book.others.length ? book.others.map((o) => {
       const wait = !o.known, left = (ms) => pregPage.long(ms / 1000);
@@ -409,7 +409,7 @@ const pregBook = (() => {
           try { say.textContent = `Saved as ${await invoke('save_card', { png: card.toDataURL('image/png').split(',')[1] })}`; }
           catch (err) { say.textContent = String(err); }
         }, 'small primary'))))
-        : el('p', { class: 'hint' }, 'A picture with the week, how many and the kicks. No names. Nothing is posted anywhere: you save or copy it.'));
+        : el('p', { class: 'hint' }, 'A picture to save or copy. No names, and nothing is posted.'));
   }
 
   // --- the page ---------------------------------------------------------------

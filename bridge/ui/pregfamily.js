@@ -114,7 +114,7 @@ const pregFamily = (() => {
         pregBook.button('Save', () => { const to = text.value.trim(); if (to && to !== old) preg({ do: 'person_name', name: old, to }); done(); }, 'small primary'), pregBook.button('Cancel', done)));
     })();
     return [box, pregBook.section(['Partners', book.persons.length > 0 && el('span', { class: 'hint' }, count(book.persons.length, 'person', 'people'))],
-      el('p', { class: 'hint' }, 'Everyone you confirmed as the other parent, only on this PC. They aren\'t told, and names are hidden while you stream.'),
+      el('p', { class: 'hint' }, 'Everyone you confirmed as the other parent. Only on this PC.'),
       book.persons.length ? el('div', { class: 'persons' }, ...book.persons.map(person)) : pregBook.nothing('Pick the other parent of a pregnancy, and they show up here.'))];
   }
 
@@ -161,7 +161,7 @@ const pregFamily = (() => {
     const test = v.running && pregBook.button(v.trying ? 'Watch your belly' : v.can_try ? 'Test the belly' : 'Try a kick', () => preg({ do: v.can_try ? 'trial' : 'kick' }), 'small primary');
     if (test && v.trying) test.disabled = true;
     return [pregBook.section([sum, test], el('ul', { class: 'checks' }, ...(list ?? []).map((c) => el('li', { class: c.state }, el('span', { class: 'state' }, c.id === 'contact' && c.state === 'off' ? 'Not tested' : STATE[c.state]), el('span', {}, el('b', {}, c.title), el('span', { class: 'hint' }, c.text))))),
-      v.running && el('p', { class: 'hint' }, v.can_try || v.trying ? 'The test grows your belly for 8 seconds, with a kick. Look down or in a mirror. Panels don\'t show it.' : 'You\'re pregnant, so the test is only a kick.'))];
+      v.running && el('p', { class: 'hint' }, v.can_try || v.trying ? 'Grows your belly for 8 seconds, with a kick. Look in a mirror.' : 'You\'re pregnant, so the test is only a kick.'))];
   }
 
   return { nursery, partners, joinIn, check };

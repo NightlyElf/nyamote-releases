@@ -664,7 +664,7 @@ function renderPiShock(ps) {
   }) : [];
   return [
     card(
-      toggle('PiShock', 'Your API key and share codes stay on this PC. Viewers only see the shockers you show.', ps.enabled, (n, v) => { n.adult.pishock.enabled = v; }),
+      toggle('PiShock', 'Your API key and share codes stay on this PC.', ps.enabled, (n, v) => { n.adult.pishock.enabled = v; }),
       ps.enabled && textRow('Username', ps.username, (n, v) => { n.adult.pishock.username = v; }, { placeholder: 'PiShock.com username' }),
       ps.enabled && el('div', { class: 'row field' },
         el('span', { class: 'dim' }, ps.apikey != null ? 'Key saved' : 'No key'),
@@ -804,7 +804,7 @@ const INTEGS = [
   { id: 'headpat', name: 'Headpat counter', group: 'avatar',
     on: (i) => i.counters.headpat.enabled,
     state: (i, live) => counterState(i.counters.headpat, live, 'headpat'),
-    cards: (i) => [counterCard('headpat', 'Headpat counter', 'Counts headpats from a headpat sensor on your avatar. Panels with Counters on show the count.',
+    cards: (i) => [counterCard('headpat', 'Headpat counter', 'Counts headpats from a sensor on your avatar.',
       i.counters.headpat, (n) => n.counters.headpat)] },
   { id: 'boop', name: 'Boop counter', group: 'avatar',
     on: (i) => i.counters.boop.enabled,
@@ -871,7 +871,7 @@ const INTEGS = [
     cards: (i) => {
       const a = i.adult;
       return [card(
-        toggle('DG-LAB Coyote', 'Coyote 3.0 or 2.0 e-stim box over Bluetooth. Viewers set strength and play waveforms, never above your max. Max 0 hides a channel.',
+        toggle('DG-LAB Coyote', 'Coyote 3.0 or 2.0 over Bluetooth. Never above your max. Max 0 hides a channel.',
           a.coyote.enabled, (n, v) => { n.adult.coyote.enabled = v; }),
         ...(a.coyote.enabled ? [0, 1].flatMap((c) => [
           textRow(`Channel ${'AB'[c]} name`, a.coyote.labels[c], (n, v) => { n.adult.coyote.labels[c] = v.slice(0, 32) || 'AB'[c]; }),
@@ -890,7 +890,7 @@ const INTEGS = [
   { id: 'thrust', name: 'Thrust counter', adult: true, group: 'avatar',
     on: (i) => i.adult.thrust.enabled,
     state: (i, live) => counterState(i.adult.thrust, live, 'thrust'),
-    cards: (i) => [counterCard('thrust', 'Thrust counter', 'Counts thrusts from SPS on your avatar, or follows a thrust counter prefab. Shown on panels with the Thrust counter widget on.',
+    cards: (i) => [counterCard('thrust', 'Thrust counter', 'Counts thrusts from SPS or a thrust counter prefab.',
       i.adult.thrust, (n) => n.adult.thrust)] },
   { id: 'sps', name: 'SPS stats', adult: true, group: 'avatar',
     on: (i) => i.adult.sps.enabled,
@@ -1160,7 +1160,7 @@ const SPS_SHOW = [
 function spsCards(i) {
   const s = i.adult.sps;
   const cards = [card(
-    toggle('SPS stats', 'Sessions, thrusts, time, depth and pace from SPS on your avatar. The history stays on this PC.', s.enabled, (n, v) => { n.adult.sps.enabled = v; }),
+    toggle('SPS stats', 'Sessions, thrusts, depth and pace. The history stays on this PC.', s.enabled, (n, v) => { n.adult.sps.enabled = v; }),
     s.enabled && numberRow('Session ends after', s.idle_min, 1, 60, (n, v) => { n.adult.sps.idle_min = v; }, 'min'),
     s.enabled && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Your numbers'), el('button', { class: 'small', onclick: () => showTab('stats') }, 'Open Stats')))];
   if (!s.enabled) return cards;
@@ -1169,11 +1169,11 @@ function spsCards(i) {
     el('p', { class: 'hint foot-note' }, 'Only on panels with the SPS stats widget on, and only while you share.')));
   cards.push(card(toggle('Count partners', 'Shows on the Stats page. Only a number, kept on this PC: panels don\'t show it.', s.partners, (n, v) => { n.adult.sps.partners = v; }),
     s.partners && numberRow('Counts after', s.partner_s, 5, 600, (n, v) => { n.adult.sps.partner_s = v; }, 's'),
-    s.partners && status?.experiment && toggle('Rhythm check (experimental)', 'Holes that keep moving at exactly the same moments count as one partner, so one person in two holes isn\'t counted twice.', s.rhythm, (n, v) => { n.adult.sps.rhythm = v; }),
-    s.partners && el('p', { class: 'hint foot-note' }, 'Either way round: they in you or you in them. Holes in use at the same time each count as a partner, and so does your own plug. Nyamote can\'t tell people apart: one person in two holes can count as two, two in one hole count as one, and the same person counts again in the next session or instance.')));
-  cards.push(card(toggle('I have a cock', 'Counts when you finish with your avatar\'s SPS plug, and how much. Your height, species and balls change it. On the Stats page only.', s.cock, (n, v) => { n.adult.sps.cock = v; }),
+    s.partners && status?.experiment && toggle('Rhythm check (experimental)', 'Holes that move at exactly the same moments count as one partner.', s.rhythm, (n, v) => { n.adult.sps.rhythm = v; }),
+    s.partners && el('p', { class: 'hint foot-note' }, 'They in you or you in them. Each hole in use counts as a partner, and so does your own plug. Nyamote can\'t tell people apart, so the number can be off.')));
+  cards.push(card(toggle('I have a cock', 'Counts when you finish with your plug, and how much. Only on the Stats page.', s.cock, (n, v) => { n.adult.sps.cock = v; }),
     s.cock && toggle('Realistic amounts', 'Off: fantasy amounts. Past numbers change too, and so does the fluid in Pregnancy.', i.adult.real_amounts, (n, v) => { n.adult.real_amounts = v; }),
-    s.cock && el('p', { class: 'hint foot-note' }, `${i.adult.real_amounts ? 4 : 125} ml each time as a humanoid of 1.6 m; twice as tall is eight times as much. Nyamote tells it from thrusts, then deep and still, then out, so it can miss one or count one too many.`)));
+    s.cock && el('p', { class: 'hint foot-note' }, `${i.adult.real_amounts ? 4 : 125} ml each time as a humanoid of 1.6 m, more when taller. It's a guess from how you move, so it can be off by one.`)));
   if (s.cock) cards.push(bodyCard(i, status?.integrations ?? {}, true));
   cards.push(chatboxLink('Thrusts, time and more during a session.'));
   return cards;
@@ -1210,7 +1210,7 @@ function bodyCard(i, all, cock) {
       el('span', {}, found.length > 1 ? SPECIES[k][0] : `Looks like ${SPECIES[k][0].toLowerCase()}`, el('span', { class: 'hint' }, `From "${from}"`)),
       el('button', { class: 'small', onclick: () => edit(id, (x) => { x.species = k; }) }, 'Use it'))),
     cock && b?.species && toggle('Eggs too', 'You leave 4 to 12 eggs each time, with the cum.', b.eggs ?? !!SPECIES[b.species][2], (n, v) => { n.adult.bodies[id].eggs = v; }),
-    cock && toggle('Balls size changes how much', 'Follows your avatar\'s slider: at 0 the usual amount, all the way up three times as much.', b?.balls ?? true, (n, v) => {
+    cock && toggle('Balls size changes how much', 'Follows your avatar\'s slider, up to three times the usual amount.', b?.balls ?? true, (n, v) => {
       n.adult.bodies[id] = { species: null, eggs: null, balls_param: '', ...n.adult.bodies[id], name, balls: v };
     }),
     cock && (b?.balls ?? true) && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Slider'),
@@ -1227,7 +1227,7 @@ function bodyCard(i, all, cock) {
       row.append(el('span', { class: 'num' }, pick, el('button', { class: 'small', onclick: () => saveInteg((n) => { delete n.adult.bodies[a]; }) }, 'Remove')));
       return row;
     }),
-    el('p', { class: 'hint foot-note' }, `Saved on this PC for each avatar. Not picked counts as humanoid. ${cock ? 'The number is how much next to a humanoid of the same height.' : 'Your babies and eggs look like it, from the next pregnancy on. For this one, pick it on the Pregnancy page.'}`));
+    el('p', { class: 'hint foot-note' }, `Saved for each avatar. Not picked counts as humanoid. ${cock ? 'The number is how much next to a humanoid of the same height.' : 'Your babies and eggs look like it, from the next pregnancy on.'}`));
 }
 
 /** 12 ml, 8 eggs */
@@ -1361,7 +1361,7 @@ function pregnancyCards(i, live) {
     if (!question || await ask(question[1], { title: question[0], ok: text, danger })) preg(cmd);
   } }, text);
   const cards = [card(
-    toggle('Pregnancy', 'Shows the womb card on panels that have it. Works with the VRChat Pregnancy System, its Pregnancy OSC app, and Pregnancy-OSC.',
+    toggle('Pregnancy', 'A growing belly, and the womb card on your panels. Works with our own avatar installer, VPS and Pregnancy-OSC.',
       c.enabled, (n, on) => { n.adult.pregnancy.enabled = on; }),
     c.enabled && liveRow('Status', 'live-pregnancy'),
     c.enabled && liveRow('Run by', 'live-preg-by'),
@@ -1419,7 +1419,7 @@ function pregnancyCards(i, live) {
     ...(plan.sps ? holeRows(v) : []),
     plan.sps && selectRow('When they finish inside', plan.came, [['auto', 'Count it automatically'], ['ask', 'Ask me'], ['param', 'Only my parameter']], set('came')),
     plan.sps && el('div', { class: 'row' }, el('span', { class: 'grow' }, el('b', {}, 'My parameter'),
-      el('span', { class: 'hint' }, paramNote(plan.came_param) || 'A toggle on your avatar that means they came inside. Turning it on counts right away.')),
+      el('span', { class: 'hint' }, paramNote(plan.came_param) || 'A toggle on your avatar that counts right away.')),
       pickButton(plan.came_param, 'None', { title: 'They came inside', auto: 'None' }, (v) => saveInteg((n) => set('came_param')(n, v.slice(0, 128))))),
     plan.sps && plan.came !== 'param' && selectRow('How Nyamote can tell', plan.guess, [['ending', 'How it ends'], ['hold', 'Deep for a while']], set('guess')),
     plan.sps && plan.came !== 'param' && el('p', { class: 'hint foot-note' }, plan.guess === 'hold' ? 'Counts once per session.' : 'Thrusts, often faster at the end, then deep and still, then out.'),
@@ -1441,7 +1441,7 @@ function pregnancyCards(i, live) {
     selectRow('Starts', plan.labor, [['surprise', 'Surprise, week 37–42'], ['due', 'On the due date'], ['manual', 'When I say']], set('labor')),
     numberRow('Takes', plan.labor_min, 1, 1440, set('labor_min'), 'min')));
   cards.push(card(el('div', { class: 'row head' }, 'Comfort and privacy'),
-    toggle('Hide belly in public', 'In public instances the belly is hidden and labor waits. Read from VRChat\'s log on this PC.', plan.hide_public, set('hide_public')),
+    toggle('Hide belly in public', 'In public instances the belly is hidden and labor waits.', plan.hide_public, set('hide_public')),
     toggle('Switches follow me', 'Hide Belly, Fetal Sounds and who sees it stay the same on every avatar.', plan.follow, set('follow')),
     toggle('Show the other parent on panels', 'Everyone who can open the panel sees the name you picked.', plan.show_partner, set('show_partner'))));
   cards.push(...feelCards(i, live, plan, set, v.running && btn('Try a kick', { do: 'kick' })));
@@ -1474,15 +1474,15 @@ function holeRows(v) {
   return rows;
 }
 
-const peopleRow = (plan, set) => toggle('Save who was there', 'With each try, the names of the people in your instance are saved on this PC, so you can pick the other parent once you know. They are erased when you pick one or say you don\'t know. Read from VRChat\'s log; never sent anywhere.', plan.people, set('people'));
+const peopleRow = (plan, set) => toggle('Save who was there', 'Saves the names of the people in your instance with each try, so you can pick the other parent. Erased once you answer. Read from VRChat\'s log, never sent anywhere.', plan.people, set('people'));
 
 function sireCard(plan, set) {
   return card(el('div', { class: 'row head' }, 'Getting others pregnant'),
-    toggle('I can get others pregnant', 'When your avatar\'s plug finishes in someone. It is only kept on your Pregnancy page; they don\'t see it.', plan.sire, set('sire')),
+    toggle('I can get others pregnant', 'When your plug finishes in someone. Only you see it.', plan.sire, set('sire')),
     plan.sire && numberRow('Chance', plan.sire_chance, 1, 100, set('sire_chance'), '%'),
     plan.sire && !plan.run && selectRow('When you finish inside', plan.came === 'param' ? 'auto' : plan.came, [['auto', 'Count it automatically'], ['ask', 'Ask me']], set('came')),
     plan.sire && !plan.run && peopleRow(plan, set),
-    plan.sire && plan.run && plan.came === 'param' && el('p', { class: 'hint foot-note' }, '"Only my parameter" is picked under Getting pregnant, so Nyamote can\'t tell. Use the button on the Pregnancy page.'));
+    plan.sire && plan.run && plan.came === 'param' && el('p', { class: 'hint foot-note' }, 'Can\'t tell with "Only my parameter" on. Use the button on the Pregnancy page.'));
 }
 
 /** Avatars that share one pregnancy, apart from all the others. */
@@ -1507,7 +1507,7 @@ function groupsCard(plan) {
   return card(el('div', { class: 'row head' }, 'Avatar groups', groups.length < 20 && el('button', { class: 'small', onclick: () => edit((gs) => {
     gs.push({ id: crypto.randomUUID(), name: `Group ${gs.length + 1}`, avatars: id && mine < 0 ? { [id]: name } : {} });
   }) }, 'New group')), ...rows,
-    el('p', { class: 'hint foot-note' }, 'Avatars in a group share one pregnancy, apart from your other avatars. Wear an avatar to add it.'));
+    el('p', { class: 'hint foot-note' }, 'Avatars in a group share one pregnancy. Wear one to add it.'));
 }
 
 /** Kicks, contractions and births on the wearer's own devices. */
@@ -1572,7 +1572,7 @@ function feelCards(i, live, plan, set, tryIt) {
         numberRow('Strength of a big kick', s.strength, 1, 100, sset('strength', true), '%'),
         numberRow('Length', s.ms, 300, 15000, sset('ms', true), 'ms'),
         el('div', { class: 'row head' }, 'With these'), ...list.flatMap(pick)] : []),
-      list.length > 0 && el('p', { class: 'hint foot-note' }, 'Only you set this off, not your viewers, so it can shock even if Allow shock is off for a shocker: that switch is for viewers. Safety mode, any safety trigger, VRChat\'s Safe Mode, the panel lock and sleep in OyasumiVR stop it. Stopping sharing does not.'))];
+      list.length > 0 && el('p', { class: 'hint foot-note' }, 'It can shock even if Allow shock is off: that switch is for viewers. Safety mode, any safety trigger, VRChat\'s Safe Mode, the panel lock and sleep stop it. Stopping sharing does not.'))];
 }
 
 const goTo = (id) => { integFilter = 'all'; integSel = id; renderInteg(); };
@@ -1630,8 +1630,8 @@ function chatboxCards(i) {
   const s = i.adult.sps, preg = i.adult.pregnancy, plan = preg.plan, on = i.chatbox.enabled;
   const set = (f) => (n, v) => { n.adult.pregnancy.plan[f] = v; };
   const cards = [card(
-    toggle('Chatbox', 'Lets other integrations write a line in the VRChat chatbox. Everyone near you can read it. Leave it off if another app writes there.', on, (n, v) => { n.chatbox.enabled = v; }),
-    on && el('p', { class: 'hint foot-note' }, 'One line shows at a time; the pregnancy goes first. Nothing is written in Safety mode, and viewers can\'t write here.'))];
+    toggle('Chatbox', 'Lines from other integrations in the VRChat chatbox. Everyone near you can read them.', on, (n, v) => { n.chatbox.enabled = v; }),
+    on && el('p', { class: 'hint foot-note' }, 'One line at a time; the pregnancy goes first. Off in Safety mode.'))];
   if (!on) return cards;
   cards.push(card(toggle('SPS stats', 'Shows during a session.', s.chatbox, (n, v) => { n.adult.sps.chatbox = v; }),
     s.chatbox && textRow('Text', s.chat_text, (n, v) => { n.adult.sps.chat_text = v || SPS_LINE; }, { maxlength: '144', 'aria-label': 'SPS stats text' }),
@@ -1666,17 +1666,17 @@ function voiceCards(i, live) {
     p?.is !== 'ready' && !busy && el('div', { class: 'row wrap' },
       el('button', { class: 'small primary', onclick: () => invoke('download_speech', { lang }).catch(showIntegError) }, `Download${second ? ` ${name(lang)}` : ''} (${mb} MB)`))];
   const cards = [card(
-    toggle('Speech recognition', 'Lets other integrations listen for a few words. It runs on this PC; the sound is never saved or sent.', v.enabled, (n, on) => { n.speech.enabled = on; }),
+    toggle('Speech recognition', 'Listens for a few words on this PC. The sound is never saved or sent.', v.enabled, (n, on) => { n.speech.enabled = on; }),
     v.enabled && selectRow('Language', v.lang, SPEECH_LANGS, (n, lang) => {
       n.speech.lang = lang;
       if (n.speech.second === lang) n.speech.second = null;
       Object.assign(n.adult.pregnancy.speech, { count: [], close: [] });
     }),
     v.enabled && selectRow('Second language', second || '', [['', 'None'], ...SPEECH_LANGS.filter(([id]) => id !== v.lang)], (n, lang) => { n.speech.second = lang || null; }),
-    v.enabled && second && el('p', { class: 'hint foot-note' }, 'A backup: it counts when nothing was heard in the first language. Listening for two uses about twice the memory and processor.'),
+    v.enabled && second && el('p', { class: 'hint foot-note' }, 'A backup for the first. Uses about twice the memory and processor.'),
     ...(v.enabled ? pack(v.lang, s.pack, s.mb, 'live-speech-pack') : []),
     ...(v.enabled && second ? pack(second, s.pack2, s.mb2, 'live-speech-pack2') : []),
-    v.enabled && (s.pack?.is !== 'ready' || (second && s.pack2?.is !== 'ready')) && el('p', { class: 'hint foot-note' }, 'From github.com and alphacephei.com, the makers of Vosk, the free speech recogniser Nyamote uses.'))];
+    v.enabled && (s.pack?.is !== 'ready' || (second && s.pack2?.is !== 'ready')) && el('p', { class: 'hint foot-note' }, 'From github.com and alphacephei.com (Vosk).'))];
   if (!v.enabled) return cards;
   cards.push(card(el('div', { class: 'row head' }, 'Use it for'),
     toggle('Height', 'Say "Bigger" or "Smaller" to change your avatar\'s size.', i.height.voice, (n, on) => { n.height.voice = on; }),
@@ -1757,7 +1757,7 @@ function heightCards(i) {
     status?.experiment && el('label', { class: 'row switch' }, el('span', {}, 'People close to me can say it (experimental)',
       el('span', { class: 'hint' }, 'Listens to everyone you can hear, but only loud, close voices count. Pauses in Safety mode and with the panel lock on.')), crowd, el('span', { class: 'knob' })),
     status?.experiment && h.others && numberRow('How loud they have to be', h.loud, 1, 100, (n, v) => { n.height.loud = v; }, '/ 100'),
-    status?.experiment && h.others && el('p', { class: 'hint foot-note' }, 'VRChat makes far voices quieter, so louder means closer. Higher: only people right next to you. If nobody gets through, lower it. Loud music counts as loud too.'),
+    status?.experiment && h.others && el('p', { class: 'hint foot-note' }, 'Higher: only people right next to you. Lower it if nobody gets through. Loud music counts too.'),
     status?.experiment && h.others && liveRow('Other people', 'live-height-others'),
     liveRow('Status', 'live-height-voice'),
     liveRow('Last heard', 'live-height-last')));
@@ -1774,7 +1774,7 @@ function speechSwitch(cfg) {
   } });
   on.checked = !!cfg.enabled;
   const head = el('label', { class: 'row switch' }, el('span', {}, 'Pregnancy speech test (experimental)',
-    el('span', { class: 'hint' }, 'Listens for phrases like "I\'m cumming". It only shows what it would have counted, unless you let your own voice count in Pregnancy.')), on, el('span', { class: 'knob' }));
+    el('span', { class: 'hint' }, 'Listens for phrases like "I\'m cumming". Only a test, unless you let your own voice count.')), on, el('span', { class: 'knob' }));
   return head;
 }
 
@@ -1794,7 +1794,7 @@ function speechCard(c, live) {
     el('p', { class: 'hint foot-note', id: 'live-speech-why' }),
     toggle('My microphone too', 'Off: only what you hear in VRChat.', cfg.mic, (n, v) => { n.adult.pregnancy.speech.mic = v; }),
     toggle('Also when I\'m in someone', 'Listens while your plug is in someone, and 15 seconds after. That includes everyone you can hear in VRChat.', cfg.plug, (n, v) => { n.adult.pregnancy.speech.plug = v; }),
-    cfg.plug && cfg.mic && toggle('My voice counts', 'When you say you\'re cumming while you\'re in someone, it counts: in your SPS stats with "I have a cock" on, and for getting them pregnant when that is on. Only your microphone counts, never other people.', cfg.counts, (n, v) => { n.adult.pregnancy.speech.counts = v; }),
+    cfg.plug && cfg.mic && toggle('My voice counts', 'Say you\'re cumming while you\'re in someone and it counts. Only your microphone, never other people.', cfg.counts, (n, v) => { n.adult.pregnancy.speech.counts = v; }),
     cfg.plug && cfg.mic && cfg.counts && !(integ.adult.sps.enabled && integ.adult.sps.cock) && !c.plan.sire && el('p', { class: 'hint warn foot-note' }, 'Nothing to count yet: turn on "I have a cock" in SPS stats, or getting others pregnant here.'),
     phrases('These count', 'count', s.count),
     phrases('These mean they are close', 'close', s.close),

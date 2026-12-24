@@ -504,3 +504,46 @@ i.due { background: var(--warn) !important; }
 @media (max-width: 720px) { .notes li { grid-template-columns: minmax(0, 1fr) auto; } .notes .when { grid-column: 1 / -1; } .past { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
 input[type="time"] { background: var(--s2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font: inherit; }
 :root:not([data-theme="daylight"]) input[type="time"] { color-scheme: dark; }
+
+/* The nursery, the partners and the setup check (pregfamily.js). */
+.kids { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin-top: 10px; }
+.kid { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 12px; align-content: start; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--s2); }
+.kid.open { grid-column: 1 / -1; }
+.kid .crib { display: grid; place-items: end center; height: 104px; padding-bottom: 8px; border-radius: 10px; background: linear-gradient(#5b3a52, #a8708f); overflow: hidden; }
+.kid .crib img { max-width: 92%; object-fit: contain; object-position: bottom; filter: drop-shadow(0 3px 3px rgb(40 0 20 / .5)); }
+.kid .about > .hint { display: block; }
+.kid .stat-line { padding: 1px 0; }
+.kid .about b { overflow-wrap: anywhere; }
+.kid .more { grid-column: 1 / -1; }
+.kid .more .stat-line { padding: 4px 0; }
+.kid.loved .crib img { animation: preg-thump .35s ease-out 2; }
+.ideas { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 4px 0; }
+.nest-line { display: flex; align-items: center; gap: 14px; padding: 8px 0; }
+.nest-line .hint { display: block; }
+.clutch { display: flex; flex-wrap: wrap; gap: 2px; max-width: 220px; }
+.clutch img { height: 40px; }
+.tree { display: grid; gap: 14px; }
+.branch { display: grid; grid-template-columns: 200px minmax(0, 1fr); align-items: center; }
+.branch .pair { display: grid; border: 1px solid var(--accent); border-radius: 10px; overflow: hidden; }
+.branch .pair span { padding: 6px 10px; overflow-wrap: anywhere; }
+.branch .pair span + span { border-top: 1px solid var(--line); }
+.branch ul { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0 0 0 28px; padding: 6px 0 6px 14px; border-left: 2px solid var(--accent); position: relative; }
+.branch ul::before { content: ''; position: absolute; left: -28px; top: 50%; width: 26px; border-top: 2px solid var(--accent); }
+.branch li { display: grid; justify-items: center; align-content: end; gap: 2px; width: 76px; padding: 6px 4px; border-radius: 8px; background: var(--s2); font-size: 12px; text-align: center; }
+.branch li img { height: 34px; }
+.branch li span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.persons { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; margin-top: 10px; align-items: start; }
+.person { padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--s2); }
+.person .row .hint { display: block; }
+.person b { overflow-wrap: anywhere; }
+.person summary { cursor: pointer; padding: 6px 0; font-size: 13.5px; }
+.checks { list-style: none; margin: 0; padding: 0; }
+.checks li { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 12px; padding: 10px 0; border-top: 1px solid var(--s3); }
+.checks li:first-child { border-top: 0; }
+.checks .hint { display: block; }
+.checks .state { justify-self: start; align-self: start; padding: 2px 9px; border-radius: 999px; background: var(--s3); font-size: 12.5px; }
+.checks .ok .state { background: color-mix(in srgb, #3fb968 26%, var(--s2)); }
+.checks .warn .state { background: color-mix(in srgb, #f2b84e 32%, var(--s2)); }
+.checks .bad .state { background: color-mix(in srgb, #f0566a 40%, var(--s2)); }
+@media (max-width: 720px) { .branch { grid-template-columns: minmax(0, 1fr); } .branch ul { margin: 0 0 0 14px; } .branch ul::before { display: none; } .checks li { grid-template-columns: minmax(0, 1fr); gap: 4px; } }
+#preg-more .acts .hint { align-self: center; }

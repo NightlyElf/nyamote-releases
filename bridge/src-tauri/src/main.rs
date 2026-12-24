@@ -124,6 +124,68 @@ fn open_update(state: State<'_, App>) -> CmdResult<()> {
     open_link(&update.url)
 }
 
+/// Where a release says which files this PC needs, and their signatures.
+fn update_manifest(version: &str) -> Option<String> {
+    let ok = !version.is_empty() && version.len() <= 20 && version.chars().all(|c| c.is_ascii_digit() || c == '.');
+    ok.then(|| format!("{}releases/download/v{version}/latest.json", nyamote_bridge::engine::RELEASES_URL))
+}
+
+/// Download the newer bridge the server told of, check that Nyamote signed it, and install it. The window
+/// can't pass a version or an address. Emits `update-progress` with the percent. Nothing is stopped before
+/// the download is whole and its signature fits.
+#[tauri::command]
+async fn install_update(app: AppHandle, state: State<'_, App>) -> CmdResult<()> {
+    use tauri_plugin_updater::UpdaterExt;
+    static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    struct Free;
+    impl Drop for Free {
+        fn drop(&mut self) {
+            BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    if BUSY.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return Err("The update is already on its way.".into());
+    }
+    let _free = Free;
+    // An installed .deb belongs to the system's package manager.
+    if cfg!(target_os = "linux") && std::env::var_os("APPIMAGE").is_none() {
+        return Err("This one was not installed as an AppImage. Download the new version instead.".into());
+    }
+    let told = state.bridge.status().update.ok_or("No update is known.")?;
+    let manifest = update_manifest(&told.version).and_then(|u| u.parse().ok()).ok_or("That version can't be installed from here.")?;
+    let fail = |e: tauri_plugin_updater::Error| {
+        tracing::warn!("update: {e}");
+        format!("The update didn't work: {e}. You can download it instead.")
+    };
+    let updater = app.updater_builder().endpoints(vec![manifest]).map_err(fail)?.build().map_err(fail)?;
+    let update = updater.check().await.map_err(fail)?.ok_or("There is no newer version for this PC.")?;
+    if update.version != told.version || !update.download_url.as_str().starts_with(nyamote_bridge::engine::RELEASES_URL) {
+        return Err("That update is not from Nyamote's releases.".into());
+    }
+    let (mut got, mut last, handle) = (0u64, u64::MAX, app.clone());
+    let bytes = update
+        .download(
+            move |chunk, total| {
+                got += chunk as u64;
+                let percent = total.map_or(0, |t| (got * 100 / t.max(1)).min(100));
+                if percent != last {
+                    last = percent;
+                    let _ = handle.emit("update-progress", percent);
+                }
+            },
+            || {},
+        )
+        .await
+        .map_err(fail)?;
+    // Let go of the avatar, the toys and the server first. On Windows the installer takes over from here
+    // and starts the new version.
+    state.bridge.shutdown().await;
+    if let Err(e) = update.install(bytes) {
+        tracing::error!("update: {e}");
+    }
+    app.restart()
+}
+
 /// The public releases repo, which also holds the bridge's source.
 #[tauri::command]
 fn open_source() -> CmdResult<()> {
@@ -398,6 +460,12 @@ fn pregnancy(state: State<'_, App>, cmd: nyamote_bridge::engine::PregCmd) {
     state.bridge.send(Command::Pregnancy(cmd));
 }
 
+/// "Does everything work?" for the Pregnancy page.
+#[tauri::command]
+async fn preg_check(state: State<'_, App>) -> CmdResult<Vec<nyamote_bridge::engine::Check>> {
+    state.bridge.preg_check().await.ok_or_else(|| "The bridge is closing.".to_owned())
+}
+
 /// The journal, the names and the achievements, for the Pregnancy page. Nothing is asked of the server.
 #[tauri::command]
 async fn preg_book(state: State<'_, App>) -> CmdResult<nyamote_bridge::engine::PregBook> {
@@ -531,6 +599,7 @@ fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_window(app)))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![MINIMIZED])))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
@@ -650,6 +719,7 @@ fn main() {
             record_discard,
             reset_counter,
             preg_book,
+            preg_check,
             save_card,
             sps_stats,
             reset_sps,
@@ -677,6 +747,7 @@ fn main() {
             set_pulsoid_token,
             open_pulsoid_keys,
             open_update,
+            install_update,
             add_pishock_shocker,
             list_reports,
             get_report,

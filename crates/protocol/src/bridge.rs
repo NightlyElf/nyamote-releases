@@ -351,6 +351,45 @@ pub struct Pregnancy {
     /// What the babies are, one by one; while nobody is pregnant, the newborns or the eggs keeping warm. Empty: humanoid.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kin: Vec<crate::species::Species>,
+    /// What viewers can do with it, as the wearer allows. Older bridges never send it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub play: Option<Play>,
+}
+
+/// What is open to viewers now. All of it is off until the wearer turns it on.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Play {
+    /// Pat the belly.
+    pub pat: bool,
+    /// Guess how many there are, until week 12.
+    pub count: bool,
+    /// Guess the day of the birth, until week 36.
+    pub day: bool,
+    /// The wearer's names to vote on, and the votes for each. Viewers can't add names.
+    pub names: Vec<String>,
+    pub votes: Vec<u16>,
+    /// How many people guessed.
+    pub guesses: u16,
+}
+
+/// Names to vote on, and the longest.
+pub const MAX_NAMES: usize = 6;
+pub const NAME_CHARS: usize = 24;
+/// Days of a pregnancy that can be guessed for the birth: 33 weeks to 43 weeks.
+pub const BIRTH_DAYS: std::ops::RangeInclusive<u16> = 231..=301;
+
+/// One thing a viewer does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum PlayAct {
+    Pat,
+    /// How many there are, 1–8.
+    Count { n: u8 },
+    /// The day of the pregnancy it is born on, in [`BIRTH_DAYS`].
+    Day { day: u16 },
+    /// One of the names in [`Play::names`].
+    Vote { name: String },
 }
 
 /// As many of them as are ever drawn.
@@ -496,6 +535,10 @@ pub enum ServerMsg {
     },
     /// Add time to a lock, or below zero take some off. Only sent for locks the bridge listed.
     LockTime { lock: String, seconds: i32 },
+    /// A viewer joins in with the pregnancy. `who` is the same for one person on all visits, made up by the
+    /// server for this wearer only; `name` is what they call themself. Only sent for what [`Play`] says is
+    /// open. Older bridges ignore it.
+    WombPlay { who: String, name: String, act: PlayAct },
     /// Stop sharing, as if the wearer pressed stop in the bridge (from the dashboard or the app).
     /// The bridge answers with `sharing { on: false, reason: dashboard }`. Older bridges ignore it.
     StopSharing,

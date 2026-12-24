@@ -330,6 +330,16 @@ function ask(text, { title = 'Are you sure?', ok = 'OK', danger = false, cancel 
 
 $('share').addEventListener('click', () => invoke('set_sharing', { on: !status.sharing }));
 $('safe').addEventListener('change', (e) => invoke('set_safe_mode', { on: e.target.checked }));
+/** Fetch and install the new version. What was running stays running until the download is checked. */
+$('update-now').addEventListener('click', async () => {
+  if (!await ask('Nyamote downloads the update, checks it, then closes and starts again. Sharing stops for a moment.', { title: `Update to ${status.update.version}?`, ok: 'Update' })) return;
+  const now = $('update-now');
+  now.disabled = true;
+  now.textContent = 'Downloading';
+  try { await invoke('install_update'); } catch (err) { ask(String(err), { title: 'Could not update', cancel: false }); }
+  now.disabled = false;
+  now.textContent = 'Update now';
+});
 $('update-open').addEventListener('click', () => invoke('open_update').catch((err) => ask(String(err), { title: 'Could not open the download', cancel: false })));
 $('dismiss').addEventListener('click', () => invoke('dismiss_notices'));
 $('stream-mode').addEventListener('change', (e) => saveInteg((n) => { n.stream = e.target.value; }));
@@ -1356,6 +1366,7 @@ function pregnancyCards(i, live) {
     c.enabled && liveRow('Status', 'live-pregnancy'),
     c.enabled && liveRow('Run by', 'live-preg-by'),
     c.enabled && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Pictures and numbers'), el('button', { class: 'small', onclick: () => showTab('preg') }, 'Open Pregnancy')),
+    c.enabled && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Does everything work?'), el('button', { class: 'small', onclick: () => { showTab('preg'); pregBook.open('check'); } }, 'Check the setup')),
     c.enabled && toggle('Run it from Nyamote', 'Growth, kicks, labor and birth without another app. When Pregnancy OSC runs, Nyamote steps back.', plan.run, set('run')))];
   if (!c.enabled) return cards;
 
@@ -1420,6 +1431,12 @@ function pregnancyCards(i, live) {
     plan.sps && plan.chance === 'hours' && el('p', { class: 'hint foot-note' }, 'Every day, by this PC\'s clock: 60% in these hours, 2% outside them.'),
     plan.sps && selectRow('Find out after', String(plan.wait_min), [['0', '5% of the length'], ['10', '10 minutes'], ['60', '1 hour'], ['1440', '1 day']], set('wait_min', true)),
     (plan.sps || plan.sire) && peopleRow(plan, set)));
+  const join = plan.join ?? {}, joins = (key) => (n, on) => { n.adult.pregnancy.plan.join = { ...n.adult.pregnancy.plan.join, [key]: on }; };
+  cards.push(card(el('div', { class: 'row head' }, 'Viewers join in'),
+    toggle('Pat the belly', 'A pat makes the baby kick. It never reaches your shockers, toys or controllers.', join.pat, joins('pat')),
+    toggle('Guess how many and the day', 'You hear who was right at the birth. Then the guesses are deleted.', join.guess, joins('guess')),
+    toggle('Vote on names', 'You write the names on the Pregnancy page. Viewers only pick one.', join.vote, joins('vote')),
+    el('p', { class: 'hint foot-note' }, 'For everyone who can open a panel with the Womb card.')));
   cards.push(card(el('div', { class: 'row head' }, 'Labor'),
     selectRow('Starts', plan.labor, [['surprise', 'Surprise, week 37–42'], ['due', 'On the due date'], ['manual', 'When I say']], set('labor')),
     numberRow('Takes', plan.labor_min, 1, 1440, set('labor_min'), 'min')));
@@ -2345,6 +2362,7 @@ tauri.event.listen('status', (e) => {
   // A refused token means the device is gone; keep showing the main view with the banner.
   render();
 });
+tauri.event.listen('update-progress', (e) => { if ($('update-now').disabled) $('update-now').textContent = `Downloading ${e.payload}%`; });
 tauri.event.listen('bridge-event', (e) => {
   if (e.payload.kind === 'ask' || e.payload.kind === 'came') showTab('home');
 });

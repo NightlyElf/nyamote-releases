@@ -303,6 +303,10 @@ pub const AWARDS: &[(&str, &str, &str)] = &[
     ("babies_25", "A whole classroom", "25 babies and eggs in all"),
     ("other", "It takes two", "Get someone else pregnant"),
     ("both", "Both sides", "Be pregnant while someone carries yours"),
+    ("named", "What's in a name", "Name one of your little ones"),
+    ("cuddles_50", "Never put down", "Cuddle the same little one 50 times"),
+    ("steps", "First steps", "Have a little one that walks"),
+    ("grown", "They grow up so fast", "Have a little one that is all grown up"),
 ];
 
 /// Give what is earned now and was not before; the new ones.
@@ -332,6 +336,12 @@ pub fn award(book: &mut Book, now: i64) -> Vec<&'static str> {
         "births_5" => past.len() >= 5,
         "babies_25" => past.iter().map(|p| u32::from(p.babies)).sum::<u32>() >= 25,
         "other" => book.others.iter().any(|o| o.babies > 0 && o.known),
+        "named" => book.kids.iter().any(|k| k.name.is_some()),
+        "cuddles_50" => book.kids.iter().any(|k| k.cuddles >= 50),
+        "steps" | "grown" => {
+            let what = if id == "steps" { "First steps" } else { "All grown up" };
+            book.kids.iter().any(|k| k.firsts().iter().any(|f| f.name == what && f.at <= now))
+        }
         "both" => carried && !live.is_empty(),
         _ => false,
     };

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Nyamote Bridge",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "identifier": "com.nyamote.bridge",
   "build": {
     "frontendDist": "../ui"
@@ -23,6 +23,13 @@
     ],
     "security": {
       "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQ2MUZGQjE5QzIwQUY3NDgKUldSSTl3ckNHZnNmMXNhMm1BckY4NUtSZUFzTW5BS0gzd2VrcjZHUWlITW9TU3ZQbm4rTlRFYlEK",
+      "endpoints": [],
+      "windows": { "installMode": "passive" }
     }
   },
   "bundle": {

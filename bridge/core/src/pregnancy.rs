@@ -10,7 +10,9 @@ use rand::Rng;
 use serde::{Deserialize, Serialize};
 
 use crate::diary::{Diary, NoteKind};
+use crate::family::{Kid, Person};
 use crate::finish::{Came, Guess};
+use crate::plays::{Join, Plays, Right};
 use crate::species::Species;
 
 pub const WEEKS: f64 = 40.0;
@@ -106,6 +108,8 @@ pub struct Plan {
     pub feel_vr: u8,
     /// The same, to OscGoesBrrr.
     pub feel_ogb: u8,
+    /// What viewers may do on the panels.
+    pub join: Join,
 }
 
 /// Avatars with one pregnancy between them.
@@ -179,6 +183,7 @@ impl Default for Plan {
             chat_every: 10,
             feel_vr: 0,
             feel_ogb: 0,
+            join: Join::default(),
         }
     }
 }
@@ -246,6 +251,11 @@ pub struct Kin {
 }
 
 impl Kin {
+    /// With one bit for each baby that takes after the other parent.
+    pub fn both(own: Option<Species>, other: Option<Species>, takes: u8) -> Self {
+        Self { own, other, takes }
+    }
+
     /// What each of `n` babies is.
     pub fn of(&self, n: u8, worn: Species) -> Vec<Species> {
         let own = self.own.unwrap_or(worn);
@@ -287,6 +297,9 @@ pub struct Pregnancy {
     pub times: u8,
     #[serde(default)]
     pub diary: Diary,
+    /// Guesses and votes of viewers, until the birth.
+    #[serde(default)]
+    pub plays: Plays,
 }
 
 fn one() -> u8 {
@@ -420,6 +433,12 @@ pub struct Other {
     pub asked: bool,
     #[serde(default)]
     pub born: Option<i64>,
+    /// What the wearer was then.
+    #[serde(default)]
+    pub own: Option<Species>,
+    /// Its children are in the nursery.
+    #[serde(default)]
+    pub raised: bool,
 }
 
 impl Other {
@@ -470,12 +489,18 @@ pub struct Past {
     pub people: Vec<String>,
     #[serde(default)]
     pub diary: Diary,
+    /// Its children are in the nursery.
+    #[serde(default)]
+    pub raised: bool,
+    /// The names viewers voted on, the most wanted first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
 }
 
 impl Past {
     /// Without the journal and the names, for the status.
     pub fn brief(&self) -> Self {
-        Self { people: Vec::new(), diary: Diary::default(), partner: self.partner.clone(), ..*self }
+        Self { people: Vec::new(), diary: Diary::default(), partner: self.partner.clone(), names: Vec::new(), ..*self }
     }
 }
 
@@ -512,6 +537,10 @@ pub struct Book {
     pub others: Vec<Other>,
     /// Achievements, and when.
     pub awards: BTreeMap<String, i64>,
+    /// The nursery, in the order they came.
+    pub kids: Vec<Kid>,
+    /// What the wearer said about people, by name.
+    pub persons: BTreeMap<String, Person>,
 }
 
 impl Book {
@@ -529,7 +558,7 @@ impl Book {
     }
 
     /// The wearer finished in someone else.
-    pub fn sire(&mut self, plan: &Plan, people: Vec<String>, now: i64, rng: &mut impl Rng) {
+    pub fn sire(&mut self, plan: &Plan, own: Option<Species>, people: Vec<String>, now: i64, rng: &mut impl Rng) {
         let hit = rng.gen_range(0..100) < plan.sire_chance.min(100);
         // The same company again while the wait goes on: most likely the same one.
         let same = |o: &&mut Other| !o.known && (o.people == people || o.people.iter().any(|p| people.contains(p)));
@@ -553,7 +582,7 @@ impl Book {
         while self.others.iter().any(|o| o.at == at) {
             at += 1;
         }
-        self.others.push(Other { at, until: now + plan.wait_ms(), length: plan.length_ms(), babies, times: 1, known: false, people, name: None, guessed: false, asked: false, born: None });
+        self.others.push(Other { at, until: now + plan.wait_ms(), length: plan.length_ms(), babies, times: 1, known: false, people, name: None, guessed: false, asked: false, born: None, own, raised: false });
     }
 
     /// Waits that are over, and births.
@@ -667,6 +696,10 @@ pub struct Moves {
     pub kicks: u32,
     /// A movement that just began, until the engine takes it.
     pub fresh: Option<u8>,
+    /// The movement now comes from a viewer's pat: it shows, and nothing else.
+    patted: bool,
+    /// Who guessed right at a birth just now, until the engine takes it.
+    pub right: Option<Right>,
     mood: Mood,
     mood_until: i64,
     awake_until: i64,
@@ -704,6 +737,7 @@ impl Moves {
     /// How strong it feels now, 0..1: a kick at once, a contraction as a slow wave.
     pub fn feel(&self, now: i64) -> f64 {
         match self.movement {
+            _ if self.patted => 0.0,
             1 => 0.35,
             2 => 0.7,
             3 => 1.0,
@@ -715,7 +749,23 @@ impl Moves {
         }
     }
 
+    /// The movement now is only a viewer's pat.
+    pub fn patted(&self) -> bool {
+        self.patted && self.movement != 0
+    }
+
+    /// A viewer's pat, answered with a little kick. It is no [`Self::fresh`] movement, so it reaches no
+    /// shocker, toy or controller, and it doesn't count as a kick. `false`: something moves already.
+    pub fn pat(&mut self, now: i64) -> bool {
+        if self.movement != 0 {
+            return false;
+        }
+        (self.movement, self.patted, self.until) = (1, true, now + KICK_MS);
+        true
+    }
+
     pub fn play(&mut self, movement: u8, now: i64) {
+        self.patted = false;
         self.movement = movement;
         self.fresh = Some(movement);
         self.until = now + if movement == 4 { CONTRACTION_MS } else { KICK_MS };
@@ -779,6 +829,7 @@ impl Slot {
             people: Vec::new(),
             times: 0,
             diary: Diary::new(babies, rng),
+            plays: Plays::default(),
             kin: Kin { takes: rng.gen(), ..Kin::default() },
         };
         if week > 0.0 {
@@ -895,6 +946,7 @@ impl Slot {
         p.diary.write(NoteKind::Event, &text, p.week(now), now);
         moves.birth = Some((now, (p.stage(now) * 100.0) as u8));
         moves.movement = 0;
+        moves.right = p.plays.right(p.babies, p.week(now));
         self.past.push(Past {
             began: p.began,
             born: now,
@@ -907,6 +959,8 @@ impl Slot {
             kin: p.kin,
             guessed: p.guessed,
             diary: p.diary,
+            raised: false,
+            names: p.plays.wanted(),
         });
         let extra = self.past.len().saturating_sub(MAX_PAST);
         self.past.drain(..extra);
@@ -1235,9 +1289,9 @@ mod tests {
         let who = |n: &str| vec![n.to_owned()];
         let (mut b, mut r) = (Book::default(), rng());
         let sure = Plan { sire_chance: 100, ..plan() };
-        b.sire(&sure, who("Luna"), 0, &mut r);
-        b.sire(&sure, who("Luna"), MIN, &mut r);
-        b.sire(&Plan { sire_chance: 0, ..plan() }, who("Mo"), MIN, &mut r);
+        b.sire(&sure, None, who("Luna"), 0, &mut r);
+        b.sire(&sure, None, who("Luna"), MIN, &mut r);
+        b.sire(&Plan { sire_chance: 0, ..plan() }, None, who("Mo"), MIN, &mut r);
         assert_eq!(b.others.iter().map(|o| o.times).collect::<Vec<_>>(), [2, 1]);
         assert!(b.step_others(HOUR).is_empty() && !b.others[0].pregnant());
         assert_eq!(b.step_others(3 * HOUR), [Happened::TheyConceived, Happened::TheyDidNot]);

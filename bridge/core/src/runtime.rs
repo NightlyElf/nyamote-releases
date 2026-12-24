@@ -129,6 +129,7 @@ pub enum Command {
     TestOverlay,
     /// The journal, the names and the rest of the pregnancy book, for the window.
     PregBook(oneshot::Sender<crate::engine::PregBook>),
+    PregCheck(oneshot::Sender<Vec<crate::engine::Check>>),
     /// Download the speech recogniser and this language.
     DownloadSpeech(Lang),
     /// The wearer pressed Bigger or Smaller.
@@ -201,6 +202,13 @@ impl Handle {
     pub async fn preg_book(&self) -> Option<crate::engine::PregBook> {
         let (tx, rx) = oneshot::channel();
         self.send(Command::PregBook(tx));
+        rx.await.ok()
+    }
+
+    /// Each part a pregnancy needs, and how it is.
+    pub async fn preg_check(&self) -> Option<Vec<crate::engine::Check>> {
+        let (tx, rx) = oneshot::channel();
+        self.send(Command::PregCheck(tx));
         rx.await.ok()
     }
 
@@ -569,6 +577,10 @@ impl Runtime {
             Command::ResetCounter(kind) => self.engine.reset_counter(kind),
             Command::SpsView(tx) => {
                 let _ = tx.send(self.engine.sps_view(unix_ms() as i64));
+                Vec::new()
+            }
+            Command::PregCheck(tx) => {
+                let _ = tx.send(self.engine.preg_check());
                 Vec::new()
             }
             Command::PregBook(tx) => {

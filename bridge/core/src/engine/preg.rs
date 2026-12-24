@@ -11,6 +11,7 @@ use nyamote_protocol::{cycle, Value};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 
+use super::check::{trial, TRIAL_MS};
 use super::pregmore::{day_time, Hole, More};
 use super::{Action, Engine, OscOut, UiEvent, Vrc};
 use crate::depth::{Zone, ZoneKind};
@@ -70,6 +71,8 @@ pub enum PregCmd {
     Sired,
     /// Play a kick, to try how it feels.
     Kick,
+    /// Grow the belly for a few seconds, to see that it works. Not while there is a real pregnancy.
+    Trial,
     Hatch,
     /// The other parent, of this one or of the one born then. Empty: nobody.
     Partner {
@@ -102,6 +105,22 @@ pub enum PregCmd {
     OtherName { id: i64, name: String },
     OtherFindOut { id: i64 },
     OtherDrop { id: i64 },
+    /// Name one of the little ones; empty: no name.
+    KidName { id: i64, name: String },
+    KidDrop { id: i64 },
+    Cuddle { id: i64 },
+    /// What the wearer says about someone.
+    Person {
+        name: String,
+        #[serde(default)]
+        species: Option<Species>,
+        #[serde(default)]
+        fav: bool,
+    },
+    /// The wearer's ideas for names, for viewers to vote on.
+    Names { names: Vec<String> },
+    /// Someone's name changed. Empty: forget them everywhere.
+    PersonName { name: String, to: String },
     /// Show the belly in this public instance after all.
     ShowHere,
 }
@@ -140,6 +159,9 @@ pub struct PregView {
     pub eggs: u32,
     /// Did the wearer finish in someone?
     pub asking_mine: bool,
+    /// The belly test runs now, or could.
+    pub trying: bool,
+    pub can_try: bool,
     /// Every socket on the avatar, and whether it counts.
     pub holes: Vec<Hole>,
     /// How lively it is in there.
@@ -167,6 +189,10 @@ pub(super) struct Preg {
     rev: u32,
     /// Asked the wearer whether someone finished inside, then.
     asked: Option<i64>,
+    /// The belly test began then.
+    trial: Option<i64>,
+    /// Someone was last in a socket that counts.
+    pub(super) touched: Option<i64>,
     /// What the speech listener was last told.
     speech: (Option<SpeechSettings>, bool),
     /// When a phrase last would have counted.
@@ -191,7 +217,7 @@ pub(super) struct Preg {
     loaded_at: i64,
     loaded: Option<String>,
     resent: usize,
-    instance: Option<Instance>,
+    pub(super) instance: Option<Instance>,
     shown_here: bool,
     /// We hid the belly for this instance.
     hid: bool,
@@ -214,6 +240,9 @@ fn on(v: Option<Value>) -> bool {
 impl Engine {
     pub fn set_pregnancy_book(&mut self, book: Book) {
         self.preg.book = book;
+        // Births from before there was a nursery.
+        let worn = self.worn();
+        self.preg.dirty |= self.preg.book.raise(worn);
     }
 
     pub(super) fn plan(&self) -> &Plan {
@@ -230,7 +259,7 @@ impl Engine {
         self.status.integrations.apps.pregnancy || self.preg.foreign.len() >= 3
     }
 
-    fn running(&self) -> bool {
+    pub(super) fn running(&self) -> bool {
         self.integ.settings.pregnancy_on() && self.plan().run && self.stage_param().is_some() && !self.companion()
     }
 
@@ -284,6 +313,7 @@ impl Engine {
         p.finish_out = Finish::default();
         // The birth was the other avatar's.
         p.moves.birth = None;
+        p.trial = None;
     }
 
     pub(super) fn preg_loaded(&mut self) {
@@ -505,6 +535,11 @@ impl Engine {
                 self.preg.dirty = true;
                 self.preg_hide(&mut out, true);
             }
+            PregCmd::Trial => {
+                if self.can_try() {
+                    self.preg.trial = Some(self.preg.now);
+                }
+            }
             PregCmd::Kick => {
                 let now = self.preg.now;
                 self.preg.moves.play(2, now);
@@ -652,6 +687,9 @@ impl Engine {
         if let Some(m) = self.preg.moves.fresh.take() {
             self.preg_fresh(out, m);
         }
+        if let Some(r) = self.preg.moves.right.take() {
+            self.guessed_right(out, &r);
+        }
     }
 
     /// The wearer's own switches that stayed put now follow them.
@@ -698,9 +736,13 @@ impl Engine {
         let labor = slot.labor(&self.preg.moves);
         let again = now - self.preg.stage_at >= 1000;
         let deflating = self.preg.moves.deflating(now);
+        // The test ends by itself, or when something real begins.
+        self.preg.trial = self.preg.trial.filter(|t| (0..TRIAL_MS).contains(&(now - t)) && slot.now.is_none() && deflating.is_none());
+        let test = self.preg.trial.map(|t| trial(now - t));
 
         // Paused: the belly is the wearer's to set in game.
         let size = match (&slot.now, deflating) {
+            _ if test.is_some() => test.map(|(size, _)| (size, 0.0)),
             (_, Some(left)) => {
                 let from = self.preg.moves.birth.map_or(0.0, |(_, s)| f64::from(s) / 100.0);
                 Some((from * left, 0.0))
@@ -729,7 +771,10 @@ impl Engine {
         }
         let babies = slot.now.as_ref().map_or(0, |p| p.babies);
         let fertile = if slot.now.is_some() || slot.wait.is_some() { 0 } else { self.fertile_now() };
-        let movement = self.preg.moves.movement;
+        let movement = test.map_or(self.preg.moves.movement, |(_, m)| m);
+        // The avatar shows them in its belly: 1 to 15 is the first baby's species, 16 more when it is in an egg.
+        let first = slot.now.as_ref().map(|p| p.kin.of(1, self.worn()).first().map_or(1, |s| *s as i32 + 1) + if p.eggs { 16 } else { 0 });
+        self.preg_write(out, PREG_SPECIES, Value::Int(first.unwrap_or(0)), false);
         self.preg_write(out, PREG_BABIES, Value::Int(babies.into()), false);
         self.preg_write(out, PREG_LABOR, Value::Int(labor.into()), false);
         self.preg_write(out, PREG_MOVEMENT, Value::Int(movement.into()), false);
@@ -760,6 +805,8 @@ impl Engine {
 
     pub(super) fn preg_save(&mut self, out: &mut Vec<Action>) {
         if std::mem::take(&mut self.preg.dirty) {
+            let worn = self.worn();
+            self.preg.book.raise(worn);
             self.preg.rev = self.preg.rev.wrapping_add(1);
             self.preg_awards(out);
             out.push(Action::SavePregnancy(Box::new(self.preg.book.clone())));
@@ -818,6 +865,9 @@ impl Engine {
         }
         let own = self.avatar_value(PREG_DEPTH).map(|v| v.as_f32()).filter(|v| v.is_finite()).unwrap_or(0.0);
         let depth = zones.iter().zip(depths).filter(|(z, _)| self.counts(z)).map(|(_, d)| d[1]).fold(own, f32::max).clamp(0.0, 1.0);
+        if depth > IN {
+            self.preg.touched = Some(now);
+        }
         self.preg_stir(depth, now);
         let plan = self.plan().clone();
         if !self.preg.finish.step(depth, &plan, now) {
@@ -965,7 +1015,7 @@ impl Engine {
         if self.preg.loading || self.preg.now - self.preg.loaded_at < LOAD_GRACE || was.source != now.source {
             return;
         }
-        if was.movement == 0 && (1..=3).contains(&now.movement) {
+        if was.movement == 0 && (1..=3).contains(&now.movement) && !self.preg.moves.patted() {
             self.vr(out, Topic::Kicks, 20, "A kick", "Someone is awake in there.");
         }
         if was.pregnant && now.pregnant {
@@ -1062,6 +1112,7 @@ impl Engine {
                 s.eggs = p.eggs;
                 s.extra = if self.plan().grow_extra { (p.extra(now) * 100.0).round() as u8 } else { 0 };
                 // A guess is not for others to see.
+                s.play = p.plays.open(&self.plan().join, week, p.labor.is_some()).filter(|_| self.running());
                 s.partner = if self.plan().show_partner && !p.guessed { p.partner.clone() } else { None };
             }
             None if s.waiting => {}
@@ -1078,7 +1129,7 @@ impl Engine {
     }
 
     /// What the wearer is now.
-    fn worn(&self) -> Species {
+    pub(super) fn worn(&self) -> Species {
         self.body().map(Body::kind).unwrap_or_default()
     }
 
@@ -1146,6 +1197,8 @@ impl Engine {
             babies: born(false),
             eggs: born(true),
             asking_mine: self.preg.more.asked.is_some(),
+            trying: self.preg.trial.is_some(),
+            can_try: self.can_try(),
             holes: self.holes(),
             mood: if self.running() { self.preg.moves.mood(self.preg.now) } else { Mood::Usual },
             unnamed: slot.and_then(|s| s.now.as_ref()).is_some_and(|p| p.partner.is_none() && !p.people.is_empty()),
@@ -1437,6 +1490,90 @@ mod tests {
         change(&mut r, |p| p.came = Came::Param);
         finish_inside(&mut r);
         assert!(!r.status().waiting && !r.e.preg_view().asking);
+    }
+
+    #[test]
+    fn the_belly_test_shows_and_leaves_nothing() {
+        let mut r = Rig::new(true, FULL);
+        r.run(20);
+        assert!(r.e.preg_view().can_try);
+        r.e.preg_command(PregCmd::Trial);
+        assert!(r.e.preg_view().trying);
+        let out = r.run(4);
+        assert!(writes(&out, VPS_STAGE).iter().any(|v| *v > 0.95) && writes(&out, PREG_MOVEMENT).contains(&2.0), "{out:?}");
+        assert!(!out.iter().any(|a| matches!(a, Action::Shock { .. } | Action::Toy { .. })));
+        assert!(!r.status().pregnant, "panels don't see it");
+        r.run(20);
+        assert!(!r.e.preg_view().trying);
+        assert_eq!((r.val(VPS_STAGE), r.val(PREG_MOVEMENT)), (0.0, 0.0));
+        assert!(r.e.preg_book().past.is_empty() && r.e.preg_book().now.is_none());
+
+        r.e.preg_command(PregCmd::Start { week: 20.0 });
+        r.e.preg_command(PregCmd::Trial);
+        assert!(!r.e.preg_view().trying && r.status().pregnant, "never over a real one");
+    }
+
+    #[test]
+    fn the_check_says_what_is_wrong() {
+        use crate::engine::check::State;
+        let find = |r: &Rig, id: &str| r.e.preg_check().into_iter().find(|c| c.id == id).map(|c| c.state);
+        let r = Rig::new(true, FULL);
+        assert!(!r.e.preg_check().iter().any(|c| c.state == State::Bad), "{:?}", r.e.preg_check());
+        assert_eq!((find(&r, "belly"), find(&r, "sockets"), find(&r, "contact")), (Some(State::Ok), Some(State::Ok), Some(State::Off)));
+        let mut r = Rig::new(true, &[("Hat", Bool)]);
+        assert_eq!(find(&r, "belly"), Some(State::Bad));
+        r.e.set_vrchat(Vrc::NotFound);
+        assert_eq!(find(&r, "vrchat"), Some(State::Bad));
+        assert_eq!(r.e.preg_check().len(), 1, "nothing else can be known");
+        let mut r = Rig::new(false, &[(VPS_STAGE, Float), (PREG_HIDE, Bool)]);
+        r.e.on_param(PREG_HIDE, Value::Bool(true));
+        assert_eq!((find(&r, "runs"), find(&r, "parts"), find(&r, "shown")), (Some(State::Bad), Some(State::Warn), Some(State::Warn)));
+    }
+
+    #[test]
+    fn viewers_join_in_and_a_pat_shocks_nobody() {
+        use nyamote_protocol::bridge::{PlayAct, ServerMsg};
+        let play = |r: &mut Rig, who: &str, act: PlayAct| r.e.on_server(ServerMsg::WombPlay { who: who.into(), name: who.into(), act }, Instant::now());
+        let mut r = Rig::new(true, FULL);
+        change(&mut r, |p| p.shock.kicks = true);
+        r.e.preg_command(PregCmd::Start { week: 5.0 });
+        assert!(r.status().play.is_none(), "off until the wearer turns it on");
+        assert!(play(&mut r, "x", PlayAct::Pat).is_empty());
+        change(&mut r, |p| (p.join.pat, p.join.guess, p.join.vote, p.feel) = (true, true, true, 100));
+        r.e.preg_command(PregCmd::Names { names: vec!["Momo".into(), "Kiki".into()] });
+        let open = r.status().play.unwrap();
+        assert!(open.pat && open.count && open.day && open.names == ["Momo", "Kiki"]);
+
+        r.run(1);
+        play(&mut r, "x", PlayAct::Pat);
+        assert_eq!(r.status().movement, 1);
+        let out = r.run(1);
+        assert_eq!(r.val(PREG_MOVEMENT), 1.0);
+        assert!(!out.iter().any(|a| matches!(a, Action::Shock { .. } | Action::Toy { .. } | Action::Haptic(_) | Action::Ogb(_))), "{out:?}");
+        assert_eq!((r.status().kicks, r.e.preg_view().mood != Mood::Awake), (0, true), "it is no kick, and wakes nobody while kicks shock");
+
+        play(&mut r, "x", PlayAct::Vote { name: "Kiki".into() });
+        play(&mut r, "x", PlayAct::Count { n: 8 });
+        play(&mut r, "y", PlayAct::Day { day: 280 });
+        assert_eq!(r.status().play.map(|p| (p.votes, p.guesses)), Some((vec![0, 1], 2)));
+        // Safe Mode stops all of it.
+        r.e.set_safe_mode(true);
+        play(&mut r, "z", PlayAct::Vote { name: "Momo".into() });
+        r.e.set_safe_mode(false);
+        assert_eq!(r.status().play.map(|p| p.votes), Some(vec![0, 1]));
+
+        let out = r.e.preg_command(PregCmd::Birth);
+        let out: Vec<_> = out.into_iter().chain(r.run(2)).collect();
+        assert!(out.iter().any(|a| matches!(a, Action::Ui(UiEvent::Notice { title, body, .. }) if title == "They guessed it" && body.contains("y."))), "{out:?}");
+        let b = r.e.preg_book();
+        assert_eq!(b.past[0].names, ["Kiki", "Momo"]);
+        assert_eq!(b.kids[0].ideas, ["Kiki", "Momo"]);
+        assert!(!serde_json::to_string(&r.e.preg.book).unwrap().contains("guesses"), "nobody's guess is kept");
+        let id = b.kids[0].kid.id;
+        r.e.preg_command(PregCmd::KidName { id, name: "Kiki".into() });
+        r.e.preg_command(PregCmd::Cuddle { id });
+        let k = r.e.preg_book().kids[0].clone();
+        assert_eq!((k.kid.name.as_deref(), k.kid.cuddles, k.ideas.len()), (Some("Kiki"), 1, 0));
     }
 
     #[test]

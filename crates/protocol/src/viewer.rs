@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::bridge::{EstimLive, EstimStep, Pregnancy, ShockAction, Track};
+use crate::bridge::{EstimLive, EstimStep, PlayAct, Pregnancy, ShockAction, Track};
 use crate::Value;
 
 pub type ControlId = i64;
@@ -64,6 +64,8 @@ pub enum ViewerMsg {
     /// Add time to one of the wearer's locks, or below zero take some off. The server keeps it inside
     /// the wearer's limits. Needs the panel's Locks widget.
     LockTime { lock: String, seconds: i32 },
+    /// Pat the belly, guess or vote. Needs the panel's womb card, and what the wearer opened.
+    WombPlay { act: PlayAct },
 }
 
 /// Server → viewer.

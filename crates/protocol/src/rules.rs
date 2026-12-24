@@ -141,6 +141,7 @@ pub const PREGNANCY_PARAMS: &[&str] = &[
     PREG_FERTILE_LEVEL,
     "PregnancyOSC/FertileLevel",
     PREG_WAITING,
+    PREG_SPECIES,
     "PregnancyOSC/Waiting",
     PREG_START,
     PREG_PAUSE,
@@ -161,6 +162,9 @@ pub const PREG_BABIES: &str = "Pregnancy/BabyCount";
 /// 0 low … 3 peak.
 pub const PREG_FERTILE_LEVEL: &str = "Pregnancy/FertileLevel";
 pub const PREG_WAITING: &str = "Pregnancy/Waiting";
+/// What the first baby is, for the see-through belly of Nyamote's own installer: the species' number from 1, and 16 more
+/// in an egg.
+pub const PREG_SPECIES: &str = "Nyamote/Womb/Species";
 /// How deep someone is, 0..1: an animation on the avatar sets it, no app does.
 pub const PREG_DEPTH: &str = "Pregnancy/PenetrationDepth";
 /// Menu buttons the app listens to.

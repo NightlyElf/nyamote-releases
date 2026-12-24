@@ -24,6 +24,7 @@ mod counters;
 mod height;
 mod integ;
 mod leash;
+mod check;
 mod preg;
 mod pregmore;
 mod record;
@@ -36,6 +37,7 @@ pub(crate) use counters::Strokes;
 pub use body::BodyLive;
 pub use sps::SpsLive;
 pub use integ::LiveIntegrations;
+pub use check::Check;
 pub use preg::{PregCmd, PregView};
 pub use pregmore::PregBook;
 
@@ -759,6 +761,7 @@ impl Engine {
             }
             ServerMsg::ShockButton => out.extend(self.on_shock_button(now)),
             ServerMsg::LockTime { lock, seconds } => out.extend(self.on_lock_time(&lock, seconds, now)),
+            ServerMsg::WombPlay { who, name, act } => out.extend(self.on_womb_play(&who, &name, &act)),
             ServerMsg::StopSharing => out.extend(self.set_sharing(false, StopReason::Dashboard)),
             ServerMsg::ToyLevel { toy, function, level } => out.extend(self.on_toy_level(toy, function, level)),
             ServerMsg::EstimStrength { channel, strength } => out.extend(self.on_estim_strength(channel, strength)),

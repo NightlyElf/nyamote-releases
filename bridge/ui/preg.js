@@ -367,5 +367,7 @@ const pregPage = (() => {
 
   // The times left go on between status updates.
   setInterval(() => { if (!$('tab-preg').hidden) render(); }, 5000);
-  return { render, art, paint, volume, real, long, weekOf, third, toGo };
+  /** The picture file of an egg of this species. */
+  const eggFile = (k) => (EGGS.includes(k) ? `egg-${k}` : 'egg');
+  return { render, art, paint, eggFile, volume, real, long, weekOf, third, toGo };
 })();

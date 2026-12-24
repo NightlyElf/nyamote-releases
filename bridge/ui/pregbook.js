@@ -4,7 +4,7 @@
 'use strict';
 
 const pregBook = (() => {
-  const VIEWS = [['now', 'Now'], ['journal', 'Journal'], ['scans', 'Scans'], ['others', 'Carrying yours'], ['calendar', 'Calendar'], ['awards', 'Achievements']];
+  const VIEWS = [['now', 'Now'], ['journal', 'Journal'], ['scans', 'Scans'], ['nursery', 'Nursery'], ['partners', 'Partners'], ['others', 'Carrying yours'], ['calendar', 'Calendar'], ['awards', 'Achievements'], ['check', 'Setup check']];
   const NATURES = {
     dreamer: ['Dreamer', 'Sleeps most of the time.'], gentle: ['Gentle', 'Small, careful nudges.'], bouncy: ['Bouncy', 'Always on the move.'],
     night_owl: ['Night owl', 'Wide awake when you want to sleep.'], early_bird: ['Early bird', 'Up before you are.'], fighter: ['Fighter', 'Every kick counts.'],
@@ -427,14 +427,15 @@ const pregBook = (() => {
     if (!p?.pregnant) card = null;
     if (!book) return;
     // The times left are in minutes at best; the hour moves the kick chart.
-    const k = JSON.stringify([view, rev, streaming(), p?.pregnant, Math.floor(Date.now() / (view === 'others' ? 6e4 : HOUR)), integ?.adult.pregnancy.plan?.sire, view === 'calendar' && p?.due_at]);
+    const k = JSON.stringify([view, rev, streaming(), p?.pregnant, Math.floor(Date.now() / (['others', 'nursery'].includes(view) ? 6e4 : HOUR)), integ?.adult.pregnancy.plan?.sire, integ?.adult.pregnancy.plan?.join, view === 'check' && [v.can_try, v.trying, v.running], view === 'calendar' && p?.due_at]);
     const box = $('preg-more'), typing = box.contains(document.activeElement) && document.activeElement.matches('textarea, input, select') && document.activeElement.value;
     if (!force && (k === drawn || typing)) return;
     drawn = k;
     const n = book.now;
-    const parts = { now: () => [n && p?.pregnant && el('div', { class: 'grid2' }, parent(n), kicks(n)), p?.pregnant && cardPart()], journal, scans, others, calendar, awards }[view]();
+    const parts = { now: () => [n && p?.pregnant && el('div', { class: 'grid2' }, parent(n), kicks(n)), n && p?.pregnant && v.running && pregFamily.joinIn(n), p?.pregnant && cardPart()],
+      journal, scans, others, nursery: () => pregFamily.nursery(book), partners: () => pregFamily.partners(book), check: () => pregFamily.check(), calendar, awards }[view]();
     box.replaceChildren(...parts.filter(Boolean));
   }
 
-  return { render, who, streaming, drawScan };
+  return { render, open: (v) => { view = v; render(true); }, who, streaming, drawScan, section, button, nothing, date };
 })();

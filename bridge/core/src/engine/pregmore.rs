@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 use chrono::{Local, TimeZone, Timelike};
-use nyamote_protocol::bridge::{NoticeLevel, Shocker, MAX_PARTNER};
+use nyamote_protocol::bridge::{NoticeLevel, PlayAct, Shocker, MAX_PARTNER};
 use nyamote_protocol::rules::PREG_HIDE;
 use serde::Serialize;
 
@@ -13,9 +13,12 @@ use super::preg::tell;
 use super::{Action, Engine, PregCmd, UiEvent, Vrc};
 use crate::depth::{Zone, ZoneKind};
 use crate::diary::{self, Award, KickHour, Nature, Note, NoteKind, Scan};
+use crate::family::{Kid, PersonView, Step};
 use crate::finish::Came;
 use crate::integrations::xsoverlay::Topic;
+use crate::plays::{pat_ready, Guess, Right};
 use crate::pregnancy::{Chance, Happened, Past, Plan};
+use crate::species::Species;
 use crate::vrclog::LogEvent;
 
 /// Someone who left this long ago may still be the one.
@@ -59,6 +62,7 @@ pub(super) struct More {
     said_kick: i64,
     vr: f64,
     ogb: (f64, i64),
+    pat_at: i64,
 }
 
 /// The pregnancy going on, for the window's journal.
@@ -76,6 +80,10 @@ pub struct NowBook {
     pub kicks: Vec<u32>,
     pub hours: Vec<KickHour>,
     pub scans: Vec<Scan>,
+    /// The wearer's ideas for names, the votes for each, and what viewers guessed.
+    pub names: Vec<String>,
+    pub votes: Vec<u16>,
+    pub guesses: Vec<Guess>,
 }
 
 /// Someone else with the wearer's baby. Before the wait is over, only that there is a wait.
@@ -102,6 +110,29 @@ pub struct PregBook {
     pub past: Vec<Past>,
     pub others: Vec<OtherView>,
     pub awards: Vec<Award>,
+    /// The nursery, the youngest first.
+    pub kids: Vec<KidView>,
+    /// Eggs still keeping warm.
+    pub nests: Vec<Nest>,
+    pub persons: Vec<PersonView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct KidView {
+    #[serde(flatten)]
+    pub kid: Kid,
+    pub stages: Vec<Step>,
+    pub firsts: Vec<Step>,
+    /// Names viewers voted for, the most wanted first.
+    pub ideas: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Nest {
+    pub laid: i64,
+    pub hatch: i64,
+    /// What each egg is.
+    pub kin: Vec<Species>,
 }
 
 /// A socket on the worn avatar, for the picker.
@@ -235,7 +266,8 @@ impl Engine {
     pub(super) fn sired(&mut self, out: &mut Vec<Action>) {
         self.preg.more.asked = None;
         let (plan, people, now) = (self.plan().clone(), self.company(), self.preg.now);
-        self.preg.book.sire(&plan, people, now, &mut rand::thread_rng());
+        let own = self.body().and_then(|b| b.species);
+        self.preg.book.sire(&plan, own, people, now, &mut rand::thread_rng());
         self.preg.dirty = true;
         self.preg_save(out);
         self.push_apps(out);
@@ -422,6 +454,63 @@ impl Engine {
         }
     }
 
+    /// A viewer pats the belly, guesses or votes. Every rule is checked again here, on the wearer's PC.
+    pub(super) fn on_womb_play(&mut self, who: &str, name: &str, act: &PlayAct) -> Vec<Action> {
+        let mut out = Vec::new();
+        if !self.devices_allowed() || self.safety != 0 || !self.running() || self.preg.loading {
+            return out;
+        }
+        let (now, join, key) = (self.preg.now, self.plan().join.clone(), self.slot_key());
+        // A pat that wakes the baby leads to more kicks. Not when those reach a shocker or a toy.
+        let calm = !self.plan().shock.kicks && self.plan().feel == 0 && self.plan().feel_ogb == 0;
+        let shows = !self.hide_here() && self.avatar_value(PREG_HIDE).is_none_or(|v| v.as_f32() == 0.0);
+        let Some(p) = self.preg.book.slots.get_mut(&key).and_then(|s| s.now.as_mut()) else { return out };
+        let Some(open) = p.plays.open(&join, p.week(now), p.labor.is_some()) else { return out };
+        let ok = match act {
+            PlayAct::Pat => open.pat && shows && pat_ready(self.preg.more.pat_at, now),
+            PlayAct::Count { .. } => open.count,
+            PlayAct::Day { .. } => open.day,
+            PlayAct::Vote { .. } => !open.names.is_empty(),
+        };
+        if !ok {
+            return out;
+        }
+        if *act == PlayAct::Pat {
+            self.preg.more.pat_at = now;
+            self.preg.moves.pat(now);
+            if calm {
+                self.preg.moves.wake(now);
+            }
+            let name = clean(name).unwrap_or_else(|| "Someone".into());
+            self.vr(&mut out, Topic::Kicks, 20, "A pat", format!("{name} pats your belly."));
+        } else if p.plays.take(who, name, act) {
+            self.preg.dirty = true;
+            self.preg_save(&mut out);
+        }
+        self.push_apps(&mut out);
+        out
+    }
+
+    /// The birth settles the guesses. After this nobody's guess is kept.
+    pub(super) fn guessed_right(&mut self, out: &mut Vec<Action>, r: &Right) {
+        const SHOWN: usize = 5;
+        let who = |l: &[String]| {
+            let more = l.len().saturating_sub(SHOWN);
+            let names = l.iter().take(SHOWN).cloned().collect::<Vec<_>>().join(", ");
+            if more > 0 { format!("{names} and {more} more") } else { names }
+        };
+        let mut say = Vec::new();
+        if !r.count.is_empty() {
+            say.push(format!("How many: {}.", who(&r.count)));
+        }
+        if !r.day.is_empty() {
+            say.push(format!("Closest to the day, with {} weeks + {}: {}.", r.closest / 7, r.closest % 7, who(&r.day)));
+        }
+        let body = say.join(" ");
+        self.vr(out, Topic::Pregnancy, 0, "They guessed it", body.clone());
+        self.notice(out, NoticeLevel::Info, "They guessed it".into(), body);
+    }
+
     /// The same movement in the SteamVR controllers and in OscGoesBrrr.
     pub(super) fn preg_feel_more(&mut self, out: &mut Vec<Action>, raw: f64) {
         let now = self.preg.now;
@@ -481,8 +570,10 @@ impl Engine {
                             if let Some(p) = &mut s.now {
                                 p.partner = name;
                                 p.guessed = false;
-                                if p.partner.is_some() {
+                                if let Some(n) = &p.partner {
                                     p.people.clear();
+                                    // As the wearer said about them before.
+                                    p.kin.other = p.kin.other.or(book.persons.get(n).and_then(|x| x.species));
                                 }
                             }
                         }
@@ -500,6 +591,9 @@ impl Engine {
                 PregCmd::Kin { own, other } => {
                     if let Some(p) = book.slots.get_mut(&key).and_then(|s| s.now.as_mut()) {
                         (p.kin.own, p.kin.other) = (*own, *other);
+                        if let Some(name) = p.partner.clone().filter(|_| !p.guessed) {
+                            book.person_species(&name, *other);
+                        }
                     }
                 }
                 PregCmd::Forget { born, id } => {
@@ -516,6 +610,7 @@ impl Engine {
                     if let Some(s) = book.slots.get_mut(&key) {
                         s.past.retain(|p| p.born != *born);
                     }
+                    book.orphan(*born, true);
                 }
                 PregCmd::OtherName { id, name } => {
                     if let Some(o) = book.others.iter_mut().find(|o| o.at == *id && o.known) {
@@ -526,7 +621,24 @@ impl Engine {
                         }
                     }
                 }
-                PregCmd::OtherDrop { id } => book.others.retain(|o| o.at != *id),
+                PregCmd::OtherDrop { id } => {
+                    book.others.retain(|o| o.at != *id);
+                    book.orphan(*id, false);
+                }
+                PregCmd::KidName { id, name } => book.kids.iter_mut().filter(|k| k.id == *id).for_each(|k| k.name = clean(name)),
+                PregCmd::KidDrop { id } => book.kids.retain(|k| k.id != *id),
+                PregCmd::Cuddle { id } => book.kids.iter_mut().filter(|k| k.id == *id).for_each(|k| k.cuddles = k.cuddles.saturating_add(1)),
+                PregCmd::Person { name, species, fav } => {
+                    if let Some(p) = clean(name).and_then(|n| book.person(&n)) {
+                        (p.species, p.fav) = (*species, *fav);
+                    }
+                }
+                PregCmd::Names { names } => {
+                    if let Some(p) = book.slots.get_mut(&key).and_then(|s| s.now.as_mut()) {
+                        p.plays.set_names(names);
+                    }
+                }
+                PregCmd::PersonName { name, to } => book.rename(name, clean(to).as_deref()),
                 PregCmd::OtherFindOut { id } => {
                     if let Some(o) = book.others.iter_mut().find(|o| o.at == *id && !o.known) {
                         o.until = now;
@@ -574,6 +686,9 @@ impl Engine {
                     kicks: p.diary.kicks.iter().copied().filter(|_| p.diary.total_kicks() > 0).collect(),
                     hours: p.diary.hours.clone(),
                     scans: p.diary.scans.clone(),
+                    names: p.plays.names.clone(),
+                    votes: p.plays.tally(),
+                    guesses: p.plays.guesses.values().cloned().collect(),
                 }
             }),
             past: slot.map(|s| s.past.iter().rev().cloned().collect()).unwrap_or_default(),
@@ -600,6 +715,19 @@ impl Engine {
                 })
                 .collect(),
             awards: diary::awards(&book.awards),
+            kids: book
+                .kids
+                .iter()
+                .rev()
+                .map(|k| KidView {
+                    stages: k.stages(),
+                    firsts: k.firsts(),
+                    ideas: slot.and_then(|s| s.past.iter().find(|p| k.mine && k.name.is_none() && p.born == k.from)).map(|p| p.names.clone()).unwrap_or_default(),
+                    kid: k.clone(),
+                })
+                .collect(),
+            nests: slot.map(|s| s.clutches.iter().map(|c| Nest { laid: c.laid, hatch: c.hatch, kin: c.kin.of(c.eggs, self.worn()) }).collect()).unwrap_or_default(),
+            persons: book.people(),
         }
     }
 

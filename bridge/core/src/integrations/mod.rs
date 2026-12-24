@@ -39,6 +39,7 @@ pub struct IntegrationSettings {
     pub leash: LeashSettings,
     pub height: HeightSettings,
     pub speech: VoiceSettings,
+    pub chatbox: ChatboxSettings,
     pub xsoverlay: XsOverlaySettings,
     pub counters: CounterSettings,
     pub adult: AdultSettings,
@@ -233,6 +234,14 @@ impl VoiceSettings {
     pub fn second(&self) -> Option<crate::speech::Lang> {
         self.second.filter(|l| *l != self.lang)
     }
+}
+
+/// VRChat's chatbox, for the integrations that write in it: each line has its own switch and text
+/// (`adult.sps.chatbox`, `adult.pregnancy.plan.chat_*`) that work only while this is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ChatboxSettings {
+    pub enabled: bool,
 }
 
 /// The avatar's height, changed by saying "Bigger" or "Smaller" or with the window's buttons.

@@ -163,7 +163,7 @@ impl Engine {
             if self.sps.book.now.is_some() {
                 self.sps_close(&mut out);
             }
-            let line = self.preg_line(now);
+            let line = self.chat_now(now, false);
             self.sps_chat(&mut out, now, line);
             self.sps_send(&mut out, now, None);
             let quiet = SpsLive { rev: self.sps.live.rev, ..SpsLive::default() };
@@ -221,7 +221,7 @@ impl Engine {
 
         let stats = (self.sharing && cfg.show.any()).then(|| self.sps_stats(now));
         self.sps_send(&mut out, now, stats);
-        let line = self.preg_line(now).or_else(|| self.sps_line(now));
+        let line = self.chat_now(now, true);
         self.sps_chat(&mut out, now, line);
         (out, new)
     }
@@ -324,7 +324,15 @@ impl Engine {
         self.sps.sent_at = 0;
     }
 
-    /// The chatbox line now, if there should be one.
+    /// What the chatbox shows now: one line, the pregnancy's first. Nothing while the Chatbox integration is off.
+    fn chat_now(&self, now: i64, sps: bool) -> Option<String> {
+        if !self.integ.settings.chatbox.enabled {
+            return None;
+        }
+        self.preg_line(now).or_else(|| if sps { self.sps_line(now) } else { None })
+    }
+
+    /// The line with the stats, if there should be one.
     fn sps_line(&self, now: i64) -> Option<String> {
         let cfg = &self.integ.settings.adult.sps;
         let n = self.sps.book.now.as_ref()?;
@@ -380,7 +388,7 @@ mod tests {
         fn new(change: impl Fn(&mut crate::integrations::SpsSettings)) -> Self {
             let mut e = ready();
             let mut s = IntegrationSettings::default();
-            s.adult.sps.enabled = true;
+            (s.adult.sps.enabled, s.chatbox.enabled) = (true, true);
             change(&mut s.adult.sps);
             e.set_integrations(s);
             e.on_avatar(desc_with(PARAMS));
@@ -507,6 +515,13 @@ mod tests {
         // Safety mode takes it away at the next chance.
         assert!(!chats(&r.thrusts(10)).is_empty());
         r.e.set_safe_mode(true);
+        assert_eq!(chats(&r.thrusts(20)), vec![""]);
+        // So does turning the Chatbox integration off.
+        r.e.set_safe_mode(false);
+        assert!(!chats(&r.thrusts(10)).is_empty());
+        let mut s = r.e.integrations().clone();
+        s.chatbox.enabled = false;
+        r.e.set_integrations(s);
         assert_eq!(chats(&r.thrusts(20)), vec![""]);
     }
 

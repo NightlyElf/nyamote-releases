@@ -4,19 +4,23 @@
 
 use serde::{Deserialize, Serialize};
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 mod backup;
 mod listen;
 pub mod pack;
 pub mod phrases;
 pub mod size;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(target_os = "linux", path = "speech/sound_linux.rs")]
 mod sound;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod vosk;
 
 pub use listen::Listener;
 pub use pack::Pack;
+
+/// The bridge can listen on this system.
+pub const CAN_LISTEN: bool = cfg!(any(windows, target_os = "linux"));
 
 /// What the recogniser listens for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -54,7 +58,7 @@ pub struct SpeechSettings {
 pub enum State {
     #[default]
     Off,
-    /// Only for Windows for now.
+    /// Only on Windows and Linux.
     Unsupported,
     /// Nobody is in, so it doesn't listen.
     Waiting,

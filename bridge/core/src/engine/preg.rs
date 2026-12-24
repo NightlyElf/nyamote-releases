@@ -1813,6 +1813,10 @@ mod tests {
         r.e.preg_command(PregCmd::Start { week: 14.5 });
         assert!(chats(&r.run(90)).is_empty(), "off by default");
         change(&mut r, |p| (p.chat_week, p.chat_every, p.chat_text) = (true, 1, "week {week}, {babies}".into()));
+        assert!(chats(&r.run(60)).is_empty(), "the Chatbox integration is off");
+        let mut s = r.e.integrations().clone();
+        s.chatbox.enabled = true;
+        r.e.set_integrations(s);
         let c = chats(&r.run(60));
         assert!(c[0].starts_with("week 14, ") && c.last().unwrap().is_empty(), "{c:?}");
         change(&mut r, |p| (p.chat_week, p.chat_events) = (false, true));

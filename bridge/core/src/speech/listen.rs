@@ -8,7 +8,7 @@ use tokio::sync::mpsc;
 use super::{SpeechEvent, SpeechSettings};
 
 /// What the recogniser takes: one channel at this rate, 16 bits.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 pub const RATE: usize = 16_000;
 
 /// Runs until dropped.
@@ -19,12 +19,12 @@ pub struct Listener {
 impl Listener {
     pub fn start(settings: SpeechSettings, root: PathBuf, events: mpsc::UnboundedSender<SpeechEvent>) -> Self {
         let (near, rx) = std_mpsc::channel();
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         std::thread::Builder::new()
             .name("speech".into())
-            .spawn(move || win::run(&settings, &root, &rx, &events))
+            .spawn(move || ear::run(&settings, &root, &rx, &events))
             .map_or_else(|e| tracing::warn!("speech: {e}"), drop);
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         {
             let _ = (settings, root, rx);
             let _ = events.send(SpeechEvent::State(super::State::Unsupported));
@@ -40,7 +40,7 @@ impl Listener {
 
 /// Follows one stream of text: a phrase counts once per thing said.
 #[derive(Default)]
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 struct Said {
     /// In the text so far, since then. Words still to come could change what it means.
     seen: Option<(super::Kind, u64)>,
@@ -48,10 +48,10 @@ struct Said {
 }
 
 /// A phrase that stands this long needs no end of the sentence: VRChat is rarely quiet.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 const STANDS_MS: u64 = 1200;
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 impl Said {
     /// True when this is news. `now`: milliseconds of sound.
     fn step(&mut self, found: Option<super::Kind>, end: bool, now: u64) -> bool {
@@ -71,8 +71,8 @@ impl Said {
     }
 }
 
-#[cfg(windows)]
-mod win {
+#[cfg(any(windows, target_os = "linux"))]
+mod ear {
     use std::path::Path;
     use std::sync::mpsc as std_mpsc;
     use std::time::{Duration, Instant};
@@ -123,7 +123,7 @@ mod win {
     }
 
     pub fn run(s: &SpeechSettings, root: &Path, near: &std_mpsc::Receiver<bool>, events: &mpsc::UnboundedSender<SpeechEvent>) {
-        let _ = wasapi::initialize_mta();
+        super::super::sound::init();
         let mut now = State::Off;
         let mut tell = |state: State| {
             if now != state {
@@ -334,12 +334,36 @@ mod win {
             println!("{} s of sound in {:?}", sound / RATE, start.elapsed());
         }
 
+        /// Both listeners as the bridge runs them, for `NYAMOTE_SECONDS`, with everything they tell. Needs a running
+        /// `VRChat.exe` that plays something, and the packs in `NYAMOTE_SPEECH_DIR/packs`.
+        #[cfg(target_os = "linux")]
+        #[test]
+        #[ignore = "needs a sound server"]
+        fn live() {
+            use super::super::super::{size, Listener};
+            let packs = std::path::PathBuf::from(std::env::var("NYAMOTE_SPEECH_DIR").unwrap()).join("packs");
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let l = Listener::start(SpeechSettings { enabled: true, mic: true, ..Default::default() }, packs.clone(), tx.clone());
+            l.near(true);
+            let want = size::Want { lang: Lang::En, second: None, mine: true, others: true, loud: 20 };
+            let both = (l, size::SizeListener::start(want, packs, tx));
+            let (secs, start) = (std::env::var("NYAMOTE_SECONDS").unwrap().parse().unwrap(), Instant::now());
+            while start.elapsed() < Duration::from_secs(secs) {
+                std::thread::sleep(Duration::from_millis(50));
+                while let Ok(e) = rx.try_recv() {
+                    println!("{:5.1} {e:?}", start.elapsed().as_secs_f32());
+                }
+            }
+            drop(both);
+        }
+
         /// Another program plays "I'm coming over later" at 1% volume; only its sound is heard here.
+        #[cfg(windows)]
         #[test]
         #[ignore = "needs a sound card, the language packs and the spoken files"]
         fn another_programs_sound_is_heard() {
             let dir = std::path::PathBuf::from(std::env::var("NYAMOTE_SPEECH_DIR").unwrap());
-            let _ = wasapi::initialize_mta();
+            super::super::super::sound::init();
             let r = load_all(&SpeechSettings::default(), &dir.join("packs")).unwrap();
             let (tx, _rx) = mpsc::unbounded_channel();
             let mut wav = std::fs::read(dir.join("wavs/en-MicrosoftZiraDesktop-12.wav")).unwrap();

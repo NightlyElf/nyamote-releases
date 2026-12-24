@@ -69,6 +69,17 @@ pub fn pid_of(name: &str) -> Option<u32> {
     list().into_iter().find(|(n, _)| n == name).map(|(_, id)| id)
 }
 
+/// The process id of a running program, by its lower-case name. The first one: Proton's helpers come later.
+#[cfg(target_os = "linux")]
+pub fn pid_of(name: &str) -> Option<u32> {
+    let mut all: Vec<u32> = std::fs::read_dir("/proc").ok()?.flatten().filter_map(|e| e.file_name().to_str()?.parse().ok()).collect();
+    all.sort_unstable();
+    all.into_iter().find(|id| {
+        let read = |f| std::fs::read(format!("/proc/{id}/{f}")).unwrap_or_default();
+        String::from_utf8_lossy(&read("comm")).trim().eq_ignore_ascii_case(name) || program_name(&read("cmdline")).as_deref() == Some(name)
+    })
+}
+
 /// The lower-case file name of a `/proc/<pid>/cmdline`'s first argument, for Linux or Windows paths.
 #[cfg_attr(windows, allow(dead_code))]
 fn program_name(cmdline: &[u8]) -> Option<String> {

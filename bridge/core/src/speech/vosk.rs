@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{ensure, Context, Result};
+#[cfg(target_os = "linux")]
+use libloading::os::unix::{Library, RTLD_LOCAL, RTLD_NOW};
+#[cfg(windows)]
 use libloading::os::windows::{Library, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32};
 
 type Ptr = *mut c_void;
@@ -38,8 +41,14 @@ impl Drop for Loaded {
 #[derive(Clone)]
 pub struct Model(Arc<Loaded>);
 
+#[cfg(target_os = "linux")]
+fn plain(path: &Path) -> Result<PathBuf> {
+    Ok(path.to_owned())
+}
+
 /// A path the C library can open: it reads names in the PC's old code page, so any other letter in it
 /// (a user name, say) needs the short name Windows keeps beside it.
+#[cfg(windows)]
 fn plain(path: &Path) -> Result<PathBuf> {
     use windows::core::HSTRING;
     use windows::Win32::Storage::FileSystem::GetShortPathNameW;
@@ -60,7 +69,10 @@ impl Model {
         let path = CString::new(plain(dir)?.to_str().context("the folder's name")?)?;
         // SAFETY: the library is the checked download; the types match vosk_api.h of that version.
         unsafe {
+            #[cfg(windows)]
             let lib = Library::load_with_flags(dll, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32).context("the speech recogniser")?;
+            #[cfg(target_os = "linux")]
+            let lib = Library::open(Some(dll), RTLD_NOW | RTLD_LOCAL | super::sound::RTLD_NODELETE).context("the speech recogniser")?;
             let quiet = lib.get::<unsafe extern "C" fn(c_int)>(b"vosk_set_log_level\0")?;
             quiet(-1);
             let new = *lib.get::<unsafe extern "C" fn(*const c_char) -> Ptr>(b"vosk_model_new\0")?;

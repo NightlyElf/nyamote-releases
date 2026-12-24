@@ -770,7 +770,7 @@ const INTEGS = [
       return h.meters ? ['ok', `${meters(h.meters)} m`] : ['warn', 'Waiting for VRChat'];
     },
     cards: heightCards },
-  { id: 'speech', name: 'Speech recognition', group: 'info', windows: true,
+  { id: 'speech', name: 'Speech recognition', group: 'info',
     on: (i) => i.speech.enabled,
     state: (i, live) => {
       if (!i.speech.enabled) return ['off', 'Off'];
@@ -782,6 +782,15 @@ const INTEGS = [
       return ['ok', live.height?.state?.is === 'listening' || live.speech?.state?.is === 'listening' ? 'Listening' : 'Ready'];
     },
     cards: voiceCards },
+  { id: 'chatbox', name: 'Chatbox', group: 'info',
+    on: (i) => i.chatbox.enabled,
+    state: (i) => {
+      if (!i.chatbox.enabled) return ['off', 'Off'];
+      const { sps, pregnancy: { enabled, plan } } = i.adult, preg = enabled && plan.run;
+      const n = [sps.enabled && sps.chatbox, preg && plan.chat_events, preg && plan.chat_week].filter(Boolean).length;
+      return n ? ['ok', plural(n, 'line on', 'lines on')] : ['warn', 'Not used yet'];
+    },
+    cards: chatboxCards },
   { id: 'headpat', name: 'Headpat counter', group: 'avatar',
     on: (i) => i.counters.headpat.enabled,
     state: (i, live) => counterState(i.counters.headpat, live, 'headpat'),
@@ -1155,13 +1164,7 @@ function spsCards(i) {
   cards.push(card(toggle('I have a cock', 'Counts when you finish with your avatar\'s SPS plug, and how much. The bigger you are, the more. On the Stats page only.', s.cock, (n, v) => { n.adult.sps.cock = v; }),
     s.cock && toggle('Realistic amounts', 'Off: fantasy amounts. Past numbers change too, and so does the fluid in Pregnancy.', i.adult.real_amounts, (n, v) => { n.adult.real_amounts = v; }),
     s.cock && el('p', { class: 'hint foot-note' }, `${i.adult.real_amounts ? 4 : 125} ml each time at 1.6 m; twice as tall is eight times as much. Nyamote tells it from thrusts, then deep and still, then out, so it can miss one or count one too many.`)));
-  cards.push(card(toggle('Chatbox line', 'Everyone near you in VRChat can read it. Leave it off if another app writes in your chatbox.', s.chatbox, (n, v) => { n.adult.sps.chatbox = v; }),
-    s.chatbox && el('div', { class: 'row field' }, el('span', { class: 'dim' }, 'Text'), (() => {
-      const t = el('input', { type: 'text', spellcheck: 'false', maxlength: '144', 'aria-label': 'Chatbox text', onchange: (e) => saveInteg((n) => { n.adult.sps.chat_text = e.target.value.trim(); }) });
-      t.value = s.chat_text;
-      return el('span', { class: 'num' }, t);
-    })()),
-    s.chatbox && el('p', { class: 'hint foot-note' }, 'You can use {thrusts}, {time}, {pace}, {depth}, {today} and {total}. It shows during a session, and not in Safety mode.')));
+  cards.push(chatboxLink('Thrusts, time and more during a session.'));
   return cards;
 }
 
@@ -1367,12 +1370,7 @@ function pregnancyCards(i, live) {
     toggle('Switches follow me', 'Hide Belly, Fetal Sounds and who sees it stay the same on every avatar.', plan.follow, set('follow')),
     toggle('Show the other parent on panels', 'Everyone who can open the panel sees the name you picked.', plan.show_partner, set('show_partner'))));
   cards.push(...feelCards(i, live, plan, set, v.running && btn('Try a kick', { do: 'kick' })));
-  cards.push(card(el('div', { class: 'row head' }, 'Chatbox'),
-    toggle('Tell what happens', 'A short line in the VRChat chatbox for kicks, labor, birth and the answer. Everyone near you can read it.', plan.chat_events, set('chat_events')),
-    toggle('Tell the week', 'Now and then, for a few seconds.', plan.chat_week, set('chat_week')),
-    plan.chat_week && numberRow('Every', plan.chat_every, 1, 240, set('chat_every'), 'min'),
-    plan.chat_week && textRow('Text', plan.chat_text, (n, x) => { n.adult.pregnancy.plan.chat_text = x || '♡ Week {week}, {left} to go'; }, { maxlength: '144' }),
-    el('p', { class: 'hint foot-note' }, `${plan.chat_week ? '{week}, {babies} and {left} are filled in. ' : ''}Nothing is written while your belly is hidden or in Safety mode.`)));
+  cards.push(chatboxLink('Kicks, labor, birth and the week.'));
   return cards;
 }
 
@@ -1509,7 +1507,7 @@ const SPEECH_LANGS = [['en', 'English'], ['fr', 'French'], ['de', 'German'], ['e
 
 function speechText(s) {
   switch (s?.state?.is) {
-    case 'unsupported': return 'Only on Windows for now';
+    case 'unsupported': return 'Not on this system';
     case 'waiting': return anyPack(s) ? 'Not listening: nobody is in' : 'Needs the language pack, under Speech recognition';
     case 'loading': return 'Starting';
     case 'no_vrchat': return 'VRChat isn\'t running';
@@ -1533,6 +1531,44 @@ function speechShape(live) {
 }
 
 /** One language and one download for everything that listens, and a switch for each of those. */
+/** Leads to the integration a switch is for, and says when that one is off. */
+function openRow(id, on, name, off = `${name} is off. Turn it on there first.`) {
+  return el('div', { class: 'row' }, el('span', { class: 'hint' }, on ? `More options are in ${name}.` : off),
+    el('button', { class: 'small', onclick: () => goTo(id) }, `Open ${name}`));
+}
+
+const SPS_LINE = '♡ {thrusts} thrusts in {time}', WEEK_LINE = '♡ Week {week}, {left} to go';
+
+/** Every line Nyamote can write in the chatbox: its switch, its text and when. */
+function chatboxCards(i) {
+  const s = i.adult.sps, preg = i.adult.pregnancy, plan = preg.plan, on = i.chatbox.enabled;
+  const set = (f) => (n, v) => { n.adult.pregnancy.plan[f] = v; };
+  const cards = [card(
+    toggle('Chatbox', 'Lets other integrations write a line in the VRChat chatbox. Everyone near you can read it. Leave it off if another app writes there.', on, (n, v) => { n.chatbox.enabled = v; }),
+    on && el('p', { class: 'hint foot-note' }, 'One line shows at a time; the pregnancy goes first. Nothing is written in Safety mode, and viewers can\'t write here.'))];
+  if (!on) return cards;
+  cards.push(card(toggle('SPS stats', 'Shows during a session.', s.chatbox, (n, v) => { n.adult.sps.chatbox = v; }),
+    s.chatbox && textRow('Text', s.chat_text, (n, v) => { n.adult.sps.chat_text = v || SPS_LINE; }, { maxlength: '144', 'aria-label': 'SPS stats text' }),
+    s.chatbox && el('p', { class: 'hint foot-note' }, 'You can use {thrusts}, {time}, {pace}, {depth}, {today} and {total}.'),
+    s.chatbox && !s.enabled && openRow('sps', false, 'SPS stats')));
+  const lines = plan.chat_events || plan.chat_week;
+  cards.push(card(el('div', { class: 'row head' }, 'Pregnancy'),
+    toggle('Tell what happens', 'Kicks, labor, birth and the answer.', plan.chat_events, set('chat_events')),
+    toggle('Tell the week', 'Now and then, for a few seconds.', plan.chat_week, set('chat_week')),
+    plan.chat_week && numberRow('Every', plan.chat_every, 1, 240, set('chat_every'), 'min'),
+    plan.chat_week && textRow('Text', plan.chat_text, (n, v) => { n.adult.pregnancy.plan.chat_text = v || WEEK_LINE; }, { maxlength: '144', 'aria-label': 'Week text' }),
+    plan.chat_week && el('p', { class: 'hint foot-note' }, 'You can use {week}, {babies} and {left}.'),
+    lines && el('p', { class: 'hint foot-note' }, 'Nothing is written while your belly is hidden.'),
+    lines && !(preg.enabled && plan.run) && openRow('pregnancy', false, 'Pregnancy', 'It needs "Run it from Nyamote" on in Pregnancy.')));
+  return cards;
+}
+
+/** In an integration that can write in the chatbox: the way to its line. */
+function chatboxLink(what) {
+  return card(el('div', { class: 'row' }, el('span', {}, 'Chatbox', el('span', { class: 'hint' }, what)),
+    el('button', { class: 'small', onclick: () => goTo('chatbox') }, 'Open Chatbox')));
+}
+
 function voiceCards(i, live) {
   const v = i.speech, s = live.speech ?? {};
   // One download at a time.
@@ -1556,13 +1592,11 @@ function voiceCards(i, live) {
     ...(v.enabled && second ? pack(second, s.pack2, s.mb2, 'live-speech-pack2') : []),
     v.enabled && (s.pack?.is !== 'ready' || (second && s.pack2?.is !== 'ready')) && el('p', { class: 'hint foot-note' }, 'From github.com and alphacephei.com, the makers of Vosk, the free speech recogniser Nyamote uses.'))];
   if (!v.enabled) return cards;
-  const open = (id, on, name, off = `${name} is off. Turn it on there first.`) => el('div', { class: 'row' }, el('span', { class: 'hint' }, on ? `More options are in ${name}.` : off),
-    el('button', { class: 'small', onclick: () => goTo(id) }, `Open ${name}`));
   cards.push(card(el('div', { class: 'row head' }, 'Use it for'),
     toggle('Height', 'Say "Bigger" or "Smaller" to change your avatar\'s size.', i.height.voice, (n, on) => { n.height.voice = on; }),
-    i.height.voice && open('height', i.height.enabled, 'Height'),
+    i.height.voice && openRow('height', i.height.enabled, 'Height'),
     status?.experiment && speechSwitch(i.adult.pregnancy.speech ?? {}),
-    status?.experiment && i.adult.pregnancy.speech?.enabled && open('pregnancy', i.adult.pregnancy.enabled && i.adult.pregnancy.plan.run && i.adult.pregnancy.plan.sps, 'Pregnancy', 'It needs "Run it from Nyamote" and "From SPS sockets" on in Pregnancy.')));
+    status?.experiment && i.adult.pregnancy.speech?.enabled && openRow('pregnancy', i.adult.pregnancy.enabled && i.adult.pregnancy.plan.run && i.adult.pregnancy.plan.sps, 'Pregnancy', 'It needs "Run it from Nyamote" and "From SPS sockets" on in Pregnancy.')));
   return cards;
 }
 
@@ -1619,7 +1653,7 @@ function heightCards(i) {
       : numberRow('Step', h.step, 1, 100, (n, v) => { n.height.step = v; }, '%')),
     on && liveRow('Height now', 'live-height'),
     on && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Try it'), el('span', { class: 'num' }, press('smaller', 'Smaller'), press('bigger', 'Bigger'))))];
-  if (!on || LINUX) return cards;
+  if (!on) return cards;
   if (!i.speech.enabled || !h.voice) {
     cards.push(card(el('div', { class: 'row' }, el('span', {}, 'Change it with your voice', el('span', { class: 'hint' }, 'Turn on Speech recognition and its Height switch.')),
       el('button', { class: 'small', onclick: () => goTo('speech') }, 'Open'))));

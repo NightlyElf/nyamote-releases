@@ -29,12 +29,23 @@ struct File {
     dir: &'static str,
 }
 
+#[cfg(not(target_os = "linux"))]
 const ENGINE: File = File {
     url: "https://github.com/alphacep/vosk-api/releases/download/v0.3.45/vosk-win64-0.3.45.zip",
     sha256: "f1dcc9cca460630f81ea8f71794f69c80bed6556d2a4e6237b5785e1d2dff34b",
     bytes: 14_882_445,
     dir: "vosk-win64-0.3.45",
 };
+
+#[cfg(target_os = "linux")]
+const ENGINE: File = File {
+    url: "https://github.com/alphacep/vosk-api/releases/download/v0.3.45/vosk-linux-x86_64-0.3.45.zip",
+    sha256: "bbdc8ed85c43979f6443142889770ea95cbfbc56cffb5c5dcd73afa875c5fbb2",
+    bytes: 7_185_065,
+    dir: "vosk-linux-x86_64-0.3.45",
+};
+
+const LIBRARY: &str = if cfg!(target_os = "linux") { "libvosk.so" } else { "libvosk.dll" };
 
 fn model(lang: Lang) -> File {
     match lang {
@@ -76,7 +87,7 @@ fn there(root: &Path, f: &File) -> Option<PathBuf> {
 
 /// The engine's library and the language's folder, when both are there.
 pub fn installed(root: &Path, lang: Lang) -> Option<(PathBuf, PathBuf)> {
-    Some((there(root, &ENGINE)?.join("libvosk.dll"), there(root, &model(lang))?))
+    Some((there(root, &ENGINE)?.join(LIBRARY), there(root, &model(lang))?))
 }
 
 /// What is still to be downloaded, in MB.
@@ -200,7 +211,7 @@ mod tests {
     #[test]
     fn what_is_missing_is_what_gets_downloaded() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(size_mb(dir.path(), Lang::En), 57);
+        assert_eq!(size_mb(dir.path(), Lang::En), if cfg!(target_os = "linux") { 49 } else { 57 });
         std::fs::create_dir(dir.path().join(ENGINE.dir)).unwrap();
         assert_eq!(size_mb(dir.path(), Lang::En), 42);
         assert!(installed(dir.path(), Lang::En).is_none());

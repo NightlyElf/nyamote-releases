@@ -59,7 +59,7 @@ fn others(lang: Lang) -> (&'static [&'static str], &'static [&'static str], &'st
 }
 
 /// Everything the recogniser has to know, as the JSON list it takes. Other words become `[unk]`.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 fn grammar(lang: Lang, knows: impl Fn(&str) -> bool) -> String {
     let (before, after, alike) = others(lang);
     let mut all: Vec<&str> = commands(lang).iter().map(|c| c.1).chain(before.iter().chain(after).chain(alike).copied()).collect();
@@ -69,7 +69,7 @@ fn grammar(lang: Lang, knows: impl Fn(&str) -> bool) -> String {
 }
 
 /// The commands in what was said, in order.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 fn find(lang: Lang, said: &str) -> Vec<Way> {
     let said: Vec<&str> = said.split_whitespace().collect();
     let (before, after, _) = others(lang);
@@ -88,19 +88,19 @@ fn find(lang: Lang, said: &str) -> Vec<Way> {
 }
 
 /// A command that stands this long needs no end of the sentence.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 const STANDS_MS: u64 = 300;
 
 /// Follows one stream of text: each command counts once, and "bigger, bigger" twice.
 #[derive(Default)]
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 struct Follow {
     told: usize,
     seen: Vec<Way>,
     since: u64,
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 impl Follow {
     /// The commands that are new. `now`: milliseconds of sound.
     fn step(&mut self, found: Vec<Way>, end: bool, now: u64) -> Vec<Way> {
@@ -120,7 +120,7 @@ impl Follow {
 }
 
 /// How loud sound is, 0–100: 0 is -60 dB and below, 100 as loud as it gets.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 fn loudness(pcm: &[i16]) -> u8 {
     if pcm.is_empty() {
         return 0;
@@ -131,10 +131,10 @@ fn loudness(pcm: &[i16]) -> u8 {
 
 /// The loudest of the last moments, since words come out a bit after they were said.
 #[derive(Default)]
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 struct Peak(VecDeque<u8>);
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 impl Peak {
     fn add(&mut self, loud: u8) {
         self.0.push_back(loud);
@@ -150,7 +150,7 @@ impl Peak {
 
 /// Lets only loud enough sound through; the rest becomes silence before the recogniser gets it. The moment
 /// around a loud one goes through too, so words keep their soft ends.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 struct Gate {
     least: u8,
     open: u8,
@@ -158,10 +158,10 @@ struct Gate {
 }
 
 /// How many pieces of sound (a tenth of a second each) still pass after a loud one.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 const HANG: u8 = 3;
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 impl Gate {
     fn new(least: u8) -> Self {
         Self { least, open: 0, before: Vec::new() }
@@ -195,12 +195,12 @@ pub struct SizeListener {
 impl SizeListener {
     pub fn start(want: Want, root: PathBuf, events: mpsc::UnboundedSender<SpeechEvent>) -> Self {
         let (alive, rx) = std_mpsc::channel();
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         std::thread::Builder::new()
             .name("size".into())
-            .spawn(move || win::run(want, &root, &rx, &events))
+            .spawn(move || ear::run(want, &root, &rx, &events))
             .map_or_else(|e| tracing::warn!("height by voice: {e}"), drop);
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         {
             let _ = (want, root, rx);
             let _ = events.send(SpeechEvent::SizeState(super::State::Unsupported));
@@ -209,8 +209,8 @@ impl SizeListener {
     }
 }
 
-#[cfg(windows)]
-mod win {
+#[cfg(any(windows, target_os = "linux"))]
+mod ear {
     use std::path::Path;
     use std::sync::mpsc as std_mpsc;
     use std::time::{Duration, Instant};
@@ -237,7 +237,7 @@ mod win {
     }
 
     pub fn run(want: Want, root: &Path, alive: &std_mpsc::Receiver<()>, events: &mpsc::UnboundedSender<SpeechEvent>) {
-        let _ = wasapi::initialize_mta();
+        super::super::sound::init();
         let mut now = State::Off;
         let mut tell = |state: State| {
             if now != state {

@@ -46,8 +46,13 @@ impl Settings {
         };
         // Speech recognition was a part of the pregnancy's speech test before it had its own switch.
         let i = &mut settings.integrations;
-        if i.adult.pregnancy.speech.enabled && !has_voice(&text) {
+        if i.adult.pregnancy.speech.enabled && !has(&text, "/integrations/speech") {
             i.speech = crate::integrations::VoiceSettings { enabled: true, lang: i.adult.pregnancy.speech.lang, second: None };
+        }
+        // The lines in the chatbox worked on their own before the chatbox had its own switch.
+        let plan = &i.adult.pregnancy.plan;
+        if (i.adult.sps.chatbox || plan.chat_events || plan.chat_week) && !has(&text, "/integrations/chatbox") {
+            i.chatbox.enabled = true;
         }
         if has_plain_secret(&text) {
             match settings.save(dir) {
@@ -78,8 +83,9 @@ impl Settings {
     }
 }
 
-fn has_voice(text: &str) -> bool {
-    serde_json::from_str::<serde_json::Value>(text).is_ok_and(|v| v.pointer("/integrations/speech").is_some())
+/// Whether the file says anything about this; an older version's doesn't.
+fn has(text: &str, at: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(text).is_ok_and(|v| v.pointer(at).is_some())
 }
 
 /// Whether the file still holds a secret written in plain text by an older version.
@@ -139,6 +145,19 @@ mod tests {
         s.integrations.speech.enabled = false;
         s.save(dir.path()).unwrap();
         assert!(!Settings::load(dir.path()).integrations.speech.enabled, "turned off later stays off");
+    }
+
+    #[test]
+    fn chatbox_lines_that_were_on_stay_on() {
+        for (adult, on) in [(r#""sps":{"chatbox":true}"#, true), (r#""pregnancy":{"plan":{"chat_week":true}}"#, true), (r#""sps":{"enabled":true}"#, false)] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(Settings::path(dir.path()), format!(r#"{{"integrations":{{"adult":{{{adult}}}}}}}"#)).unwrap();
+            let mut s = Settings::load(dir.path());
+            assert_eq!(s.integrations.chatbox.enabled, on, "{adult}");
+            s.integrations.chatbox.enabled = false;
+            s.save(dir.path()).unwrap();
+            assert!(!Settings::load(dir.path()).integrations.chatbox.enabled, "turned off later stays off");
+        }
     }
 
     #[test]

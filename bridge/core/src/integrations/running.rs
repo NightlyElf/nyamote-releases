@@ -243,7 +243,7 @@ impl Running {
     }
 
     fn speech_start(&mut self, s: SpeechSettings) {
-        if !cfg!(windows) {
+        if !crate::speech::CAN_LISTEN {
             self.speech_state(SpeechState::Unsupported);
             return;
         }
@@ -275,7 +275,7 @@ impl Running {
     }
 
     fn size_start(&mut self, w: SizeWant) {
-        if !cfg!(windows) {
+        if !crate::speech::CAN_LISTEN {
             let _ = self.speech_tx.send(SpeechEvent::SizeState(SpeechState::Unsupported));
             return;
         }
@@ -301,7 +301,7 @@ impl Running {
 
     /// The wearer pressed Download.
     pub fn speech_download(&mut self, lang: Lang) {
-        let Some(dir) = self.speech_dir.clone().filter(|_| cfg!(windows)) else { return };
+        let Some(dir) = self.speech_dir.clone().filter(|_| crate::speech::CAN_LISTEN) else { return };
         if self.download.as_ref().is_some_and(|d| !d.handle.is_finished()) {
             return;
         }

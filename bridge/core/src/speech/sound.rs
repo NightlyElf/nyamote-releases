@@ -1,4 +1,4 @@
-//! Sound from one source, as the recogniser takes it. Windows only.
+//! Sound from one source, as the recogniser takes it, on Windows. For Linux see `sound_linux.rs`.
 
 use std::collections::VecDeque;
 
@@ -18,6 +18,11 @@ pub enum Source {
     /// Everything this program plays, by its process id.
     Game(u32),
     Mic,
+}
+
+/// Once for each listening thread.
+pub fn init() {
+    let _ = wasapi::initialize_mta();
 }
 
 pub struct Sound {

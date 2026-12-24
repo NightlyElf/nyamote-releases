@@ -19,6 +19,7 @@ use serde::Serialize;
 use crate::integrations::xsoverlay::Topic;
 
 mod apps;
+mod body;
 mod counters;
 mod height;
 mod integ;
@@ -32,6 +33,7 @@ pub use record::{RecordPhase, RecordView};
 pub use counters::CounterLive;
 pub use height::HeightLive;
 pub(crate) use counters::Strokes;
+pub use body::BodyLive;
 pub use sps::SpsLive;
 pub use integ::LiveIntegrations;
 pub use preg::{PregCmd, PregView};
@@ -282,6 +284,7 @@ pub struct Engine {
     fertile_sent: Option<(String, bool)>,
     preg: preg::Preg,
     sps: sps::Sps,
+    found: body::Found,
     size: height::Size,
     status: Status,
 }
@@ -311,6 +314,7 @@ impl Engine {
             fertile_sent: None,
             preg: preg::Preg::default(),
             sps: sps::Sps::default(),
+            found: body::Found::default(),
             size: height::Size::default(),
             status: Status { sharing: true, safe_mode, ..Status::default() },
         }
@@ -325,6 +329,7 @@ impl Engine {
         s.integrations.counters = self.counters_live();
         s.integrations.preg = self.preg_view();
         s.integrations.speech = self.speech_view();
+        s.integrations.body = self.body_view();
         s.integrations.sps = self.sps.live.clone();
         s.integrations.height = self.height_view();
         s.safety = (1..=self.safety_count())
@@ -914,7 +919,7 @@ mod tests {
     use super::*;
     use nyamote_protocol::{Access, ParamKind};
 
-    const AV: &str = "avtr_3e1f0c2a-7b31-4d6e-9a0b-1234567890ab";
+    pub(super) const AV: &str = "avtr_3e1f0c2a-7b31-4d6e-9a0b-1234567890ab";
     const AV2: &str = "avtr_9b0c1d2e-3f40-4a5b-8c6d-7e8f90a1b2c3";
 
     pub(super) fn desc_with(params: &[(&str, ParamKind)]) -> AvatarDesc {

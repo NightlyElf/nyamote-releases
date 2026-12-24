@@ -19,6 +19,7 @@ pub mod runtime;
 pub mod secret;
 pub mod settings;
 pub mod speech;
+pub mod species;
 pub mod spstats;
 pub mod vrchat;
 pub mod vrclog;

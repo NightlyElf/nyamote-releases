@@ -33,7 +33,7 @@ pub enum Guess {
 }
 
 /// Less than this is not in.
-const IN: f32 = 0.02;
+pub const IN: f32 = 0.02;
 /// Everything starts over after this long without contact.
 const SESSION_GAP: i64 = 120_000;
 /// Two in a row are at least this far apart.
@@ -161,6 +161,17 @@ impl Finish {
     /// Someone is in, or was until `ms` ago.
     pub fn near(&self, ms: i64, now: i64) -> bool {
         self.last_in.is_some_and(|t| now - t <= ms)
+    }
+
+    /// The wearer said so themself. True when it counts, false when this one was counted already.
+    pub fn said(&mut self, now: i64) -> bool {
+        self.held_counted = true;
+        self.count(now)
+    }
+
+    /// What it just noticed went unused, so the next sign still counts.
+    pub fn unused(&mut self) {
+        self.counted_at = None;
     }
 
     /// Once per finish, however many ways it was noticed. The next one needs its own run-up.

@@ -58,10 +58,24 @@ const pregBook = (() => {
     return rows;
   }
 
+  /** What both parents are: each baby takes after one of them. */
+  function looks(n) {
+    const kin = status?.integrations?.preg?.kin;
+    if (!kin) return [];
+    const pick = (title, value, none, key) => {
+      const select = el('select', { 'aria-label': title, onchange: () => preg({ do: 'kin', own: kin.own, other: kin.other, [key]: select.value || null }) },
+        ...(none ? [el('option', { value: '' }, none)] : []), ...Object.entries(SPECIES).map(([k, [name]]) => el('option', { value: k }, name)));
+      select.value = value ?? '';
+      return el('div', { class: 'row flat' }, el('span', {}, title), select);
+    };
+    return [el('div', { class: 'sub-h' }, 'Species'), pick('You', kin.own, kin.own ? '' : 'Not picked', 'own'), pick('The other parent', kin.other, 'Like you', 'other'),
+      el('p', { class: 'hint' }, n.eggs ? 'Each egg looks like one of you.' : 'Each baby takes after one of you.')];
+  }
+
   function parent(n) {
     const hint = n.people.length ? 'The names of who was in the instance are saved on this PC only. They are erased when you pick one or say you don\'t know.' : '';
     return section('Other parent', ...picker({ name: n.partner, people: n.people, guessed: n.guessed },
-      (name) => preg({ do: 'partner', name }), () => preg({ do: 'forget' })), hint && el('p', { class: 'hint' }, hint));
+      (name) => preg({ do: 'partner', name }), () => preg({ do: 'forget' })), hint && el('p', { class: 'hint' }, hint), ...looks(n));
   }
 
   // --- kicks ------------------------------------------------------------------
@@ -341,8 +355,6 @@ const pregBook = (() => {
       el('div', { class: a.at ? 'got' : '' }, el('b', {}, a.name), el('span', { class: 'hint' }, a.how), el('span', { class: 'hint' }, a.at ? date(a.at) : 'Not yet')))))];
   };
 
-  const image = (src) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
-
   /** A picture to share. It never has a name on it. */
   async function drawCard() {
     const p = status?.integrations?.pregnancy ?? status?.integrations?.preg?.kept, n = book?.now;
@@ -355,12 +367,13 @@ const pregBook = (() => {
     g.fillRect(0, 0, W, H);
     const last = n?.scans.at(-1);
     const pic = p.eggs ? drawScan(last?.eggs ? last : { at: n?.began ?? 1, week10: Math.max(60, p.week10 ?? 0), eggs: true, babies: Array.from({ length: Math.max(1, Math.min(40, p.children)) }, (_, i) => ({ pose: i % 4 })) })
-      : await image(`womb/anime/${pregPage.pick('growing', { week, count: Math.max(1, p.children) })[0]}.webp`);
+      : null;
     g.save();
     g.beginPath();
     g.roundRect(50, 90, 600, 450, 28);
     g.clip();
-    g.drawImage(pic, 50, 90, 600, 450);
+    if (pic) g.drawImage(pic, 50, 90, 600, 450);
+    else await pregPage.paint(g, { week, count: Math.max(1, p.children), kin: p.kin }, [50, 90, 600, 450]);
     g.restore();
     const text = (t, y, font, color) => { g.font = `${font} "Segoe UI", system-ui, sans-serif`; g.fillStyle = color; g.fillText(t, 700, y, 450); };
     text(`Week ${Math.floor(week)}`, 185, '700 84px', '#ffffff');

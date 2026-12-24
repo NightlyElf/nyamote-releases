@@ -50,9 +50,11 @@ pub struct Sum {
     /// How often the wearer finished, with their own plug, and how much that was in ml. See [`amount`].
     pub came: u32,
     pub ml: f64,
+    /// Eggs that came with it.
+    pub eggs: u64,
 }
 
-/// How much the wearer comes each time, in ml: a fantasy amount, 125 ml at an eye height of 1.6 m. It grows
+/// How much a humanoid comes each time, in ml: a fantasy amount, 125 ml at an eye height of 1.6 m. It grows
 /// like a body does: twice as tall is eight times as much.
 pub fn amount(meters: Option<f32>) -> f64 {
     let m = meters.filter(|m| m.is_finite() && *m > 0.0).unwrap_or(1.6);
@@ -70,6 +72,7 @@ impl Sum {
         self.partners += o.partners;
         self.came += o.came;
         self.ml += o.ml;
+        self.eggs += o.eggs;
     }
 
     fn contact(&mut self, depth: f32, dt: u64) {
@@ -123,7 +126,7 @@ impl Session {
     }
 
     fn worth_keeping(&self) -> bool {
-        self.sum.thrusts >= KEEP_THRUSTS || self.sum.ms >= KEEP_MS || self.sum.partners > 0
+        self.sum.thrusts >= KEEP_THRUSTS || self.sum.ms >= KEEP_MS || self.sum.partners > 0 || self.sum.came > 0
     }
 }
 

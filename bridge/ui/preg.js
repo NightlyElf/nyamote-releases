@@ -10,7 +10,8 @@ const pregPage = (() => {
   const CUT = { out: [[47.6,7.8], [39.6,9.1], [29.9,13], [24.3,19.1], [21.8,26.8], [22.4,35.5], [25.6,44.3], [31.7,52.7], [39,59.7], [46.6,64.7], [49.5,67.2], [49.9,67.7], [50.9,66.3], [57,62.4], [64.1,56.3], [71,48.7], [75.8,39.9], [77.8,31.1], [76.8,22.8], [72.6,15.8], [64.9,10.8], [54.3,8.2], [49.7,7.8]], mid: 49.8, deep: 24, tilt: 0.42, steep: 0.4 };
   const NEST = { out: [[20, 61], [23, 48], [31, 38], [40, 32], [49, 30], [58, 32], [67, 38], [75, 48], [78, 61], [76.6, 64.6], [72.5, 67.8], [66, 70.3], [58, 71.9], [49, 72.5], [40, 71.9], [32, 70.3], [25.5, 67.8], [21.4, 64.6]], mid: 49, deep: 26, tilt: 0.36, steep: 0.5 };
   const MOST = 40;
-  const WIDE = 0.83;
+  const WIDE = 0.83, LONG = 1.4;
+  const BED = { out: [[13, 66], [14, 40], [24, 22], [50, 14], [76, 22], [86, 40], [87, 66], [82, 73], [69, 78.5], [50, 80.5], [31, 78.5], [18, 73]], mid: 50, deep: 20, tilt: 0.4, steep: 0.3, flat: 66 };
   const thick = (week) => 1 + Math.min(1, week / 20) * 2;
   const top = (b) => Math.min(...b.out.map((p) => p[1]));
   const tall = (b) => Math.max(...b.out.map((p) => p[1])) - top(b);
@@ -62,7 +63,7 @@ const pregPage = (() => {
           }
           const far = (z / b.deep + 1) / 2, sh = size * (1.08 - 0.16 * far), sy = y - z * b.tilt;
           if (sy - sh / 2 < roof) continue;
-          const s = { x: px, y: sy, h: sh, turn: ((i * 5 + 3) % 9) * 5.5 - 22, flip: i % 2 === 1, far };
+          const s = { i, x: px, y: sy, h: sh, turn: ((i * 5 + 3) % 9) * 5.5 - 22, flip: i % 2 === 1, far };
           places.push([y - out * 0.12 + ((r * 7 + Math.round(px) * 3 + i * 5 + 90) % 11) * 0.12, { x, y, z, h: size, s }]);
         }
       }
@@ -93,36 +94,132 @@ const pregPage = (() => {
   }
   const eggSpots = (count, week, b) =>
     fit(count, count > 12 ? { ...b, deep: b.deep * 0.5 } : b, tall(b) * 0.44, week < 12 ? 0.22 + week * 0.019 : 0.45 + 0.55 * Math.min(1, (week - 12) / 28));
+  function on(s, x, y, k = 1) {
+    const a = (s.turn * Math.PI) / 180, u = (x - s.x) / 0.75, v = y - s.y;
+    return ((u * Math.cos(a) + v * Math.sin(a)) / (s.h * LONG * 0.5 * k)) ** 2 + ((v * Math.cos(a) - u * Math.sin(a)) / (s.h * 0.5 * k)) ** 2 < 1;
+  }
+  function points(s, dots) {
+    const a = (s.turn * Math.PI) / 180;
+    return dots.map(([u, v]) => [s.x + (u * LONG * Math.cos(a) - v * Math.sin(a)) * s.h * 0.75, s.y + (u * LONG * Math.sin(a) + v * Math.cos(a)) * s.h]);
+  }
+  const RIM = Array.from({ length: 24 }, (_, i) => [Math.cos((i * Math.PI) / 12) * 0.5, Math.sin((i * Math.PI) / 12) * 0.5]);
+  function lay(n, h, b, roof) {
+    const edges = Array.from({ length: 201 }, (_, i) => edge(b, i / 2)), at = (x) => edges[Math.round(x * 2)] ?? null;
+    const wide = Math.max(...b.out.map((p) => p[0])) - b.mid, all = [];
+    const free = (dots) => dots.filter(([x, y]) => !all.some((o) => on(o, x, y))).length / dots.length;
+    for (let i = 0; i < n; i++) {
+      const size = h * (0.76 + ((i * 4 + 8) % 9) * 0.04), tilt = (((i * 5 + 3) % 9) - 4) * 3.5, flip = i % 2 === 1;
+      const face = DOTS.filter(([u]) => (flip ? u > 0.12 : u < -0.12));
+      let best = -Infinity, next = null;
+      for (let far = 0; far <= (all.length ? 1 : 0); far += 0.125) {
+        const s = { i, x: 0, y: 0, h: size * (1.04 - 0.24 * far), turn: 0, flip, far };
+        for (s.x = b.mid - wide; s.x <= b.mid + wide; s.x += 1) {
+          const l = at(s.x - 6), r = at(s.x + 6);
+          if (!l || !r) continue;
+          s.turn = Math.max(-40, Math.min(40, ((Math.atan2(r[1] - l[1], 16) * 180) / Math.PI) * (1 - 0.5 * far) + tilt));
+          s.y = 0;
+          let low = Infinity, high = -Infinity;
+          for (const [x, y] of points(s, RIM)) {
+            const w = at(x);
+            [low, high] = w ? [Math.min(low, w[1] - y), Math.max(high, w[0] - y)] : [-Infinity, Infinity];
+            if (!w) break;
+          }
+          s.y = low - far * (b.flat ? (r[1] + l[1] - 2 * b.flat) * 0.9 : tall(b) * 0.55);
+          if (s.y < high || s.y - s.h / 2 < roof) continue;
+          if (far && !b.flat && !all.some((o) => points(s, [[-0.2, 0.4], [0.2, 0.4]]).every(([x, y]) => on(o, x, y, 1.05)))) continue;
+          const side = Math.abs(Math.abs(s.x - b.mid) - 7) * 0.3;
+          if (s.y + 14 - side <= best) continue;
+          const shows = free(points(s, DOTS));
+          if (free(points(s, face)) < 0.86 || shows < 0.5) continue;
+          const good = s.y + shows * 14 - side;
+          if (good > best) [best, next] = [good, { ...s }];
+        }
+      }
+      if (!next) return null;
+      all.push(next);
+    }
+    return all.reverse();
+  }
+  const biggest = new Map();
+  function rest(count, b, most, grown = 1) {
+    const n = Math.min(count, 8), roof = top(b) + tall(b) * 0.06;
+    const key = `${n} ${b.mid} ${most}`;
+    let full = biggest.get(key) ?? most;
+    while (full > 1 && !lay(n, full, b, roof)) full *= 0.96;
+    biggest.set(key, full);
+    for (let h = full * grown; h > 0.5; h *= 0.97) {
+      const all = lay(n, h, b, roof);
+      if (all) return all;
+    }
+    return [];
+  }
+  const babySpots = (count, week, b) => rest(count, b, tall(b) * 0.5, 0.2 + 0.8 * Math.min(1, Math.max(0, week - 8) / 32) ** 0.9);
+  const bedSpots = (count) => rest(count, BED, 34);
   const nestSpots = (count) => fit(count, NEST, 26);
-  const shade = (s) => `brightness(${(1.04 - 0.4 * s.far).toFixed(2)}) drop-shadow(0 0 3px rgb(0 40 10 / 0.55))`;
+  const shade = (s, baby) => `brightness(${(1.04 - (baby ? 0.18 : 0.4) * s.far).toFixed(2)}) drop-shadow(0 ${baby ? '3px 4px rgb(60 0 20' : '0 3px rgb(0 40 10'} / 0.55))`;
+  const EGGS = ['reptile', 'dragon', 'avian', 'aquatic', 'insectoid', 'robot', 'alien', 'demon', 'slime'];
+  function face(i, kin, egg) {
+    const of = (j) => kin?.[j % kin.length] ?? 'humanoid', k = of(i);
+    const same = Array.from({ length: i }, (_, j) => of(j)).filter((x) => x === k).length;
+    return egg ? (EGGS.includes(k) ? `egg-${k}` : 'egg') : `baby-${k}-${same % 2 ? 'b' : 'a'}`;
+  }
   const sprite = (name, x, y, h, more = '') => el('img', { class: 'egg', src: `womb/anime/${name}.webp`, alt: '',
     style: `left: ${x}%; top: ${y}%; height: ${h}%; transform: translate(-50%, -50%) ${more}` });
 
   /** The picture for `scene` (growing, waiting, born, nest or empty), and how many it shows. The same as in PregArt.svelte. */
   function pick(scene, { week = 0, count = 1, eggs = false }) {
     if (scene === 'nest' || (scene === 'born' && eggs)) return ['nest', count, `${count === 1 ? 'An egg' : `${count} eggs`} in a nest`];
-    if (scene === 'born') return count > 1 ? ['born-twins', 2, 'Sleeping newborns'] : ['born', 1, 'A sleeping newborn'];
+    if (scene === 'born') return ['bed', count, count > 1 ? 'Sleeping newborns' : 'A sleeping newborn'];
     if (scene === 'waiting') return ['waiting', count, 'An egg cell with sperm cells around it'];
     if (scene === 'empty') return ['empty', count, 'An empty womb'];
     if (eggs) return [`goo-${week < 10 ? 1 : 2}`, count, `Week ${Math.floor(week)}: ${week < 12 ? 'small green embryos' : 'slimy eggs in the womb'}`];
     if (week < 8) return ['week-04', count, `Week ${Math.floor(week)}: a fertilized egg cell`];
-    if (count > 1 && week >= 24) return ['twins', 2, `Week ${Math.floor(week)}: the babies in the womb`];
-    const w = [40, 32, 24, 16, 8].find((x) => week >= x);
-    return [`week-${String(w).padStart(2, '0')}`, 1, `Week ${Math.floor(week)}: ${count > 1 ? 'the babies' : 'the baby'} in the womb`];
+    return ['empty', count, `Week ${Math.floor(week)}: ${count > 1 ? 'the babies' : 'the baby'} lying in the womb`];
   }
 
   /** The wearer's colour for the womb, or null for its own. */
   const color = () => /^#[0-9a-f]{6}$/i.exec(integ?.adult.pregnancy.womb_color ?? '')?.[0] ?? null;
 
+  /** Where the eggs or babies of a picture lie. */
+  function lie(scene, name, count, week, area) {
+    if (name === 'nest') return { spots: nestSpots(count || 1), babies: false };
+    if (name === 'bed') return { spots: bedSpots(count || 1), babies: true };
+    if (name.startsWith('goo')) return { spots: eggSpots(count || 3, week, area), babies: false };
+    return { spots: scene === 'growing' && week >= 8 ? babySpots(count || 1, week, area) : [], babies: true };
+  }
+
+  /** The babies in the womb on a canvas, in the anime style. */
+  async function paint(g, { week, count = 1, kin }, [x, y, w, h]) {
+    const image = (n) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = `womb/anime/${n}.webp`; });
+    const [name] = pick('growing', { week, count }), { spots } = lie('growing', name, count, week, WOMB);
+    const [back, ...babies] = await Promise.all([image(name), ...spots.map((s) => image(face(s.i, kin, false)))]);
+    g.drawImage(back, x, y, w, h);
+    g.save();
+    g.beginPath();
+    WOMB.out.forEach(([px, py]) => g.lineTo(x + px * w / 100, y + py * h / 100));
+    g.clip();
+    spots.forEach((s, k) => {
+      const tall = s.h * h / 100, wide = tall * babies[k].width / babies[k].height;
+      g.save();
+      g.translate(x + s.x * w / 100, y + s.y * h / 100);
+      g.rotate(s.turn * Math.PI / 180);
+      g.scale(s.flip ? -1 : 1, 1);
+      g.filter = shade(s, true);
+      g.drawImage(babies[k], -wide / 2, -tall / 2, wide, tall);
+      g.restore();
+    });
+    g.restore();
+  }
+
   function art(scene, o = {}) {
     const [name, shown, alt] = pick(scene, o), count = o.count ?? 1, move = o.movement ?? 0;
     // Birth and the nest look the same in both styles.
-    const cut = integ?.adult.pregnancy.cutaway && !/^(born|nest)/.test(name);
+    const cut = integ?.adult.pregnancy.cutaway && !/^(bed|nest)/.test(name);
     const area = cut ? CUT : WOMB, week = o.week ?? 0, goo = name.startsWith('goo') ? thick(week) : 0;
-    const spots = name === 'nest' ? nestSpots(count || 1) : goo ? eggSpots(count || 3, week, area) : [];
+    const { spots, babies } = lie(scene, name, count, week, area);
     const layer = (file, style) => el('img', { class: 'layer', src: `womb/${cut ? 'cut' : 'anime'}/${file}.webp`, alt: '', style });
-    const eggs = spots.map((s) => sprite(goo && week < 12 ? 'embryo' : 'egg', s.x, s.y, s.h, `rotate(${s.turn}deg) scaleX(${s.flip ? -1 : 1}); filter: ${shade(s)}`));
-    const tint = !/^(born|nest)/.test(name) && color();
+    const eggs = spots.map((s) => sprite(goo && week < 12 ? 'embryo' : face(s.i, o.kin, !babies), s.x, s.y, s.h, `rotate(${s.turn}deg) scaleX(${s.flip ? -1 : 1}); filter: ${shade(s, babies)}`));
+    const tint = !/^(bed|nest)/.test(name) && color();
     const at = `top: ${level(count || 3, week, area)}%`;
     return el('div', { class: `preg-art${move === 4 ? ' squeeze' : move ? ' thump' : ''}` },
       el('img', { src: `womb/${cut ? 'cut' : 'anime'}/${name}.webp`, alt, width: '800', height: '600' }),
@@ -130,11 +227,11 @@ const pregPage = (() => {
       // The wearer's own colour for the womb; the mask leaves out babies, cells and goo.
       tint && el('div', { class: 'tint', style: `background: ${tint}; mask-image: url(womb/${cut ? 'cut' : 'anime'}/tint/${goo > 1 ? 'goo-2' : name}.webp)` }),
       // The liquid and the eggs are behind the womb: only its hollow shows them, and the goo on the walls is in front.
-      ...(goo && eggs.length ? [el('div', { class: 'hollow', style: `clip-path: polygon(${area.out.map(([x, y]) => `${x}% ${y}%`).join()})` },
-        layer('liquid-back', at), ...eggs, layer('liquid', at))] : eggs),
+      ...(scene === 'growing' && eggs.length ? [el('div', { class: 'hollow', style: `clip-path: polygon(${area.out.map(([x, y]) => `${x}% ${y}%`).join()})` },
+        goo > 0 && layer('liquid-back', at), ...eggs, goo > 0 && layer('liquid', at))] : eggs),
       goo > 2 && layer('drip', `opacity: ${goo - 2}`),
       name === 'nest' && el('img', { class: 'rim', src: 'womb/anime/nest.webp', alt: '' }),
-      count > 0 && (count !== shown || count > MOST && spots.length) && !o.sample && el('span', { class: 'preg-n' }, `×${count}`));
+      count > 0 && (count !== shown || spots.length > 0 && count > spots.length) && !o.sample && el('span', { class: 'preg-n' }, `×${count}`));
   }
 
   // --- words ----------------------------------------------------------------
@@ -219,8 +316,8 @@ const pregPage = (() => {
 
     const last = v.past?.[0]?.babies ?? 1;
     const scene = view === 'pregnant' ? 'growing' : view;
-    const o = view === 'pregnant' ? { week: Math.floor(week), count: p.children, eggs: !!p.eggs, movement: p.paused ? 0 : p.movement ?? 0 }
-      : view === 'born' ? { count: last, eggs: !!p.eggs } : view === 'nest' ? { count: p.clutch } : {};
+    const o = view === 'pregnant' ? { week: Math.floor(week), count: p.children, eggs: !!p.eggs, kin: p.kin, movement: p.paused ? 0 : p.movement ?? 0 }
+      : view === 'born' ? { count: last, eggs: !!p.eggs, kin: p.kin } : view === 'nest' ? { count: p.clutch, kin: p.kin } : {};
     const cutaway = !!integ.adult.pregnancy.cutaway;
     $('preg-anime').checked = !cutaway;
     $('preg-real').checked = !!integ.adult.real_amounts;
@@ -251,11 +348,12 @@ const pregPage = (() => {
     // How far it has come, one picture for each stage.
     const eggs = !!(p?.pregnant ? p.eggs : integ.adult.pregnancy.plan?.eggs);
     const at = view === 'pregnant' ? STAGES.filter((w) => week >= w).pop() ?? 0 : -1;
-    const sk = JSON.stringify([eggs, at, cutaway, color(), eggs && p?.children]);
+    const kin = p?.kin ?? (live.body?.species ? [live.body.species] : undefined);
+    const sk = JSON.stringify([eggs, at, cutaway, color(), p?.children, kin]);
     if (sk !== stagesKey) {
       stagesKey = sk;
       $('preg-stages').replaceChildren(...STAGES.map((w) => el('div', { class: `stage${w === at ? ' on' : ''}${at >= 0 && w > at ? ' later' : ''}` },
-        art('growing', { week: w, eggs, count: eggs ? p?.children || 3 : 1, sample: true }), el('b', {}, `Week ${w}`), el('span', { class: 'hint' }, w === at ? 'Now' : third(w)))));
+        art('growing', { week: w, eggs, kin, count: p?.children || (eggs ? 3 : 1), sample: true }), el('b', {}, `Week ${w}`), el('span', { class: 'hint' }, w === at ? 'Now' : third(w)))));
     }
 
     const sums = JSON.stringify([v.births, v.babies, v.eggs]);
@@ -269,5 +367,5 @@ const pregPage = (() => {
 
   // The times left go on between status updates.
   setInterval(() => { if (!$('tab-preg').hidden) render(); }, 5000);
-  return { render, art, pick, volume, real, long, weekOf, third, toGo };
+  return { render, art, paint, volume, real, long, weekOf, third, toGo };
 })();

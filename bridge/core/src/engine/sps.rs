@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use nyamote_protocol::bridge::{BridgeMsg, SpsNow, SpsRecords, SpsStats, SpsSum, SpsZone};
 use nyamote_protocol::value::{ParamKind, Value};
+use rand::Rng;
 use serde::Serialize;
 
 use super::{Action, Engine, OscOut};
@@ -12,6 +13,7 @@ use crate::depth::{self, Zone, ZoneKind};
 use crate::integrations::xsoverlay::Topic;
 use crate::finish::Finish;
 use crate::pregnancy::Plan;
+use crate::species::{balls_factor, Body, EGGS};
 use crate::spstats::{amount, Book, Reading, Records, Sum, Tracker, View};
 
 /// The window hears about a change at most this often, the server a little less.
@@ -46,6 +48,13 @@ pub struct SpsLive {
     pub rev: u32,
 }
 
+/// What the wearer comes now: ml, and whether eggs come with it.
+#[derive(Debug, Clone, Copy)]
+struct Shot {
+    ml: f64,
+    eggs: bool,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Sps {
     book: Book,
@@ -62,6 +71,20 @@ pub(super) struct Sps {
     /// The chatbox line VRChat shows now; empty for none.
     chat: String,
     chat_at: i64,
+}
+
+impl Sps {
+    /// The wearer finished, in the session going on. False without one.
+    fn came(&mut self, shot: Shot) -> bool {
+        let Some(n) = &mut self.book.now else { return false };
+        n.sum.came += 1;
+        n.sum.ml += shot.ml;
+        if shot.eggs {
+            n.sum.eggs += u64::from(rand::thread_rng().gen_range(EGGS));
+        }
+        self.live.rev += 1;
+        true
+    }
 }
 
 /// Contact that makes someone a partner.
@@ -134,6 +157,14 @@ impl Engine {
             s.tracker.forget_zones();
         }
         s.shown_at = 0;
+        self.refresh_body();
+    }
+
+    /// By their height, species and balls.
+    fn shot(&self) -> Shot {
+        let body = self.body();
+        let species = body.map(Body::kind).unwrap_or_default();
+        Shot { ml: amount(self.tall()) * species.factor() * balls_factor(self.balls()), eggs: body.is_some_and(Body::lays) }
     }
 
     /// Called every ~50 ms. True when the window has something new to show.
@@ -152,9 +183,10 @@ impl Engine {
         };
         self.count_depth(depths.iter().flatten().copied().fold(0.0, f32::max), Instant::now());
         self.preg_watch(&mut out, &zones, &depths, now);
-        self.speech_watch(&mut out, now);
+        self.speech_watch(&mut out, &zones, &depths, now);
         self.size_watch(&mut out);
         self.count_news(&mut out);
+        let body = due && self.body_changed();
         if !cfg.enabled {
             self.sps.zones = zones;
             if due {
@@ -167,14 +199,14 @@ impl Engine {
             self.sps_chat(&mut out, now, line);
             self.sps_send(&mut out, now, None);
             let quiet = SpsLive { rev: self.sps.live.rev, ..SpsLive::default() };
-            let new = self.sps.live != quiet;
+            let new = self.sps.live != quiet || body;
             self.sps.live = quiet;
             return (out, new);
         }
         let readings: Vec<Reading> =
             zones.iter().zip(depths).map(|(z, depth)| Reading { kind: z.kind, name: &z.name, depth }).collect();
         let plug = readings.iter().filter(|r| r.kind == ZoneKind::Plug).flat_map(|r| r.depth).fold(0.0, f32::max);
-        let shot = if cfg.cock { amount(self.tall()) } else { 0.0 };
+        let shot = cfg.cock.then(|| self.shot());
         let rhythm = cfg.rhythm && self.status.experiment;
         let s = &mut self.sps;
         s.tracker.rhythm = rhythm;
@@ -183,12 +215,8 @@ impl Engine {
         s.tracker.partner_ms = cfg.partners.then(|| partner_ms(cfg.partner_s));
         let closed = s.tracker.step(&mut s.book, now, &readings, idle);
         // Told from how it ends, like someone finishing in the wearer.
-        if cfg.cock && s.finish.step(plug, &Plan::default(), now) {
-            if let Some(n) = &mut s.book.now {
-                n.sum.came += 1;
-                n.sum.ml += shot;
-                s.live.rev += 1;
-            }
+        if let Some(shot) = shot.filter(|_| s.finish.step(plug, &Plan::default(), now)) {
+            s.came(shot);
         }
         s.zones = zones;
         if closed {
@@ -206,6 +234,7 @@ impl Engine {
             return (out, false);
         }
         s.shown_at = now;
+        let s = &mut self.sps;
         let session = s.book.now.as_ref().map(|n| (n.sum.thrusts, (n.length_ms() / 1000) as u64));
         let live = SpsLive {
             zones: s.zones.len(),
@@ -213,10 +242,10 @@ impl Engine {
             depth: percent(s.tracker.depth),
             pace: s.tracker.pace(now),
             session,
-            shot,
+            shot: shot.map_or(0.0, |s| s.ml),
             rev: s.live.rev,
         };
-        let new = s.live != live;
+        let new = s.live != live || body;
         s.live = live;
 
         let stats = (self.sharing && cfg.show.any()).then(|| self.sps_stats(now));
@@ -224,6 +253,24 @@ impl Engine {
         let line = self.chat_now(now, true);
         self.sps_chat(&mut out, now, line);
         (out, new)
+    }
+
+    /// The wearer finishing is counted here.
+    pub(super) fn sps_cock(&self) -> bool {
+        let s = &self.integ.settings.adult.sps;
+        s.enabled && s.cock
+    }
+
+    /// They said that they finished. True when it counted, false when it was already.
+    pub(super) fn sps_said(&mut self, out: &mut Vec<Action>, now: i64) -> bool {
+        if !self.sps_cock() || self.sps.book.now.is_none() || !self.sps.finish.said(now) {
+            return false;
+        }
+        let shot = self.shot();
+        self.sps.came(shot);
+        self.sps.saved_at = now;
+        out.push(Action::SaveSps(Box::new(self.sps.book.clone())));
+        true
     }
 
     /// A session ended: its numbers for XSOverlay, and the records it broke.
@@ -448,6 +495,41 @@ mod tests {
             let sum = r.e.sps_view(r.now).total;
             assert_eq!((sum.came, sum.ml.round()), if cock { (2, 1125.0) } else { (0, 0.0) }, "125 ml, then eight times that");
         }
+    }
+
+    #[test]
+    fn the_species_and_the_balls_change_how_much() {
+        use crate::engine::tests::AV;
+        use crate::species::Species;
+        let mut r = Rig::new(|s| s.cock = true);
+        r.e.on_avatar(desc_with(&[("OGB/Pen/HorseCock/PenOthers", ParamKind::Float), ("Cock/BallSize", ParamKind::Float)]));
+        r.ticks(20);
+        let live = |r: &Rig| r.e.status().integrations.body;
+        let shot = |r: &Rig| r.e.status().integrations.sps.shot.round();
+        let l = live(&r);
+        assert_eq!((shot(&r), l.species, l.eggs), (125.0, Species::Humanoid, false), "only a suggestion so far");
+        assert_eq!(l.suggest, [(Species::Equine, "HorseCock".into())]);
+        assert_eq!(l.balls, Some(("Cock/BallSize".into(), 0)));
+        r.e.on_param("Cock/BallSize", Value::Float(0.5));
+        let pick = |r: &mut Rig, body: Body| {
+            let mut s = r.e.integrations().clone();
+            s.adult.bodies.insert(AV.into(), body);
+            r.e.set_integrations(s);
+            r.ticks(20);
+        };
+        pick(&mut r, Body { species: Some(Species::Equine), ..Body::default() });
+        assert_eq!((shot(&r), live(&r).suggest), (1000.0, vec![]));
+        pick(&mut r, Body { species: Some(Species::Equine), balls: false, ..Body::default() });
+        assert_eq!((shot(&r), live(&r).balls), (500.0, None));
+
+        pick(&mut r, Body { species: Some(Species::Insectoid), ..Body::default() });
+        assert!(live(&r).eggs);
+        r.e.on_param("OGB/Pen/HorseCock/PenOthers", Value::Float(0.8));
+        r.ticks(5);
+        assert!(r.e.sps_said(&mut Vec::new(), r.now));
+        let sum = r.e.sps_view(r.now).total;
+        assert_eq!((sum.came, sum.ml.round()), (1, 200.0));
+        assert!((4..=12).contains(&sum.eggs), "{}", sum.eggs);
     }
 
     #[test]

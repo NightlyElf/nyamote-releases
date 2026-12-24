@@ -157,7 +157,7 @@ pub fn is_adult(name: &str) -> bool {
 }
 
 /// A name split into lower-case words at `_ - / . space`, digits and lower→upper case changes.
-fn words(name: &str) -> Vec<String> {
+pub fn words(name: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut prev: Option<char> = None;

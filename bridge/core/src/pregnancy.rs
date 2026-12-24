@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::diary::{Diary, NoteKind};
 use crate::finish::{Came, Guess};
+use crate::species::Species;
 
 pub const WEEKS: f64 = 40.0;
 const MIN: i64 = 60_000;
@@ -232,6 +233,26 @@ pub enum LaborStart {
 /// The chance in percent for each fertile level.
 pub const CHANCES: [u8; 4] = [2, 12, 30, 60];
 
+/// What the parents are, and so the babies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Kin {
+    /// The wearer. `None`: they never picked one, so what they wear now.
+    pub own: Option<Species>,
+    /// The other parent. `None`: nobody said.
+    pub other: Option<Species>,
+    /// One bit for each baby: it takes after the other parent.
+    takes: u8,
+}
+
+impl Kin {
+    /// What each of `n` babies is.
+    pub fn of(&self, n: u8, worn: Species) -> Vec<Species> {
+        let own = self.own.unwrap_or(worn);
+        (0..n).map(|i| self.other.filter(|_| self.takes >> (i % 8) & 1 == 1).unwrap_or(own)).collect()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Pregnancy {
     /// When it would have begun had it never been paused or sped up.
@@ -249,6 +270,8 @@ pub struct Pregnancy {
     pub labor: Option<Labor>,
     #[serde(default)]
     pub partner: Option<String>,
+    #[serde(default)]
+    pub kin: Kin,
     /// Nyamote filled the other parent in; the wearer didn't confirm it yet.
     #[serde(default)]
     pub guessed: bool,
@@ -422,6 +445,8 @@ pub struct Clutch {
     pub eggs: u8,
     pub laid: i64,
     pub hatch: i64,
+    #[serde(default)]
+    pub kin: Kin,
 }
 
 /// A pregnancy that ended in a birth.
@@ -435,6 +460,8 @@ pub struct Past {
     pub eggs: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub partner: Option<String>,
+    #[serde(default)]
+    pub kin: Kin,
     /// The other parent is Nyamote's guess, never confirmed.
     #[serde(default)]
     pub guessed: bool,
@@ -752,6 +779,7 @@ impl Slot {
             people: Vec::new(),
             times: 0,
             diary: Diary::new(babies, rng),
+            kin: Kin { takes: rng.gen(), ..Kin::default() },
         };
         if week > 0.0 {
             p.set_week(week.min(WEEKS), now);
@@ -876,13 +904,14 @@ impl Slot {
             // Once one is picked, the others have no reason to be here.
             people: if p.partner.is_some() { Vec::new() } else { p.people },
             partner: p.partner,
+            kin: p.kin,
             guessed: p.guessed,
             diary: p.diary,
         });
         let extra = self.past.len().saturating_sub(MAX_PAST);
         self.past.drain(..extra);
         if p.eggs {
-            self.clutches.push(Clutch { eggs: p.babies, laid: now, hatch: now + i64::from(plan.hatch_h.max(1)) * HOUR });
+            self.clutches.push(Clutch { eggs: p.babies, laid: now, hatch: now + i64::from(plan.hatch_h.max(1)) * HOUR, kin: p.kin });
         }
         Some(Happened::Born { babies: p.babies, eggs: p.eggs })
     }

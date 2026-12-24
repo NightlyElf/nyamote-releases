@@ -348,7 +348,13 @@ pub struct Pregnancy {
     /// The other parent, when the wearer typed one and shows it. At most [`MAX_PARTNER`] characters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub partner: Option<String>,
+    /// What the babies are, one by one; while nobody is pregnant, the newborns or the eggs keeping warm. Empty: humanoid.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kin: Vec<crate::species::Species>,
 }
+
+/// As many of them as are ever drawn.
+pub const MAX_KIN: usize = 40;
 
 /// The longest name of the other parent, in characters.
 pub const MAX_PARTNER: usize = 32;

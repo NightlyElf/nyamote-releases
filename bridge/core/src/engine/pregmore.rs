@@ -213,8 +213,23 @@ impl Engine {
                 out.push(Action::Ui(UiEvent::Came));
                 self.push_apps(out);
             }
-            Came::Param => {}
+            // Nothing came of it, so the wearer's voice still can.
+            Came::Param => self.preg.finish_out.unused(),
         }
+    }
+
+    /// They said that they finished in someone. True when it counted, false when it was already.
+    pub(super) fn sire_said(&mut self, out: &mut Vec<Action>, now: i64) -> bool {
+        if !self.sires() {
+            return false;
+        }
+        let new = self.preg.finish_out.said(now);
+        // Saying it answers the question too.
+        if !new && self.preg.more.asked.is_none() {
+            return false;
+        }
+        self.sired(out);
+        true
     }
 
     pub(super) fn sired(&mut self, out: &mut Vec<Action>) {
@@ -480,6 +495,11 @@ impl Engine {
                                 }
                             }
                         }
+                    }
+                }
+                PregCmd::Kin { own, other } => {
+                    if let Some(p) = book.slots.get_mut(&key).and_then(|s| s.now.as_mut()) {
+                        (p.kin.own, p.kin.other) = (*own, *other);
                     }
                 }
                 PregCmd::Forget { born, id } => {

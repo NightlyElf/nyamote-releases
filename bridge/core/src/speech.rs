@@ -1,6 +1,7 @@
 //! The speech test: while someone is in, a small speech recogniser on this PC listens to VRChat's sound for
-//! phrases like "I'm cumming". For now it only shows what it would have counted. The sound is never kept
-//! or sent, and neither is what else was said: only the wearer's own phrase, and when.
+//! phrases like "I'm cumming". It only shows what it would have counted, except for the wearer's own voice
+//! while their plug is in someone, when they switched that on. The sound is never kept or sent, and neither
+//! is what else was said: only the wearer's own phrase, and when.
 
 use serde::{Deserialize, Serialize};
 
@@ -47,9 +48,37 @@ pub struct SpeechSettings {
     pub second: Option<Lang>,
     /// Listen to the wearer's own microphone too.
     pub mic: bool,
+    /// Listen while the wearer's plug is in someone too. Its own switch: the question asked before 0.14 only named sockets.
+    pub plug: bool,
+    /// The wearer's own voice counts then: in the SPS stats, and for the partner's pregnancy.
+    pub counts: bool,
     /// Phrases that count, and ones that only say it is close. Empty: the usual ones of the language.
     pub count: Vec<String>,
     pub close: Vec<String>,
+}
+
+impl SpeechSettings {
+    /// The wearer's voice counts: only from their microphone, and only for their plug.
+    pub fn mine_counts(&self) -> bool {
+        self.mic && self.plug && self.counts
+    }
+}
+
+/// Why it doesn't listen now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Quiet {
+    /// No contact right now.
+    #[default]
+    NoContact,
+    /// No avatar yet: VRChat is closed or the avatar loads.
+    NoAvatar,
+    /// This avatar has nothing it could listen for.
+    NoZones,
+    /// Contact, but only in sockets that don't count.
+    OtherSocket,
+    /// The wearer's plug is in, and they didn't switch that on.
+    PlugOff,
 }
 
 /// What the listener does now.
@@ -92,6 +121,19 @@ pub enum SpeechEvent {
     Size { way: size::Way, mine: bool, loud: u8 },
 }
 
+/// What came of a phrase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    /// It changed the wearer's numbers.
+    Counted,
+    /// This time was counted already.
+    Already,
+    /// Only a test: it would have counted.
+    Would,
+    No,
+}
+
 /// A phrase that was heard, as the window shows it. Kept until the bridge closes.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Heard {
@@ -100,14 +142,15 @@ pub struct Heard {
     pub kind: Kind,
     pub phrase: String,
     pub mic: bool,
-    /// It would have counted.
-    pub would: bool,
+    pub outcome: Outcome,
 }
 
 /// The speech test as the window shows it.
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
 pub struct SpeechLive {
     pub state: State,
+    /// Why, while the state is waiting.
+    pub quiet: Quiet,
     pub pack: Pack,
     /// The size of the download, in MB.
     pub mb: u32,

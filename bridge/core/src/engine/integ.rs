@@ -36,6 +36,7 @@ pub struct LiveIntegrations {
     pub pregnancy: Option<Pregnancy>,
     pub preg: super::PregView,
     pub sps: super::SpsLive,
+    pub body: super::BodyLive,
     pub speech: crate::speech::SpeechLive,
     pub height: super::HeightLive,
     /// The Coyote e-stim box, while connected.

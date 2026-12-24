@@ -302,6 +302,8 @@ impl XsOverlaySettings {
 pub struct AdultSettings {
     /// The window shows cum in realistic amounts. Kept are always the fantasy ones, so past numbers follow.
     pub real_amounts: bool,
+    /// By avatar id: what the wearer is on it.
+    pub bodies: BTreeMap<String, crate::species::Body>,
     pub openshock: OpenShockSettings,
     pub pishock: PiShockSettings,
     pub toys: ToySettings,

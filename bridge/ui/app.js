@@ -196,7 +196,7 @@ function render() {
     el('button', { class: 'small primary', onclick: () => preg({ do: 'came', yes: true, mine: true }) }, 'Yes'),
     el('button', { class: 'small', onclick: () => preg({ do: 'came', yes: false, mine: true }) }, 'No'));
   const hears = s.integrations?.speech?.state?.is === 'listening' && el('div', { class: 'card join' },
-    el('span', { class: 'grow' }, el('b', {}, 'Speech test is listening'), ' Only on this PC, and only while someone is in.'),
+    el('span', { class: 'grow' }, el('b', {}, 'Speech test is listening'), integ?.adult.pregnancy.speech.plug ? ' Only on this PC, and only while someone is in you or you are in them.' : ' Only on this PC, and only while someone is in.'),
     el('button', { class: 'small', onclick: () => saveInteg((n) => { n.adult.pregnancy.speech.enabled = false; }) }, 'Turn off'));
   const size = s.integrations?.height, crowd = !!integ?.height.others && !!s.experiment && !size?.paused;
   const sizes = size?.state?.is === 'listening' && el('div', { class: 'card join' },
@@ -684,7 +684,7 @@ const XS_TOPICS = [
   { id: 'join', name: 'Join requests', hint: 'Someone asks to use your panel', when: () => true },
   { id: 'pregnancy', name: 'Pregnancy', hint: 'Pregnant, week 12 and 28, labor, birth', when: (i) => i.adult.pregnancy.enabled },
   { id: 'kicks', name: 'Kicks', hint: 'Every time the belly moves', quiet: true, when: (i) => i.adult.pregnancy.enabled },
-  { id: 'speech', name: 'Speech test', hint: 'A phrase that would have counted', when: (i) => i.adult.pregnancy.enabled && i.speech.enabled && i.adult.pregnancy.speech?.enabled },
+  { id: 'speech', name: 'Speech test', hint: 'A phrase that counted, or would have', when: (i) => i.adult.pregnancy.enabled && i.speech.enabled && i.adult.pregnancy.speech?.enabled },
   { id: 'sps', name: 'SPS stats', hint: 'Thrusts, time and records after a session', when: (i) => i.adult.sps.enabled },
   { id: 'shocks', name: 'Shocks', hint: 'What a viewer sent to your shocker', when: (i) => i.adult.openshock.enabled || i.adult.pishock.enabled || i.adult.shock_button.enabled },
   { id: 'toys', name: 'Toys', hint: 'Connected, disconnected, viewers start using them', when: (i) => i.adult.toys.enabled || i.adult.lovense.enabled },
@@ -1033,7 +1033,7 @@ function lockCards(service, i, live) {
 /** What the settings pane is built from besides the settings. */
 function integShape(live) {
   return JSON.stringify([live.shockers_found ?? [], (live.toys ?? []).map((t) => t.id), live.locks ?? [], integSel === 'pregnancy' && [pregShape(live), speechShape(live)],
-    integSel === 'speech' && speechShape(live), integSel === 'height' && status?.experiment, integSel === 'sps' && status?.experiment]);
+    integSel === 'speech' && speechShape(live), integSel === 'height' && status?.experiment, integSel === 'sps' && [status?.experiment, status?.avatar_id, live.body?.suggest, live.body?.balls?.[0]]]);
 }
 
 /** The list of tiles and the picked integration's settings. Rebuilt when the settings, the pick,
@@ -1161,11 +1161,68 @@ function spsCards(i) {
     s.partners && numberRow('Counts after', s.partner_s, 5, 600, (n, v) => { n.adult.sps.partner_s = v; }, 's'),
     s.partners && status?.experiment && toggle('Rhythm check (experimental)', 'Holes that keep moving at exactly the same moments count as one partner, so one person in two holes isn\'t counted twice.', s.rhythm, (n, v) => { n.adult.sps.rhythm = v; }),
     s.partners && el('p', { class: 'hint foot-note' }, 'Either way round: they in you or you in them. Holes in use at the same time each count as a partner, and so does your own plug. Nyamote can\'t tell people apart: one person in two holes can count as two, two in one hole count as one, and the same person counts again in the next session or instance.')));
-  cards.push(card(toggle('I have a cock', 'Counts when you finish with your avatar\'s SPS plug, and how much. The bigger you are, the more. On the Stats page only.', s.cock, (n, v) => { n.adult.sps.cock = v; }),
+  cards.push(card(toggle('I have a cock', 'Counts when you finish with your avatar\'s SPS plug, and how much. Your height, species and balls change it. On the Stats page only.', s.cock, (n, v) => { n.adult.sps.cock = v; }),
     s.cock && toggle('Realistic amounts', 'Off: fantasy amounts. Past numbers change too, and so does the fluid in Pregnancy.', i.adult.real_amounts, (n, v) => { n.adult.real_amounts = v; }),
-    s.cock && el('p', { class: 'hint foot-note' }, `${i.adult.real_amounts ? 4 : 125} ml each time at 1.6 m; twice as tall is eight times as much. Nyamote tells it from thrusts, then deep and still, then out, so it can miss one or count one too many.`)));
+    s.cock && el('p', { class: 'hint foot-note' }, `${i.adult.real_amounts ? 4 : 125} ml each time as a humanoid of 1.6 m; twice as tall is eight times as much. Nyamote tells it from thrusts, then deep and still, then out, so it can miss one or count one too many.`)));
+  if (s.cock) cards.push(bodyCard(i, status?.integrations ?? {}, true));
   cards.push(chatboxLink('Thrusts, time and more during a session.'));
   return cards;
+}
+
+// The names, how much they come next to a humanoid, and whether they leave eggs; as in species.rs.
+const SPECIES = {
+  humanoid: ['Humanoid', 1], canine: ['Canine', 1.5], feline: ['Feline', 0.6], equine: ['Equine', 4], bovine: ['Bovine', 3], rabbit: ['Rabbit', 0.6],
+  reptile: ['Reptile', 1], dragon: ['Dragon', 5], avian: ['Avian', 0.6], aquatic: ['Aquatic', 4], insectoid: ['Insectoid', 0.8, true], robot: ['Robot', 1.5],
+  alien: ['Alien', 2], demon: ['Demon', 2], slime: ['Slime', 3],
+};
+const speciesOptions = (unset, cock) => [...(unset ? [['', 'Not picked']] : []),
+  ...Object.entries(SPECIES).map(([k, [name, times, eggs]]) => [k, cock ? `${name} (${times}x${eggs ? ', eggs' : ''})` : name])];
+/** The ones that usually lay eggs when pregnant. */
+const LAYS = ['insectoid', 'reptile', 'dragon', 'avian'];
+
+/** What the wearer is on each avatar. The worn one first, with what its parts look like. */
+function bodyCard(i, all, cock) {
+  const s = i.adult, live = all.body ?? {};
+  const id = status?.avatar_id, name = status?.avatar_name || 'Unnamed avatar', b = s.bodies[id], found = live.suggest ?? [];
+  const edit = (a, f) => saveInteg((n) => {
+    const all = n.adult.bodies;
+    all[a] ??= { name, species: null, eggs: null, balls: true, balls_param: '' };
+    if (a === id) all[a].name = name;
+    f(all[a]);
+  });
+  const mine = !id ? [el('p', { class: 'hint foot-note' }, 'Put on an avatar in VRChat to pick its species.')] : [
+    selectRow(name, b?.species ?? '', speciesOptions(!b?.species, cock), (n, v) => {
+      const all = n.adult.bodies;
+      all[id] = { eggs: null, balls: true, balls_param: '', ...all[id], name, species: v || null };
+    }),
+    found.length > 1 && el('div', { class: 'row' }, el('span', {}, 'Which one are you?', el('span', { class: 'hint' }, 'Your avatar has parts of several.'))),
+    ...found.map(([k, from]) => el('div', { class: 'row' },
+      el('span', {}, found.length > 1 ? SPECIES[k][0] : `Looks like ${SPECIES[k][0].toLowerCase()}`, el('span', { class: 'hint' }, `From "${from}"`)),
+      el('button', { class: 'small', onclick: () => edit(id, (x) => { x.species = k; }) }, 'Use it'))),
+    cock && b?.species && toggle('Eggs too', 'You leave 4 to 12 eggs each time, with the cum.', b.eggs ?? !!SPECIES[b.species][2], (n, v) => { n.adult.bodies[id].eggs = v; }),
+    cock && toggle('Balls size changes how much', 'Follows your avatar\'s slider: at 0 the usual amount, all the way up three times as much.', b?.balls ?? true, (n, v) => {
+      n.adult.bodies[id] = { species: null, eggs: null, balls_param: '', ...n.adult.bodies[id], name, balls: v };
+    }),
+    cock && (b?.balls ?? true) && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Slider'),
+      pickButton(b?.balls_param ?? '', live.balls ? `Automatic: ${live.balls[0]}` : 'Automatic: none found', { title: 'Slider for the balls', auto: 'Find it on the avatar', fits: (p) => p.kind === 'float' },
+        (v) => edit(id, (x) => { x.balls_param = v.slice(0, 128); }))),
+    cock && (b?.balls ?? true) && paramNote(b?.balls_param) && el('p', { class: 'hint warn foot-note' }, paramNote(b.balls_param)),
+    cock && liveRow('Each time now', 'live-shot'),
+  ];
+  const others = Object.entries(s.bodies).filter(([a]) => a !== id).sort((x, y) => x[1].name.localeCompare(y[1].name));
+  return card(el('div', { class: 'row head' }, 'Species of your avatars'), ...mine,
+    ...others.map(([a, o]) => {
+      const row = selectRow(o.name || 'Unnamed avatar', o.species ?? '', speciesOptions(!o.species, cock), (n, v) => { n.adult.bodies[a].species = v || null; });
+      const pick = row.lastChild;
+      row.append(el('span', { class: 'num' }, pick, el('button', { class: 'small', onclick: () => saveInteg((n) => { delete n.adult.bodies[a]; }) }, 'Remove')));
+      return row;
+    }),
+    el('p', { class: 'hint foot-note' }, `Saved on this PC for each avatar. Not picked counts as humanoid. ${cock ? 'The number is how much next to a humanoid of the same height.' : 'Your babies and eggs look like it, from the next pregnancy on. For this one, pick it on the Pregnancy page.'}`));
+}
+
+/** 12 ml, 8 eggs */
+function shotText(s) {
+  return s.shot ? `About ${pregPage.volume(pregPage.real(s.shot))}${status?.integrations?.body?.eggs ? ' and 4 to 12 eggs' : ''}` : '-';
 }
 
 /** 45 s, 12 min, 3 h 5 min */
@@ -1206,7 +1263,7 @@ function renderStatsLive() {
   $('stats-time').textContent = secs >= 3600 ? new Date(secs * 1000).toISOString().slice(11, 19) : `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
   $('stats-pace').textContent = String(s.pace ?? 0);
   $('stats-depth').textContent = `${s.depth ?? 0}%`;
-  $('stats-shot').textContent = s.shot ? `About ${pregPage.volume(pregPage.real(s.shot))} each time at your height now` : '';
+  $('stats-shot').textContent = s.shot ? `${shotText(s)} each time as you are now (${SPECIES[status.integrations.body?.species ?? 'humanoid'][0].toLowerCase()})` : '';
   if (spsKey() !== statsKey && Date.now() - statsAt > 2000) loadStats();
 }
 
@@ -1225,7 +1282,7 @@ function drawStats(v) {
   const cock = integ?.adult.sps.cock;
   $('stats-came').hidden = !cock && !v.total.came;
   $('stats-came-sums').replaceChildren(...[['Today', v.today], ['Last 7 days', v.week], ['All time', v.total]].map(([t, s]) =>
-    el('div', {}, el('span', { class: 'hint' }, t), el('b', {}, s.came ? pregPage.volume(pregPage.real(s.ml)) : '0 ml'), el('span', { class: 'hint' }, count(s.came, 'time', 'times')))));
+    el('div', {}, el('span', { class: 'hint' }, t), el('b', {}, s.came ? pregPage.volume(pregPage.real(s.ml)) : '0 ml'), el('span', { class: 'hint' }, `${count(s.came, 'time', 'times')}${s.eggs ? ` · ${count(s.eggs, 'egg', 'eggs')}` : ''}`))));
 
   const most = Math.max(1, ...v.days.map(([, s]) => s.thrusts));
   const day = (d) => new Date(`${d}T12:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
@@ -1283,7 +1340,7 @@ const preg = (cmd) => invoke('pregnancy', { cmd }).catch(showIntegError);
 /** Which buttons fit now: rebuilt only when this changes, so typing is never interrupted. */
 function pregShape(live) {
   const p = live?.pregnancy, v = live?.preg ?? {};
-  return JSON.stringify([!!p?.pregnant, !!p?.paused, !!p?.waiting, !!p?.labor, p?.clutch ?? 0, v.system, v.companion, v.running, v.buttons, v.hiding, v.holes, live?.ogb, live?.streaming, status?.avatar_id, p?.week10 >= 370]);
+  return JSON.stringify([!!p?.pregnant, !!p?.paused, !!p?.waiting, !!p?.labor, p?.clutch ?? 0, v.system, v.companion, v.running, v.buttons, v.hiding, v.holes, live?.ogb, live?.streaming, status?.avatar_id, live?.body?.suggest, p?.week10 >= 370]);
 }
 
 function pregnancyCards(i, live) {
@@ -1328,7 +1385,10 @@ function pregnancyCards(i, live) {
       jump && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Jump to week'), el('span', { class: 'num' }, week,
         el('button', { class: 'small', onclick: () => preg({ do: 'jump', week: Math.min(42, Math.max(0, Math.round(Number(week.value)) || 0)) }) }, 'Go')))));
   }
+  cards.push(bodyCard(i, live, false));
   cards.push(sireCard(plan, set));
+  const speech = speechCard(c, live);
+  if (speech) cards.push(speech);
   if (!plan.run) return cards;
 
   const known = LENGTHS.some(([m]) => m === plan.length_min);
@@ -1338,7 +1398,7 @@ function pregnancyCards(i, live) {
     selectRow('Usual number', String(plan.litter), [['1', 'Mostly one'], ...[2, 3, 4, 5, 6, 7, 8].map((k) => [String(k), `About ${k}`])], set('litter', true)),
     toggle('One per avatar', 'Off: every avatar shares one pregnancy.', plan.per_avatar, set('per_avatar')),
     toggle('Bigger with more babies', 'Also when overdue. Needs Bigger Belly on the avatar.', plan.grow_extra, set('grow_extra')),
-    toggle('Eggs', 'Eggs are laid, then hatch.', plan.eggs, set('eggs')),
+    toggle('Eggs', !plan.eggs && LAYS.includes(live.body?.species) ? `Eggs are laid, then hatch. ${SPECIES[live.body.species][0]}s usually lay them.` : 'Eggs are laid, then hatch.', plan.eggs, set('eggs')),
     plan.eggs && selectRow('Eggs hatch after', String(plan.hatch_h), [['1', '1 hour'], ['24', '1 day'], ['72', '3 days'], ['168', '1 week']], set('hatch_h', true))));
   cards.push(groupsCard(plan));
   cards.push(card(el('div', { class: 'row head' }, 'Getting pregnant'),
@@ -1360,8 +1420,6 @@ function pregnancyCards(i, live) {
     plan.sps && plan.chance === 'hours' && el('p', { class: 'hint foot-note' }, 'Every day, by this PC\'s clock: 60% in these hours, 2% outside them.'),
     plan.sps && selectRow('Find out after', String(plan.wait_min), [['0', '5% of the length'], ['10', '10 minutes'], ['60', '1 hour'], ['1440', '1 day']], set('wait_min', true)),
     (plan.sps || plan.sire) && peopleRow(plan, set)));
-  const speech = plan.sps && speechCard(c, live);
-  if (speech) cards.push(speech);
   cards.push(card(el('div', { class: 'row head' }, 'Labor'),
     selectRow('Starts', plan.labor, [['surprise', 'Surprise, week 37–42'], ['due', 'On the due date'], ['manual', 'When I say']], set('labor')),
     numberRow('Takes', plan.labor_min, 1, 1440, set('labor_min'), 'min')));
@@ -1505,10 +1563,21 @@ const meters = (m) => num.format(m);
 
 const SPEECH_LANGS = [['en', 'English'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish']];
 
+/** Why the speech test doesn't listen now. */
+const QUIET = {
+  no_contact: 'No contact right now.',
+  no_avatar: 'Waiting for your avatar.',
+  no_zones: 'This avatar has no plug or socket that counts.',
+  other_socket: 'Someone is in a socket that doesn\'t count.',
+  plug_off: 'You are in someone. Turn on "Also when I\'m in someone" to listen then.',
+};
+/** What came of a phrase. */
+const HEARD = { counted: 'Counted', already: 'Already counted', would: 'Would count', no: 'Wouldn\'t count' };
+
 function speechText(s) {
   switch (s?.state?.is) {
     case 'unsupported': return 'Not on this system';
-    case 'waiting': return anyPack(s) ? 'Not listening: nobody is in' : 'Needs the language pack, under Speech recognition';
+    case 'waiting': return anyPack(s) ? 'Not listening' : 'Needs the language pack, under Speech recognition';
     case 'loading': return 'Starting';
     case 'no_vrchat': return 'VRChat isn\'t running';
     case 'listening': return 'Listening';
@@ -1682,13 +1751,13 @@ function heightCards(i) {
 function speechSwitch(cfg) {
   const on = el('input', { type: 'checkbox', onchange: async (e) => {
     const yes = e.target.checked;
-    if (yes && !await ask('While someone is in one of your sockets, and 15 seconds after, Nyamote listens to VRChat\'s sound on this PC. That includes everyone you can hear. The sound is never saved or sent; only your own phrases are listed here until you close Nyamote. In some places you need people\'s permission to listen like this, so tell the people you\'re with.',
+    if (yes && !await ask('While someone is in one of your sockets or your plug is in someone, and 15 seconds after, Nyamote listens to VRChat\'s sound on this PC. That includes everyone you can hear. The sound is never saved or sent; only your own phrases are listed here until you close Nyamote. In some places you need people\'s permission to listen like this, so tell the people you\'re with.',
       { title: 'Listen for phrases?', ok: 'Turn on' })) { e.target.checked = false; return; }
-    saveInteg((n) => { n.adult.pregnancy.speech.enabled = yes; });
+    saveInteg((n) => { n.adult.pregnancy.speech.enabled = yes; if (yes) n.adult.pregnancy.speech.plug = true; });
   } });
   on.checked = !!cfg.enabled;
   const head = el('label', { class: 'row switch' }, el('span', {}, 'Pregnancy speech test (experimental)',
-    el('span', { class: 'hint' }, 'Listens for phrases like "I\'m cumming". It only shows what it would have counted; your pregnancy doesn\'t change.')), on, el('span', { class: 'knob' }));
+    el('span', { class: 'hint' }, 'Listens for phrases like "I\'m cumming". It only shows what it would have counted, unless you let your own voice count in Pregnancy.')), on, el('span', { class: 'knob' }));
   return head;
 }
 
@@ -1705,14 +1774,18 @@ function speechCard(c, live) {
   };
   return card(el('div', { class: 'row head' }, 'Speech test (experimental)', el('button', { class: 'small', onclick: () => goTo('speech') }, 'Speech recognition')),
     liveRow('Status', 'live-speech'),
+    el('p', { class: 'hint foot-note', id: 'live-speech-why' }),
     toggle('My microphone too', 'Off: only what you hear in VRChat.', cfg.mic, (n, v) => { n.adult.pregnancy.speech.mic = v; }),
+    toggle('Also when I\'m in someone', 'Listens while your plug is in someone, and 15 seconds after. That includes everyone you can hear in VRChat.', cfg.plug, (n, v) => { n.adult.pregnancy.speech.plug = v; }),
+    cfg.plug && cfg.mic && toggle('My voice counts', 'When you say you\'re cumming while you\'re in someone, it counts: in your SPS stats with "I have a cock" on, and for getting them pregnant when that is on. Only your microphone counts, never other people.', cfg.counts, (n, v) => { n.adult.pregnancy.speech.counts = v; }),
+    cfg.plug && cfg.mic && cfg.counts && !(integ.adult.sps.enabled && integ.adult.sps.cock) && !c.plan.sire && el('p', { class: 'hint warn foot-note' }, 'Nothing to count yet: turn on "I have a cock" in SPS stats, or getting others pregnant here.'),
     phrases('These count', 'count', s.count),
     phrases('These mean they are close', 'close', s.close),
     s.unknown?.length > 0 && el('p', { class: 'hint warn foot-note' }, `This language pack doesn't know: ${s.unknown.join(', ')}`),
     el('div', { class: 'row head' }, 'Heard since Nyamote started'),
     ...(s.heard?.length ? s.heard.map((h) => el('div', { class: 'row' },
       el('span', { class: 'ellipsis' }, el('span', { class: 'dim mono' }, new Date(h.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })), ` ${h.phrase}${h.mic ? ' (you)' : ''}`),
-      el('span', { class: 'dim' }, h.would ? 'Would count' : h.kind === 'close' ? 'Close' : 'Wouldn\'t count')))
+      el('span', { class: 'dim' }, h.kind === 'close' ? 'Close' : HEARD[h.outcome])))
       : [el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Nothing yet.'))]));
 }
 
@@ -1723,6 +1796,7 @@ function renderLive() {
   set('live-track', live.track ? [live.track.title, live.track.artist].filter(Boolean).join(' - ') : 'Nothing');
   set('live-bpm', live.heart_rate ? `${live.heart_rate} bpm` : 'Not connected');
   set('live-asleep', !live.oyasumi ? 'OyasumiVR not running' : live.asleep ? 'Asleep' : 'Awake');
+  set('live-shot', shotText(live.sps ?? {}));
   set('live-leash', live.apps?.oscleash ? 'OSCLeash app is running, it walks you' : live.leashed ? 'Pulling' : 'Slack');
   set('live-shock-button', live.apps?.shock_button ? 'Running' : 'Not running');
   const e = live.estim;
@@ -1733,6 +1807,11 @@ function renderLive() {
   set('live-pregnancy', live.pregnancy ? pregText(live.pregnancy) : 'No pregnancy system on this avatar');
   set('live-preg-by', pregBy(live));
   set('live-speech', speechText(live.speech));
+  const why = $('live-speech-why'), idle = live.speech?.state?.is === 'waiting' && anyPack(live.speech);
+  if (why) {
+    why.hidden = !idle;
+    why.textContent = idle ? QUIET[live.speech.quiet] ?? '' : '';
+  }
   set('live-speech-pack', packText(live.speech?.pack));
   set('live-speech-pack2', packText(live.speech?.pack2));
   const h = live.height ?? {};

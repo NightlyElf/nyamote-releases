@@ -22,6 +22,7 @@ pub enum Topic {
     Toys,
     Estim,
     Vest,
+    Vore,
     Locks,
     HeartRate,
     Music,
@@ -45,6 +46,7 @@ pub fn notification(ev: &UiEvent, on: impl Fn(Topic) -> bool) -> Option<Vec<u8>>
     let (title, content, timeout) = match ev {
         UiEvent::Ask { .. } if !on(Topic::Join) => return None,
         UiEvent::Came if !on(Topic::Pregnancy) => return None,
+        UiEvent::VoreAsk { .. } if !on(Topic::Vore) => return None,
         UiEvent::Vr { quiet, title, body } => {
             if *quiet {
                 volume = 0.0;
@@ -55,6 +57,7 @@ pub fn notification(ev: &UiEvent, on: impl Fn(Topic) -> bool) -> Option<Vec<u8>>
             (format!("{name} wants to join"), format!("Panel {panel}. Answer in the Nyamote window."), 8.0)
         }
         UiEvent::Came => ("Did they finish inside?".into(), "Answer in the Nyamote window. No answer doesn't count.".into(), 8.0),
+        UiEvent::VoreAsk { name, part } => (format!("{name} wants to be eaten"), format!("Into your {part}. Answer in the Nyamote window."), 8.0),
         UiEvent::Notice { level: NoticeLevel::Info, .. } => return None,
         UiEvent::Notice { title, body, .. } => (title.clone(), body.clone(), 5.0),
     };

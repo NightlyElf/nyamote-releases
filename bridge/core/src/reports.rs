@@ -44,6 +44,11 @@ pub async fn ask_review(server: &str, token: &str, name: &str) -> Result<Value> 
     call(server, token, reqwest::Method::POST, "/api/bridge/params/blocked/review", Some(json!({ "name": name }))).await
 }
 
+/// The avatars stored on the website, newest first: `[{ "id": "avtr_…", "name": … }]`.
+pub async fn avatars(server: &str, token: &str) -> Result<Value> {
+    call(server, token, reqwest::Method::GET, "/api/bridge/avatars", None).await
+}
+
 /// Record: the wearer's panels and groups for an avatar (its VRChat id).
 pub async fn record_targets(server: &str, token: &str, avatar: &str) -> Result<Value> {
     let enc: String = avatar

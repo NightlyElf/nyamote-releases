@@ -85,6 +85,11 @@ pub enum BridgeMsg {
     /// The SPS stats the wearer lets panels show, at most once a second. `None` when there is nothing to
     /// show (off, or not sharing). Older servers ignore it.
     SpsStats { stats: Option<SpsStats> },
+    /// Who is inside, without names, at most once a second. `None` when there is nothing to show (off, or not
+    /// sharing). Older servers ignore it.
+    Vore { status: Option<VoreStatus> },
+    /// The wearer's answer to a viewer who asked to be eaten. Older servers ignore it.
+    VoreAnswer { who: String, yes: bool },
 }
 
 /// How many of one kind.
@@ -143,6 +148,9 @@ pub struct IntegrationState {
     /// SPS stats run and the wearer lets panels show some. Older bridges leave it out.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sps: bool,
+    /// Vore is on. Older bridges leave it out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vore: bool,
 }
 
 /// SPS stats for the panels. Each part is there only when the wearer shows it. The history itself stays
@@ -407,6 +415,72 @@ pub enum PlayAct {
     Vote { name: String },
 }
 
+/// How someone is eaten, and so which part of the wearer grows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoreKind {
+    /// The belly.
+    Oral,
+    /// The balls.
+    Cock,
+    /// The breasts.
+    Breast,
+}
+
+impl VoreKind {
+    pub const ALL: [VoreKind; 3] = [VoreKind::Oral, VoreKind::Cock, VoreKind::Breast];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoreStage {
+    Swallow,
+    Held,
+    Digest,
+}
+
+/// Most people inside at once.
+pub const MAX_VORE: usize = 20;
+
+/// What the wearer shows of the people inside. Names the wearer typed never leave their PC.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoreStatus {
+    #[serde(default)]
+    pub inside: Vec<VoreGuest>,
+    /// Viewers may make them struggle.
+    #[serde(default)]
+    pub struggle: bool,
+    /// The ways viewers may ask to be eaten; empty: they can't ask.
+    #[serde(default)]
+    pub ask: Vec<VoreKind>,
+    /// Digestion is on, so whoever asks knows.
+    #[serde(default)]
+    pub digests: bool,
+    /// The wearer is inside someone themself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eaten: Option<VoreEaten>,
+}
+
+/// How far the wearer is, inside someone else: held, or digesting with a percentage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoreEaten {
+    pub stage: VoreStage,
+    #[serde(default)]
+    pub pct: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoreGuest {
+    /// The viewer, as in [`ServerMsg::VoreAsk`], when they asked from a panel. The server keeps this to itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub who: Option<String>,
+    pub kind: VoreKind,
+    pub stage: VoreStage,
+    /// How far the stage is, 0–100 in steps of 5. 0 while held.
+    #[serde(default)]
+    pub pct: u8,
+}
+
 /// As many of them as are ever drawn.
 pub const MAX_KIN: usize = 40;
 
@@ -557,6 +631,12 @@ pub enum ServerMsg {
     /// server for this wearer only; `name` is what they call themself. Only sent for what [`Play`] says is
     /// open. Older bridges ignore it.
     WombPlay { who: String, name: String, act: PlayAct },
+    /// A viewer asks to be eaten; the wearer says yes or no with [`BridgeMsg::VoreAnswer`]. `who` and `name` as
+    /// in `WombPlay`. Older bridges ignore it.
+    VoreAsk { who: String, name: String, kind: VoreKind },
+    /// A viewer makes someone inside struggle: themself when they are in, else anyone. It fades by itself.
+    /// Older bridges ignore it.
+    VoreStruggle { who: String, name: String },
     /// Stop sharing, as if the wearer pressed stop in the bridge (from the dashboard or the app).
     /// The bridge answers with `sharing { on: false, reason: dashboard }`. Older bridges ignore it.
     StopSharing,

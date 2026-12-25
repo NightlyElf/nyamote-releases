@@ -762,7 +762,10 @@ impl Engine {
             // Finer than VRChat syncs; steps it can't show are not worth a message.
             let r = |v: f64| Value::Float((v * 1000.0).round() as f32 / 1000.0);
             self.preg_write(out, stage_name, r(stage), again);
-            self.preg_write(out, PREG_EXTRA, r(extra), false);
+            // While someone is in the same belly, that part moves it, on top of this.
+            if !self.vore_on_extra(extra as f32) {
+                self.preg_write(out, PREG_EXTRA, r(extra), false);
+            }
             // Flat again and loaded: leave it to the avatar's menu from now on.
             if stage == 0.0 && slot.now.is_none() && slot.wait.is_none() && deflating.is_none() && now - self.preg.loaded_at > RESEND[1] {
                 self.preg.book.grown.remove(&id);
@@ -941,7 +944,9 @@ impl Engine {
                 return Outcome::No;
             }
             if self.integ.settings.adult.pregnancy.speech.mine_counts() {
+                let more = self.vore_boost() > 1.0;
                 let (stats, sired) = (self.sps_said(out, now), self.sire_said(out, now));
+                self.cum_start(out, true, more);
                 return if stats || sired { Outcome::Counted } else { Outcome::Already };
             }
             if again(self.preg.said_out) {
@@ -1671,6 +1676,24 @@ mod tests {
         assert!(!r.e.preg.speech.1);
         assert_eq!(heard(&mut r, true), Outcome::No, "long out");
         assert_eq!(r.e.status.integrations.speech.quiet, Quiet::NoContact);
+    }
+
+    #[test]
+    fn only_the_wearers_own_voice_starts_the_effect() {
+        let on = |r: &Rig| r.e.avatar_value("Cock_Shoot").is_some_and(|v| v.as_f32() > 0.5);
+        for counts in [true, false] {
+            let mut r = in_someone(|s| (s.adult.sps.effect.on, s.adult.pregnancy.speech.counts) = (true, counts));
+            r.e.on_avatar(desc_with(&[("OGB/Pen/Pop/PenOthers", Float), ("Cock_Shoot", nyamote_protocol::value::ParamKind::Bool)]));
+            r.run(6);
+            r.e.on_param("OGB/Pen/Pop/PenOthers", Value::Float(0.6));
+            r.run(1);
+            heard(&mut r, false);
+            assert!(!on(&r), "someone else said it");
+            heard(&mut r, true);
+            assert_eq!(on(&r), counts, "only with My voice counts");
+            r.run(6);
+            assert!(!on(&r));
+        }
     }
 
     #[test]

@@ -322,7 +322,7 @@ const pregBook = (() => {
       if (p?.due_at) add(p.due_at * 1000, 'due', 'Due date');
     }
     for (const p of book.past) diary(p.diary);
-    for (const o of book.others) if (o.known) {
+    for (const o of book.others) if (o.known && !o.missed) {
       const name = o.name ? who(o.name) : 'Someone';
       add(o.id, 'event', `${name} got pregnant from you`);
       add(o.born ?? o.due, o.born ? 'event' : 'due', o.born ? `${name} had your baby` : `${name} is due`);

@@ -400,6 +400,7 @@ impl Running {
         if let Some(xs) = &self.xs {
             let hidden = match ev {
                 UiEvent::Ask { viewer, panel, .. } if streaming => Some(UiEvent::Ask { viewer: *viewer, name: "Someone".into(), panel: panel.clone() }),
+                UiEvent::VoreAsk { part, .. } if streaming => Some(UiEvent::VoreAsk { name: "Someone".into(), part }),
                 _ => None,
             };
             xs.show(hidden.as_ref().unwrap_or(ev), |t| self.xs_settings.shows(t));

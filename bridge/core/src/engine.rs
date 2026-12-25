@@ -30,6 +30,8 @@ mod pregmore;
 mod record;
 mod sps;
 mod vest;
+mod cum;
+mod vore;
 
 pub use record::{RecordPhase, RecordView};
 pub use counters::CounterLive;
@@ -37,6 +39,8 @@ pub use height::HeightLive;
 pub(crate) use counters::Strokes;
 pub use body::BodyLive;
 pub use sps::SpsLive;
+pub use cum::CumEffect;
+pub use vore::{VoreBook, VoreCmd, VoreLive};
 pub use integ::LiveIntegrations;
 pub use check::Check;
 pub use preg::{PregCmd, PregView};
@@ -84,6 +88,8 @@ pub enum Action {
     SavePregnancy(Box<crate::pregnancy::Book>),
     /// Write the SPS stats file.
     SaveSps(Box<crate::spstats::Book>),
+    /// Write the vore file.
+    SaveVore(Box<crate::vore::Book>),
 }
 
 /// One OSC message for VRChat.
@@ -108,6 +114,8 @@ pub enum UiEvent {
     Ask { viewer: ViewerId, name: String, panel: String },
     /// It looks like someone finished inside: the pregnancy asks the wearer.
     Came,
+    /// A viewer asks to be eaten, into this part.
+    VoreAsk { name: String, part: &'static str },
     /// Only for XSOverlay: news of an integration the wearer wants there. `quiet`: without a sound.
     Vr { quiet: bool, title: String, body: String },
 }
@@ -291,6 +299,8 @@ pub struct Engine {
     sps: sps::Sps,
     found: body::Found,
     felt: vest::Felt,
+    vore: vore::Vore,
+    cum: cum::Cum,
     size: height::Size,
     status: Status,
 }
@@ -322,6 +332,8 @@ impl Engine {
             sps: sps::Sps::default(),
             found: body::Found::default(),
             felt: vest::Felt::default(),
+            vore: vore::Vore::default(),
+            cum: cum::Cum::default(),
             size: height::Size::default(),
             status: Status { sharing: true, safe_mode, ..Status::default() },
         }
@@ -338,6 +350,7 @@ impl Engine {
         s.integrations.speech = self.speech_view();
         s.integrations.body = self.body_view();
         s.integrations.sps = self.sps.live.clone();
+        s.integrations.vore = self.vore.live.clone();
         s.integrations.height = self.height_view();
         s.safety = (1..=self.safety_count())
             .map(|n| {
@@ -533,6 +546,7 @@ impl Engine {
         // The server keeps integration state across connections, so all of it is sent again.
         self.integ.sent = None;
         self.sps_unsent();
+        self.vore_unsent();
         self.push_integrations(&mut out);
         let i = &self.status.integrations;
         out.push(Action::Server(BridgeMsg::HeartRate { bpm: i.heart_rate }));
@@ -588,6 +602,8 @@ impl Engine {
             self.size.reported(v.as_f32());
         }
         self.avatar = Some(Avatar { id, name: desc.name, params, values });
+        self.vore_loaded();
+        self.cum_loaded();
         self.pending.clear();
         self.fertile_sent = None;
         self.preg_loaded();
@@ -679,6 +695,8 @@ impl Engine {
         self.preg_param(name, before, value, &mut out);
         self.on_app_param(name, &mut out);
         self.count_param(name, before, value, Instant::now());
+        self.vore_param(name, before, value);
+        self.cum_param(name, value);
         if !is_blocked(name, &self.extra_blocklist) && !self.suppressed.contains(name) {
             self.pending.insert(name.to_owned(), value);
         }
@@ -767,6 +785,8 @@ impl Engine {
             ServerMsg::ShockButton => out.extend(self.on_shock_button(now)),
             ServerMsg::LockTime { lock, seconds } => out.extend(self.on_lock_time(&lock, seconds, now)),
             ServerMsg::WombPlay { who, name, act } => out.extend(self.on_womb_play(&who, &name, &act)),
+            ServerMsg::VoreAsk { who, name, kind } => out.extend(self.on_vore_ask(who, &name, kind)),
+            ServerMsg::VoreStruggle { who, name } => out.extend(self.on_vore_struggle(&who, &name)),
             ServerMsg::StopSharing => out.extend(self.set_sharing(false, StopReason::Dashboard)),
             ServerMsg::ToyLevel { toy, function, level } => out.extend(self.on_toy_level(toy, function, level)),
             ServerMsg::EstimStrength { channel, strength } => out.extend(self.on_estim_strength(channel, strength)),
@@ -797,7 +817,7 @@ impl Engine {
             out.push(Action::Osc(OscOut::Param { name, value: Value::Bool(on) }));
             return;
         }
-        if !self.accepts_remote() || is_reserved(&name) || self.blocked(&name) {
+        if !self.accepts_remote() || is_reserved(&name) || self.blocked(&name) || self.vore_holds(&name) {
             tracing::debug!(%name, "set refused");
             return;
         }

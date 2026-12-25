@@ -343,6 +343,7 @@ pub struct AdultSettings {
     pub thrust: CounterCfg,
     /// Sessions, thrusts, time, depth and pace from SPS.
     pub sps: SpsSettings,
+    pub vore: crate::vore::VoreSettings,
     pub chaster: ChasterSettings,
     pub emlalock: EmlalockSettings,
 }
@@ -368,11 +369,13 @@ pub struct SpsSettings {
     pub rhythm: bool,
     /// The wearer has a cock: count when they finish with the avatar's plug, and how much.
     pub cock: bool,
+    /// The avatar's cum effect.
+    pub effect: crate::engine::CumEffect,
 }
 
 impl Default for SpsSettings {
     fn default() -> Self {
-        Self { enabled: false, idle_min: 5, show: SpsShow::default(), chatbox: false, chat_text: "♡ {thrusts} thrusts in {time}".into(), partners: false, partner_s: 30, rhythm: false, cock: false }
+        Self { enabled: false, idle_min: 5, show: SpsShow::default(), chatbox: false, chat_text: "♡ {thrusts} thrusts in {time}".into(), partners: false, partner_s: 30, rhythm: false, cock: false, effect: Default::default() }
     }
 }
 

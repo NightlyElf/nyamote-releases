@@ -69,6 +69,10 @@ pub enum ViewerMsg {
     LockTime { lock: String, seconds: i32 },
     /// Pat the belly, guess or vote. Needs the panel's womb card, and what the wearer opened.
     WombPlay { act: PlayAct },
+    /// Ask to be eaten. Needs the panel's Vore widget; the wearer answers, see [`ViewOut::VoreAnswer`].
+    VoreAsk { kind: crate::bridge::VoreKind },
+    /// Struggle inside, or make someone else struggle. Needs the panel's Vore widget.
+    VoreStruggle,
 }
 
 /// Server → viewer.
@@ -110,10 +114,37 @@ pub enum ViewOut {
     Counters { counts: Vec<CounterView> },
     /// SPS stats, only on panels with that widget; `None` when there is nothing to show. Older clients ignore it.
     SpsStats { stats: Option<crate::bridge::SpsStats> },
+    /// Who is inside, only on panels with the Vore widget; `None` when there is nothing to show. Older clients
+    /// ignore it.
+    Vore { status: Option<VoreView> },
+    /// The wearer answered this viewer. Older clients ignore it.
+    VoreAnswer { yes: bool },
     NowPlaying { track: Option<Track> },
     /// Sharing stopped or the bridge went offline.
     Online { online: bool },
     Error { code: ErrorCode, message: String },
+}
+
+/// The people inside as one viewer sees them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoreView {
+    pub inside: Vec<VoreGuestView>,
+    pub struggle: bool,
+    pub ask: Vec<crate::bridge::VoreKind>,
+    pub digests: bool,
+    /// The wearer is inside someone themself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eaten: Option<crate::bridge::VoreEaten>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoreGuestView {
+    /// This viewer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub you: bool,
+    pub kind: crate::bridge::VoreKind,
+    pub stage: crate::bridge::VoreStage,
+    pub pct: u8,
 }
 
 /// One counter as a viewer sees it: all time and since the bridge connected.
@@ -206,6 +237,9 @@ pub struct PanelView {
     /// The SPS stats card (panels with that widget); the numbers come in `SpsStats`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sps: bool,
+    /// The Vore card (panels with that widget); who is inside comes in `Vore`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vore: bool,
     /// The id of the panel's theme (older apps know some by id).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
@@ -452,6 +486,7 @@ mod tests {
             asleep: Some(true),
             counters: vec![crate::prefabs::CounterKind::Headpat],
             sps: false,
+            vore: false,
             theme: Some("nyamote".into()),
             look: Some(ThemeLook { id: "nyamote".into(), light: false, colors: [("bg".to_string(), "#0b0c0f".to_string())].into() }),
             cosmetics: None,

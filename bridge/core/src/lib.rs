@@ -15,6 +15,7 @@ pub mod oscquery_host;
 pub mod pair;
 pub mod platform;
 pub mod plays;
+pub mod vore;
 pub mod pregnancy;
 pub mod reports;
 pub mod runtime;

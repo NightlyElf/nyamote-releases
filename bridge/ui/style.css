@@ -162,7 +162,22 @@ button.small { padding: 4px 9px; font-size: 12px; }
 .join .grow { flex: 1; }
 
 .console { list-style: none; margin: 0; padding: 6px 16px 10px; max-height: 420px; overflow: auto; }
-.console li { display: flex; gap: 10px; padding: 2px 0; white-space: pre-wrap; word-break: break-all; }
+.console li { padding: 2px 0; }
+.console .line, .console summary { display: flex; gap: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.console summary { cursor: pointer; list-style: none; }
+.console summary::-webkit-details-marker { display: none; }
+.console summary::after { content: "›"; color: var(--dim); padding: 0 4px; align-self: flex-start; }
+.console details[open] > summary::after { transform: rotate(90deg); }
+.console summary:hover .what { color: var(--accent); }
+.console .grow { flex: 1; min-width: 0; }
+.console pre { margin: 4px 0 8px; padding: 8px 12px; max-height: 260px; overflow: auto; border-radius: 8px; background: var(--s2); font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.console li.note .dir { color: var(--dim); }
+.console.hide-names li.private .what, .console.hide-names li.private pre { font-size: 0; }
+.console.hide-names li.private .what > * { display: none; }
+.console.hide-names li.private .what::before { content: "Hidden while you stream"; font-size: 12.5px; color: var(--dim); }
+.console.hide-names li.private pre { display: none; }
+.console-find { display: flex; gap: 8px; padding: 10px 16px 0; }
+.console-find input { flex: 1; min-width: 0; }
 .console li .dir { width: 1em; text-align: center; color: var(--accent); }
 .console li.in .dir { color: var(--ok, var(--accent)); }
 .check { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
@@ -377,8 +392,8 @@ button.danger.solid { background: var(--danger); border-color: var(--danger); co
 
 /* Help */
 .grid2.top > * { min-width: 0; }
-.console-card { display: flex; flex-direction: column; }
-.console-note { padding: 0 16px 14px; margin: 0; }
+.console-card { display: flex; flex-direction: column; grid-column: 1 / -1; }
+.console-note { padding: 6px 16px 14px; margin: 0; }
 .hint.inline { display: inline; font-weight: 400; margin-left: 6px; }
 .blk-group { padding: 10px 0 6px; border-top: 1px solid var(--s3); margin-top: 10px; }
 .blk-group h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
@@ -497,6 +512,18 @@ i.due { background: var(--warn) !important; }
 .legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 10px; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .cal-line { display: flex; align-items: baseline; gap: 10px; padding: 5px 0; }
+#vore-name, #vore-mine input { width: 100%; }
+.vore-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.prey { display: grid; gap: 8px; padding: 10px 0; }
+.prey + .prey { border-top: 1px solid var(--line); }
+.prey .top { display: grid; gap: 6px; }
+.prey .acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.meter { height: 6px; border-radius: 3px; background: var(--s3); overflow: hidden; }
+.meter[hidden] { display: none; }
+.meter span { display: block; width: 0; height: 100%; border-radius: 3px; background: var(--accent); transition: width .9s linear; }
+#vore-sizes { display: grid; gap: 12px; margin-top: 16px; }
+#vore-sizes .size { display: grid; grid-template-columns: auto 1fr auto; align-items: baseline; gap: 6px 10px; }
+#vore-sizes .meter { grid-column: 1 / -1; }
 .awards { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
 .awards > div { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
 .awards > div > div { display: grid; gap: 2px; min-width: 0; }

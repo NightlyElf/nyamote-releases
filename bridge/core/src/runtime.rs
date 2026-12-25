@@ -63,6 +63,8 @@ pub struct Options {
     pub locks_file: Option<PathBuf>,
     /// Where the SPS stats are kept.
     pub sps_file: Option<PathBuf>,
+    /// Where vore keeps who is inside, and its history.
+    pub vore_file: Option<PathBuf>,
     /// Where the speech test keeps its language packs; `None` turns it off.
     pub speech_dir: Option<PathBuf>,
     /// The wearer's integrations (all off by default).
@@ -87,6 +89,7 @@ impl Default for Options {
             pregnancy_file: None,
             locks_file: None,
             sps_file: None,
+            vore_file: None,
             speech_dir: None,
             integrations: IntegrationSettings::default(),
         }
@@ -125,6 +128,10 @@ pub enum Command {
     SpsView(oneshot::Sender<crate::spstats::View>),
     /// Throw the SPS stats away.
     ResetSps,
+    /// The wearer eats someone, lets them out, or answers a viewer.
+    Vore(crate::engine::VoreCmd),
+    /// The history and totals for the Vore page.
+    VoreBook(oneshot::Sender<crate::engine::VoreBook>),
     /// The wearer runs or changes their pregnancy.
     Pregnancy(crate::engine::PregCmd),
     /// Send a notification to XSOverlay, to see that it works.
@@ -200,6 +207,13 @@ impl Handle {
         rx.await.ok()
     }
 
+    /// The history and totals for the Vore page. They never leave this PC.
+    pub async fn vore_book(&self) -> Option<crate::engine::VoreBook> {
+        let (tx, rx) = oneshot::channel();
+        self.send(Command::VoreBook(tx));
+        rx.await.ok()
+    }
+
     /// The pregnancy's journal, for the Pregnancy page. It never leaves this PC.
     pub async fn preg_book(&self) -> Option<crate::engine::PregBook> {
         let (tx, rx) = oneshot::channel();
@@ -262,6 +276,9 @@ pub async fn start(opts: Options) -> Result<Handle> {
     if let Some(f) = &opts.sps_file {
         engine.set_sps_book(crate::spstats::Book::load(f));
     }
+    if let Some(f) = &opts.vore_file {
+        engine.set_vore_book(crate::vore::Book::load(f));
+    }
     let (status_tx, status_rx) = watch::channel(engine.status());
     let (events_tx, _) = broadcast::channel(32);
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
@@ -294,6 +311,7 @@ pub async fn start(opts: Options) -> Result<Handle> {
         pregnancy_file: opts.pregnancy_file.clone(),
         locks_file: opts.locks_file.clone(),
         sps_file: opts.sps_file.clone(),
+        vore_file: opts.vore_file.clone(),
     };
     rt.set_integrations(opts.integrations);
     rt.connect(opts.server_url, opts.token);
@@ -356,6 +374,7 @@ struct Runtime {
     pregnancy_file: Option<PathBuf>,
     locks_file: Option<PathBuf>,
     sps_file: Option<PathBuf>,
+    vore_file: Option<PathBuf>,
 }
 
 async fn next_link_event(link: &mut Option<LinkTask>) -> Option<LinkEvent> {
@@ -533,6 +552,13 @@ impl Runtime {
                         }
                     }
                 }
+                Action::SaveVore(book) => {
+                    if let Some(f) = &self.vore_file {
+                        if let Err(e) = book.save(f) {
+                            tracing::warn!("saving the vore file: {e:#}");
+                        }
+                    }
+                }
                 Action::SavePregnancy(book) => {
                     if let Some(f) = &self.pregnancy_file {
                         if let Err(e) = book.save(f) {
@@ -592,6 +618,11 @@ impl Runtime {
                 Vec::new()
             }
             Command::ResetSps => self.engine.sps_reset(),
+            Command::Vore(cmd) => self.engine.vore_command(cmd),
+            Command::VoreBook(tx) => {
+                let _ = tx.send(self.engine.vore_book());
+                Vec::new()
+            }
             Command::Pregnancy(cmd) => self.engine.preg_command(cmd),
             Command::TestOverlay => {
                 self.running.ui(&UiEvent::Vr { quiet: false, title: "Nyamote".into(), body: "Notifications work.".into() }, false);
@@ -662,23 +693,27 @@ impl Runtime {
             }
             LinkEvent::Maintenance(note) => {
                 self.link_tx = None;
+                self.console.note("Server under maintenance", note.message.as_deref().unwrap_or("it checks again by itself"));
                 self.engine.on_maintenance(note)
             }
             LinkEvent::Connected(tx) => {
                 self.link_tx = Some(tx);
+                self.console.note("Connected", self.engine.status().server_url.as_deref().unwrap_or_default());
                 self.engine.on_connected()
             }
             LinkEvent::Msg(msg) => {
                 self.console.received(&msg);
                 self.engine.on_server(msg, Instant::now())
             }
-            LinkEvent::Disconnected { .. } => {
+            LinkEvent::Disconnected { error } => {
                 self.link_tx = None;
+                self.console.note("Not connected, trying again", &error);
                 self.engine.on_disconnected(Link::Connecting)
             }
             LinkEvent::Rejected => {
                 self.link_tx = None;
                 self.link = None;
+                self.console.note("Server refused this PC", "pair it again");
                 self.engine.on_disconnected(Link::Rejected)
             }
         };
@@ -809,6 +844,8 @@ impl Runtime {
         actions.extend(self.engine.stop_toys());
         actions.extend(self.engine.preg_close());
         actions.extend(self.engine.sps_end());
+        actions.extend(self.engine.vore_end());
+        self.engine.cum_end(&mut actions);
         self.apply(actions);
         // Dropping the device feeds lets them stop every toy before the process ends.
         self.running.update(&IntegrationSettings::default());

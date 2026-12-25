@@ -44,6 +44,8 @@ pub struct SpsLive {
     pub session: Option<(u64, u64)>,
     /// What the wearer would come now, in ml; 0 when that isn't counted.
     pub shot: f64,
+    /// The avatar's cum effect.
+    pub effect: Option<String>,
     /// Goes up when the book changed in another way: a session closed, the wearer finished, or a reset.
     pub rev: u32,
 }
@@ -105,7 +107,7 @@ fn percent(d: f32) -> u8 {
 }
 
 /// `4:05`, or `1:04:05`.
-fn clock(secs: u64) -> String {
+pub(super) fn clock(secs: u64) -> String {
     let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
     if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
 }
@@ -146,7 +148,7 @@ impl Engine {
 
     /// The avatar or the settings changed: which zones are there now.
     pub(super) fn refresh_sps(&mut self) {
-        let on = self.integ.settings.adult.sps.enabled || self.integ.settings.adult.thrust.enabled || self.preg_wants_zones();
+        let on = self.integ.settings.adult.sps.enabled || self.integ.settings.adult.thrust.enabled || self.preg_wants_zones() || self.vore_wants_zones();
         let found = match &self.avatar {
             Some(a) if on => depth::zones(a.params.keys().map(String::as_str)),
             _ => Vec::new(),
@@ -158,13 +160,15 @@ impl Engine {
         }
         s.shown_at = 0;
         self.refresh_body();
+        self.refresh_vore();
+        self.refresh_cum();
     }
 
-    /// By their height, species and balls.
+    /// By their height, species and balls, and who they digested.
     fn shot(&self) -> Shot {
         let body = self.body();
         let species = body.map(Body::kind).unwrap_or_default();
-        Shot { ml: amount(self.tall()) * species.factor() * balls_factor(self.balls()), eggs: body.is_some_and(Body::lays) }
+        Shot { ml: amount(self.tall()) * species.factor() * balls_factor(self.balls()) * self.vore_boost(), eggs: body.is_some_and(Body::lays) }
     }
 
     /// Called every ~50 ms. True when the window has something new to show.
@@ -184,6 +188,8 @@ impl Engine {
         let deepest = depths.iter().flatten().copied().fold(0.0, f32::max);
         self.count_depth(deepest, Instant::now());
         self.preg_watch(&mut out, &zones, &depths, now);
+        let vore = self.vore_tick(&mut out, &zones, &depths, now);
+        self.cum_tick(&mut out, &zones, &depths, now);
         self.vest_tick(&mut out, deepest);
         self.speech_watch(&mut out, &zones, &depths, now);
         self.size_watch(&mut out);
@@ -201,7 +207,7 @@ impl Engine {
             self.sps_chat(&mut out, now, line);
             self.sps_send(&mut out, now, None);
             let quiet = SpsLive { rev: self.sps.live.rev, ..SpsLive::default() };
-            let new = self.sps.live != quiet || body;
+            let new = self.sps.live != quiet || body || vore;
             self.sps.live = quiet;
             return (out, new);
         }
@@ -217,9 +223,7 @@ impl Engine {
         s.tracker.partner_ms = cfg.partners.then(|| partner_ms(cfg.partner_s));
         let closed = s.tracker.step(&mut s.book, now, &readings, idle);
         // Told from how it ends, like someone finishing in the wearer.
-        if let Some(shot) = shot.filter(|_| s.finish.step(plug, &Plan::default(), now)) {
-            s.came(shot);
-        }
+        let came = shot.filter(|_| s.finish.step(plug, &Plan::default(), now)).is_some_and(|shot| s.came(shot));
         s.zones = zones;
         if closed {
             s.live.rev += 1;
@@ -228,12 +232,17 @@ impl Engine {
             s.saved_at = now;
             out.push(Action::SaveSps(Box::new(s.book.clone())));
         }
+        if came {
+            let more = self.vore_boost() > 1.0;
+            self.cum_start(&mut out, false, more);
+            self.vore_spent(&mut out);
+        }
         if closed && self.sps.book.total.sessions > sessions {
             self.sps_news(&mut out, &records);
         }
         let s = &mut self.sps;
         if !due && !closed {
-            return (out, false);
+            return (out, vore);
         }
         s.shown_at = now;
         let s = &mut self.sps;
@@ -245,9 +254,10 @@ impl Engine {
             pace: s.tracker.pace(now),
             session,
             shot: shot.map_or(0.0, |s| s.ml),
+            effect: self.cum.effect.clone(),
             rev: s.live.rev,
         };
-        let new = s.live != live || body;
+        let new = s.live != live || body || vore;
         s.live = live;
 
         let stats = (self.sharing && cfg.show.any()).then(|| self.sps_stats(now));
@@ -269,7 +279,9 @@ impl Engine {
             return false;
         }
         let shot = self.shot();
-        self.sps.came(shot);
+        if self.sps.came(shot) {
+            self.vore_spent(out);
+        }
         self.sps.saved_at = now;
         out.push(Action::SaveSps(Box::new(self.sps.book.clone())));
         true
@@ -378,12 +390,12 @@ impl Engine {
         self.sps.sent_at = 0;
     }
 
-    /// What the chatbox shows now: one line, the pregnancy's first. Nothing while the Chatbox integration is off.
+    /// What the chatbox shows now: one line, the pregnancy's first, and who is inside last. Nothing while the Chatbox integration is off.
     fn chat_now(&self, now: i64, sps: bool) -> Option<String> {
         if !self.integ.settings.chatbox.enabled {
             return None;
         }
-        self.preg_line(now).or_else(|| if sps { self.sps_line(now) } else { None })
+        self.preg_line(now).or_else(|| if sps { self.sps_line(now) } else { None }).or_else(|| self.vore_line(now))
     }
 
     /// The line with the stats, if there should be one.

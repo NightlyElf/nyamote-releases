@@ -89,7 +89,8 @@ impl Engine {
         let live = self.vest_ready() && !self.safe_mode && !self.panel_lock;
         let percent = |on: bool, l: f64| if live && on { (l.clamp(0.0, 1.0) * 100.0).round() as u8 } else { 0 };
         let heart = if live && v.heart { self.status.integrations.heart_rate.unwrap_or(0) } else { 0 };
-        let belly = percent(v.kicks && self.integ.settings.pregnancy_on(), self.felt.kick);
+        let struggle = percent(self.integ.settings.adult.vore.vest, self.vore.felt);
+        let belly = percent(v.kicks && self.integ.settings.pregnancy_on(), self.felt.kick).max(struggle);
         let deep = percent(v.deep, f64::from(deepest));
         let touches = live && v.touches;
         let f = &mut self.felt;

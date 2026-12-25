@@ -36,6 +36,7 @@ pub struct LiveIntegrations {
     pub pregnancy: Option<Pregnancy>,
     pub preg: super::PregView,
     pub sps: super::SpsLive,
+    pub vore: super::VoreLive,
     pub body: super::BodyLive,
     pub speech: crate::speech::SpeechLive,
     pub height: super::HeightLive,
@@ -156,6 +157,7 @@ impl Engine {
             counters: self.counters_listed(),
             locks: self.locks_listed(),
             sps: s.adult.sps.enabled && s.adult.sps.show.any(),
+            vore: s.adult.vore.enabled,
         }
     }
 
@@ -570,6 +572,7 @@ impl Engine {
             out.push(Action::Estim(EstimCmd::Stop(None)));
         }
         self.vest_quiet(&mut out);
+        self.vore_quiet(&mut out);
         out
     }
 

@@ -50,6 +50,7 @@ function showTab(name) {
   if (name === 'integrations') { renderInteg(); loadParams(); }
   if (name === 'stats') loadStats();
   if (name === 'preg') pregPage.render();
+  if (name === 'vore') vorePage.open();
   consoleTab(name === 'help');
 }
 for (const b of document.querySelectorAll('#tabs button')) b.addEventListener('click', () => showTab(b.dataset.tab));
@@ -203,7 +204,7 @@ function render() {
     el('span', { class: 'grow' }, el('b', {}, 'Listening for Bigger and Smaller'),
       ` ${crowd ? (integ?.height.mic ? 'Your microphone and everyone you hear in VRChat.' : 'Everyone you hear in VRChat.') : 'Your microphone.'} Only on this PC.`),
     el('button', { class: 'small', onclick: () => saveInteg((n) => { if (crowd) n.height.others = false; else n.height.voice = false; }) }, crowd ? 'Stop listening to others' : 'Turn off'));
-  $('asks').replaceChildren(...[came, mine, parent, hears, sizes].filter(Boolean), ...s.asks.map((a) => el('div', { class: 'card join' },
+  $('asks').replaceChildren(...[came, mine, parent, hears, sizes].filter(Boolean), ...vorePage.asks(), ...s.asks.map((a) => el('div', { class: 'card join' },
     el('span', { class: 'grow' }, el('b', {}, pregBook.who(a.name)), ` wants to join ${a.panel}`),
     el('button', { class: 'small primary', onclick: () => invoke('answer_ask', { viewer: a.viewer, admit: true }) }, 'Let in'),
     el('button', { class: 'small', onclick: () => invoke('answer_ask', { viewer: a.viewer, admit: false }) }, 'No'))));
@@ -573,6 +574,41 @@ async function pickParam({ title, value = '', auto = '', fits = () => true, sens
   });
 }
 
+/** One of the avatars the website knows, as { id, name }, or null when closed. Asked only when this opens. */
+function pickAvatar(title, skip = []) {
+  document.querySelector('.ask-scrim')?.dispatchEvent(new Event('cancel'));
+  return new Promise((resolve) => {
+    let all = null, wrong = '';
+    const done = (answer) => {
+      scrim.remove();
+      document.removeEventListener('keydown', onKey, true);
+      resolve(answer);
+    };
+    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); done(null); } };
+    const list = el('div', { class: 'pick-list' });
+    const search = el('input', { type: 'text', spellcheck: 'false', maxlength: '128', placeholder: 'Search', 'aria-label': 'Search avatars', oninput: () => draw(),
+      onkeydown: (e) => { if (e.key === 'Enter' && search.value.trim()) { e.preventDefault(); list.querySelector('button')?.click(); } } });
+    const note = (text) => el('p', { class: 'hint' }, text);
+    const draw = () => {
+      if (!all) return list.replaceChildren(note(wrong || 'Loading'));
+      const q = search.value.trim().toLowerCase(), found = all.filter((a) => a.name.toLowerCase().includes(q));
+      list.replaceChildren(...found.slice(0, PICK_SHOWN).map((a) => el('button', { onclick: () => done(a) }, el('span', {}, a.name || 'Unnamed avatar'), a.id === status?.avatar_id && el('span', { class: 'hint' }, 'You wear it now'))),
+        ...(found.length > PICK_SHOWN ? [note(`${found.length - PICK_SHOWN} more. Search to find them.`)] : []),
+        ...(found.length ? [] : [note(q ? 'No avatar has that name.' : skip.length ? 'All your avatars are here already.' : 'No avatars on the website yet.')]));
+    };
+    const scrim = el('div', { class: 'ask-scrim', onclick: (e) => { if (e.target === scrim) done(null); } },
+      el('div', { class: 'card ask pick', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+        el('h2', {}, title), el('p', {}, 'Your avatars on the website'), search, list,
+        el('div', { class: 'acts' }, el('button', { onclick: () => done(null) }, 'Cancel'))));
+    scrim.addEventListener('cancel', () => done(null));
+    document.addEventListener('keydown', onKey, true);
+    document.body.append(scrim);
+    draw();
+    search.focus();
+    invoke('site_avatars').then((x) => { all = x.filter((a) => !skip.includes(a.id)); }, (err) => { wrong = String(err); }).then(draw);
+  });
+}
+
 /** The button that shows the chosen parameter and opens the list. */
 function pickButton(value, empty, opts, set) {
   return el('button', { class: `small pick-btn${value ? ' mono' : ''}`, title: value || empty, onclick: async () => {
@@ -696,6 +732,7 @@ const XS_TOPICS = [
   { id: 'kicks', name: 'Kicks', hint: 'Every time the belly moves', quiet: true, when: (i) => i.adult.pregnancy.enabled },
   { id: 'speech', name: 'Speech test', hint: 'A phrase that counted, or would have', when: (i) => i.adult.pregnancy.enabled && i.speech.enabled && i.adult.pregnancy.speech?.enabled },
   { id: 'sps', name: 'SPS stats', hint: 'Thrusts, time and records after a session', when: (i) => i.adult.sps.enabled },
+  { id: 'vore', name: 'Vore', hint: 'Eaten, let out, digested, and who asks', when: (i) => i.adult.vore.enabled },
   { id: 'shocks', name: 'Shocks', hint: 'What a viewer sent to your shocker', when: (i) => i.adult.openshock.enabled || i.adult.pishock.enabled || i.adult.shock_button.enabled },
   { id: 'toys', name: 'Toys', hint: 'Connected, disconnected, viewers start using them', when: (i) => i.adult.toys.enabled || i.adult.lovense.enabled },
   { id: 'estim', name: 'E-stim', hint: 'Connected, disconnected, low battery, viewers start using it', when: (i) => i.adult.coyote.enabled },
@@ -825,8 +862,8 @@ const INTEGS = [
     on: (i) => i.chatbox.enabled,
     state: (i) => {
       if (!i.chatbox.enabled) return ['off', 'Off'];
-      const { sps, pregnancy: { enabled, plan } } = i.adult, preg = enabled && plan.run;
-      const n = [sps.enabled && sps.chatbox, preg && plan.chat_events, preg && plan.chat_week].filter(Boolean).length;
+      const { sps, vore, pregnancy: { enabled, plan } } = i.adult, preg = enabled && plan.run;
+      const n = [sps.enabled && sps.chatbox, vore.enabled && vore.chatbox, preg && plan.chat_events, preg && plan.chat_week].filter(Boolean).length;
       return n ? ['ok', plural(n, 'line on', 'lines on')] : ['warn', 'Not used yet'];
     },
     cards: chatboxCards },
@@ -941,6 +978,10 @@ const INTEGS = [
       return live.pregnancy ? ['ok', pregText(live.pregnancy)] : ['warn', 'No pregnancy system on this avatar'];
     },
     cards: pregnancyCards },
+  { id: 'vore', name: 'Vore', adult: true, group: 'avatar',
+    on: (i) => i.adult.vore.enabled,
+    state: vorePage.state,
+    cards: vorePage.cards },
 ].filter((x) => !(LINUX && x.windows));
 
 // A group without integrations on this system gets no filter.
@@ -1076,7 +1117,8 @@ function lockCards(service, i, live) {
 /** What the settings pane is built from besides the settings. */
 function integShape(live) {
   return JSON.stringify([live.vest, live.shockers_found ?? [], (live.toys ?? []).map((t) => t.id), live.locks ?? [], integSel === 'pregnancy' && [pregShape(live), speechShape(live)],
-    integSel === 'speech' && speechShape(live), integSel === 'height' && status?.experiment, integSel === 'sps' && [status?.experiment, status?.avatar_id, live.body?.suggest, live.body?.balls?.[0]]]);
+    integSel === 'speech' && speechShape(live), integSel === 'height' && status?.experiment, integSel === 'sps' && [live.sps?.effect, status?.experiment, status?.avatar_id, live.body?.suggest, live.body?.balls?.[0]],
+    integSel === 'vore' && [live.vore?.me_sensor, (live.vore?.ways ?? []).map((w) => [w.slider, w.sensor, w.tell])]]);
 }
 
 /** The list of tiles and the picked integration's settings. Rebuilt when the settings, the pick,
@@ -1100,6 +1142,7 @@ function renderInteg() {
   $('integ-detail').replaceChildren(...(sel ? sel.cards(integ, live) : []));
   $('stats-tab').hidden = !integ.adult.sps.enabled;
   $('preg-tab').hidden = !integ.adult.pregnancy.enabled;
+  vorePage.draw();
   $('start-steamvr').checked = integ.steamvr.enabled;
   $('sleep-row').hidden = LINUX || !integ.sleep.enabled;
   renderTiles();
@@ -1134,6 +1177,7 @@ function renderTiles() {
 }
 
 function onStatusInteg() {
+  vorePage.draw();
   const live = status?.integrations ?? {};
   const key = integShape(live);
   if (!$('tab-integrations').hidden && paramsKey !== avatarKey()) loadParams();
@@ -1207,9 +1251,24 @@ function spsCards(i) {
   cards.push(card(toggle('I have a cock', 'Counts how often you finish, and how much.', s.cock, (n, v) => { n.adult.sps.cock = v; }),
     s.cock && toggle('Realistic amounts', 'Off: fantasy amounts. Changes past numbers too.', i.adult.real_amounts, (n, v) => { n.adult.real_amounts = v; }),
     s.cock && el('p', { class: 'hint foot-note' }, `${i.adult.real_amounts ? 4 : 125} ml each time at 1.6 m, more when taller. It's a guess.`)));
-  if (s.cock) cards.push(bodyCard(i, status?.integrations ?? {}, true));
+  if (s.cock) cards.push(effectCard(i, status?.integrations?.sps?.effect), bodyCard(i, status?.integrations ?? {}, true));
   cards.push(chatboxLink('Thrusts, time and more during a session.'));
   return cards;
+}
+
+/** The avatar's own cum effect, such as Thicc Water. */
+function effectCard(i, found) {
+  const c = i.adult.sps.effect, set = (f) => (n, v) => { n.adult.sps.effect[f] = v; };
+  const sp = i.adult.pregnancy.speech ?? {}, talks = status?.experiment && i.speech.enabled && sp.enabled && sp.mic && sp.plug && sp.counts;
+  return card(toggle('Cum effect', 'Starts Thicc Water, or another toggle, when you finish.', c.on, set('on')),
+    c.on && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Toggle'),
+      pickButton(c.param, found ? `Automatic: ${found}` : 'Automatic: none found', { title: 'Toggle of the cum effect', auto: 'Find Thicc Water', fits: (p) => p.kind === 'bool' && p.writable },
+        (v) => saveInteg((n) => { n.adult.sps.effect.param = v.slice(0, 128); }))),
+    c.on && c.param && !found && status?.avatar_id && el('p', { class: 'hint warn foot-note' }, 'Not on the avatar you wear.'),
+    c.on && numberRow('Stays on for', c.secs, 1, 60, set('secs'), 's'),
+    c.on && status?.experiment && toggle('When I say it', talks ? 'Only your microphone.' : 'Needs "My voice counts" in the speech test.', c.voice, set('voice')),
+    c.on && toggle('When Nyamote notices it', 'A guess from how you move, so it can be off.', c.auto, set('auto')),
+    c.on && toggle('Starting it from my menu counts', 'As one time, during a session.', c.count, set('count')));
 }
 
 // The names, how much they come next to a humanoid, and whether they leave eggs; as in species.rs.
@@ -1253,7 +1312,11 @@ function bodyCard(i, all, cock) {
     cock && liveRow('Each time now', 'live-shot'),
   ];
   const others = Object.entries(s.bodies).filter(([a]) => a !== id).sort((x, y) => x[1].name.localeCompare(y[1].name));
-  return card(el('div', { class: 'row head' }, 'Species of your avatars'), ...mine,
+  const add = async () => {
+    const a = await pickAvatar('Pick an avatar', [id, ...Object.keys(s.bodies)].filter(Boolean));
+    if (a) saveInteg((n) => { n.adult.bodies[a.id] ??= { name: a.name, species: null, eggs: null, balls: true, balls_param: '' }; });
+  };
+  return card(el('div', { class: 'row head' }, 'Species of your avatars', el('button', { class: 'small', onclick: add }, 'Add avatar')), ...mine,
     ...others.map(([a, o]) => {
       const row = selectRow(o.name || 'Unnamed avatar', o.species ?? '', speciesOptions(!o.species, cock), (n, v) => { n.adult.bodies[a].species = v || null; });
       const pick = row.lastChild;
@@ -1535,12 +1598,21 @@ function groupsCard(plan) {
       id && mine !== k && el('div', { class: 'row' }, el('span', { class: 'dim ellipsis' }, name), el('button', { class: 'small', onclick: () => edit((gs) => {
         gs.forEach((x) => { delete x.avatars[id]; });
         gs[k].avatars[id] = name;
-      }) }, 'Add this avatar')));
+      }) }, 'Add this avatar')),
+      el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Another avatar'), el('button', { class: 'small', onclick: async () => {
+        const a = await pickAvatar(`Add to ${g.name}`, Object.keys(g.avatars));
+        if (a) edit((gs) => {
+          const to = gs.find((x) => x.id === g.id);
+          if (!to) return;
+          gs.forEach((x) => { delete x.avatars[a.id]; });
+          to.avatars[a.id] = a.name;
+        });
+      } }, 'Pick')));
   });
   return card(el('div', { class: 'row head' }, 'Avatar groups', groups.length < 20 && el('button', { class: 'small', onclick: () => edit((gs) => {
     gs.push({ id: crypto.randomUUID(), name: `Group ${gs.length + 1}`, avatars: id && mine < 0 ? { [id]: name } : {} });
   }) }, 'New group')), ...rows,
-    el('p', { class: 'hint foot-note' }, 'They share one pregnancy. Wear an avatar to add it.'));
+    el('p', { class: 'hint foot-note' }, 'Avatars in a group share one pregnancy.'));
 }
 
 /** Kicks, contractions and births on the wearer's own devices. */
@@ -1670,6 +1742,7 @@ function chatboxCards(i) {
     s.chatbox && textRow('Text', s.chat_text, (n, v) => { n.adult.sps.chat_text = v || SPS_LINE; }, { maxlength: '144', 'aria-label': 'SPS stats text' }),
     s.chatbox && el('p', { class: 'hint foot-note' }, 'Use {thrusts}, {time}, {pace}, {depth}, {today} or {total}.'),
     s.chatbox && !s.enabled && openRow('sps', false, 'SPS stats')));
+  cards.push(vorePage.chatCard(i));
   const lines = plan.chat_events || plan.chat_week;
   cards.push(card(el('div', { class: 'row head' }, 'Pregnancy'),
     toggle('Tell what happens', 'Kicks, labor, birth and the answer.', plan.chat_events, set('chat_events')),
@@ -2042,6 +2115,7 @@ $('reply-form').addEventListener('submit', async (e) => {
 const CONSOLE_KEEP = 500;
 let consoleSince = 0;
 let consoleTimer = null;
+let consoleHid = false;
 
 function stamp(ms) {
   const d = new Date(ms);
@@ -2049,20 +2123,45 @@ function stamp(ms) {
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
 }
 
+const ARROW = { out: '↑', in: '↓', note: '•' };
+
+function consoleLine(l) {
+  const head = [el('span', { class: 'dim' }, stamp(l.at)), el('span', { class: 'dir' }, ARROW[l.dir]),
+    el('span', { class: 'grow what' }, l.text, l.detail && el('span', { class: 'dim' }, `  ${l.detail}`))];
+  const li = el('li', { class: `${l.dir}${l.private ? ' private' : ''}` }, l.raw ? el('details', {}, el('summary', {}, ...head), el('pre', {}, l.raw)) : el('div', { class: 'line' }, ...head));
+  li.line = l;
+  return li;
+}
+
+/** Hide what the search and the filter leave out. */
+function filterConsole(items = $('console').children) {
+  const find = $('console-search').value.trim().toLowerCase(), kind = $('console-kind').value, hide = pregBook.streaming();
+  for (const li of items) {
+    const l = li.line, text = hide && l.private ? '' : `${l.text} ${l.detail ?? ''} ${l.raw ?? ''}`.toLowerCase();
+    li.hidden = !!(kind && l.kind !== kind) || !text.includes(find);
+  }
+  $('console-empty').textContent = $('console').childElementCount ? 'Nothing matches.' : 'Nothing yet.';
+  $('console-empty').hidden = [...$('console').children].some((li) => !li.hidden);
+}
+
 async function pollConsole() {
+  // Names stay hidden while the wearer streams.
+  if ($('console').classList.toggle('hide-names', pregBook.streaming()) !== consoleHid) {
+    consoleHid = !consoleHid;
+    filterConsole();
+  }
   let lines;
   try { lines = await invoke('console', { since: consoleSince }); } catch { return; }
   if (lines.length === 0) return;
   const list = $('console');
   const follow = $('console-follow').checked;
-  list.append(...lines.map((l) => el('li', { class: l.dir },
-    el('span', { class: 'dim' }, stamp(l.at)),
-    el('span', { class: 'dir' }, l.dir === 'out' ? '↑' : '↓'),
-    el('span', { class: 'grow' }, l.text))));
+  const items = lines.map(consoleLine);
+  list.append(...items);
   while (list.childElementCount > CONSOLE_KEEP) list.firstElementChild.remove();
   consoleSince = lines[lines.length - 1].n;
-  $('console-empty').hidden = true;
-  if (follow) list.scrollTop = list.scrollHeight;
+  filterConsole(items);
+  // Stay put while a message is open to read.
+  if (follow && !list.querySelector('details[open]')) list.scrollTop = list.scrollHeight;
 }
 
 function consoleTab(open) {
@@ -2078,7 +2177,15 @@ function consoleTab(open) {
 $('console-clear').addEventListener('click', async () => {
   await invoke('clear_console');
   $('console').replaceChildren();
-  $('console-empty').hidden = false;
+  filterConsole();
+});
+$('console-search').addEventListener('input', () => filterConsole());
+$('console-kind').addEventListener('change', () => filterConsole());
+$('console-copy').addEventListener('click', async (e) => {
+  const hide = pregBook.streaming(), b = e.currentTarget;
+  const text = [...$('console').children].filter((li) => !li.hidden).map(({ line: l }) => `${stamp(l.at)} ${ARROW[l.dir]} ${hide && l.private ? '(hidden)' : [l.text, l.detail].filter(Boolean).join('  ')}`).join('\n');
+  try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; } catch { b.textContent = 'Could not copy'; }
+  setTimeout(() => { b.textContent = 'Copy'; }, 1500);
 });
 
 // --- record ---------------------------------------------------------------
@@ -2398,13 +2505,14 @@ tauri.event.listen('status', (e) => {
 });
 tauri.event.listen('update-progress', (e) => { if ($('update-now').disabled) $('update-now').textContent = `Downloading ${e.payload}%`; });
 tauri.event.listen('bridge-event', (e) => {
-  if (e.payload.kind === 'ask' || e.payload.kind === 'came') showTab('home');
+  if (e.payload.kind === 'ask' || e.payload.kind === 'came' || e.payload.kind === 'vore_ask') showTab('home');
 });
 $('pair-again').addEventListener('click', () => {
   paired = false;
   render();
 });
 
+vorePage.wire();
 refresh().then(loadReports);
 
 // The server is under maintenance: why, the admin's words, and when it should be back.

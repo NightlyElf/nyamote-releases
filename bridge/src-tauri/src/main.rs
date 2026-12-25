@@ -421,6 +421,13 @@ async fn avatar_params(state: State<'_, App>) -> CmdResult<Vec<nyamote_bridge::e
     Ok(state.bridge.pick_params().await)
 }
 
+/// The avatars the website knows, for the lists that ask for one.
+#[tauri::command]
+async fn site_avatars(state: State<'_, App>) -> CmdResult<serde_json::Value> {
+    let (url, token) = server_login(&state)?;
+    reports::avatars(&url, &token).await.map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn list_blocked(state: State<'_, App>) -> CmdResult<serde_json::Value> {
     let (url, token) = server_login(&state)?;
@@ -511,6 +518,17 @@ fn download_speech(state: State<'_, App>, lang: nyamote_bridge::speech::Lang) {
 #[tauri::command]
 fn resize(state: State<'_, App>, way: nyamote_bridge::speech::size::Way) {
     state.bridge.send(Command::Size(way));
+}
+
+#[tauri::command]
+fn vore(state: State<'_, App>, cmd: nyamote_bridge::engine::VoreCmd) {
+    state.bridge.send(Command::Vore(cmd));
+}
+
+/// The history and totals for the Vore page. Nothing is asked of the server.
+#[tauri::command]
+async fn vore_book(state: State<'_, App>) -> CmdResult<nyamote_bridge::engine::VoreBook> {
+    state.bridge.vore_book().await.ok_or_else(|| "The bridge is closing.".to_owned())
 }
 
 #[tauri::command]
@@ -618,6 +636,7 @@ fn main() {
                 pregnancy_file: Some(data_dir.join("pregnancy.json")),
                 locks_file: Some(data_dir.join("locks.json")),
                 sps_file: Some(data_dir.join("sps-stats.json")),
+                vore_file: Some(data_dir.join("vore.json")),
                 speech_dir: Some(data_dir.join("speech")),
                 ..Options::default()
             };
@@ -676,7 +695,7 @@ fn main() {
                 loop {
                     match events.recv().await {
                         Ok(ev) => {
-                            if matches!(ev, UiEvent::Ask { .. } | UiEvent::Came) {
+                            if matches!(ev, UiEvent::Ask { .. } | UiEvent::Came | UiEvent::VoreAsk { .. }) {
                                 show_window(&handle);
                             }
                             let _ = handle.emit("bridge-event", &ev);
@@ -729,6 +748,8 @@ fn main() {
             save_card,
             sps_stats,
             reset_sps,
+            vore,
+            vore_book,
             download_speech,
             resize,
             test_overlay,
@@ -760,6 +781,7 @@ fn main() {
             file_report,
             reply_report,
             avatar_params,
+            site_avatars,
             list_blocked,
             open_source,
             ask_param_review,

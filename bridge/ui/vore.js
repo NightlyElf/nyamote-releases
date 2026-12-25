@@ -1,0 +1,237 @@
+// Vore: its settings, and its page with who is inside, what happened and the achievements. The names stay on
+// this PC and are hidden while streaming. Uses the helpers of app.js, which runs after this file.
+'use strict';
+
+const vorePage = (() => {
+  const KINDS = ['oral', 'cock', 'breast'];
+  const NAME = { oral: 'Vore', cock: 'Cock vore', breast: 'Breast vore' };
+  const WHERE = { oral: 'belly', cock: 'balls', breast: 'breasts' };
+  const STAGE = { swallow: 'Going down', held: 'Held', digest: 'Digesting' };
+  const EATEN_LINE = '♡ Inside someone for {time}';
+  const LINE = '♡ {inside} inside for {time}';
+
+  let book = null;
+  let rev = -1;
+  let busy = false;
+  let shape = '';
+  let mshape = '';
+
+  const live = () => status?.integrations?.vore ?? {};
+  const cfg = () => integ?.adult.vore;
+  const who = (name) => name ? pregBook.who(name) : 'Someone';
+  const send = async (cmd) => {
+    try { await invoke('vore', { cmd }); showError('vore-error', null); } catch (err) { showError('vore-error', err); }
+  };
+  const btn = (text, onclick, cls = '') => el('button', { class: `small ${cls}`, onclick }, text);
+
+  // --- settings ---
+
+  function state(i, l) {
+    const v = i.adult.vore, on = KINDS.filter((k) => v[k].on);
+    if (!v.enabled) return ['off', 'Off'];
+    if (!on.length) return ['warn', 'Pick a kind'];
+    if (!status?.avatar_id) return ['warn', 'Waiting for VRChat'];
+    const none = (l.vore?.ways ?? []).find((w) => !w.slider);
+    if (none) return ['warn', `No slider for your ${WHERE[none.kind]}`];
+    const n = l.vore?.inside?.length ?? 0;
+    return ['ok', n ? `${n} inside` : 'Nobody inside'];
+  }
+
+  function wayCard(v, kind, l) {
+    const w = v[kind], set = (f) => (n, x) => { n.adult.vore[kind][f] = x; };
+    const found = (l.vore?.ways ?? []).find((x) => x.kind === kind)?.slider;
+    const pick = (f) => (x) => saveInteg((n) => { n.adult.vore[kind][f] = x.slice(0, 128); });
+    // As found on this avatar: VRCFury can change the start of a name.
+    const own = (l.vore?.ways ?? []).find((x) => x.kind === kind) ?? {}, auto = (name) => name ? `Automatic: ${name}` : 'None';
+    const note = status?.avatar_id && ['slider', 'sensor', 'tell'].some((f) => w[f] && !own[f]) ? 'Not on the avatar you wear.' : '';
+    return card(toggle(NAME[kind], `They end up in your ${WHERE[kind]}.`, w.on, set('on')),
+      w.on && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Size slider'),
+        pickButton(w.slider, found ? `Automatic: ${found}` : 'Automatic: none found', { title: `Slider for your ${WHERE[kind]}`, auto: 'Find it on the avatar', fits: (p) => p.kind === 'float' && p.writable }, pick('slider'))),
+      w.on && numberRow('Biggest', w.max, 10, 100, set('max'), '%'),
+      w.on && el('div', { class: 'row' }, el('span', {}, 'Eats by itself', el('span', { class: 'hint' }, 'When this sensor or toggle goes on.')),
+        pickButton(w.sensor, auto(own.sensor), { title: 'Sensor that eats someone', auto: 'None', fits: (p) => p.kind !== 'int' }, pick('sensor'))),
+      w.on && (w.sensor || own.sensor) && toggle('Let out when it goes off', 'For a toggle that stays on while someone is inside.', w.follow, set('follow')),
+      w.on && el('div', { class: 'row' }, el('span', {}, 'Tell another system', el('span', { class: 'hint' }, 'Set while someone is inside.')),
+        pickButton(w.tell, auto(own.tell), { title: 'Parameter to set', auto: 'None', fits: (p) => p.writable && p.name !== found }, pick('tell'))),
+      w.on && kind === 'cock' && toggle('Eats from SPS', 'Whoever is all the way on your plug for 3 seconds.', w.sps, set('sps')),
+      w.on && kind === 'cock' && el('p', { class: 'hint foot-note' }, `Digest someone and you cum 3x as much, 3 times.${integ.adult.sps.enabled && integ.adult.sps.cock ? '' : ' Needs "I have a cock" in SPS stats.'}`),
+      note && el('p', { class: 'hint warn foot-note' }, note));
+  }
+
+  function cards(i, l) {
+    const v = i.adult.vore, set = (f) => (n, x) => { n.adult.vore[f] = x; }, eset = (f) => (n, x) => { n.adult.vore.eaten[f] = x; };
+    const main = card(toggle('Vore', 'Your body grows with whoever is inside.', v.enabled, set('enabled')),
+      v.enabled && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Who is inside, and your numbers'), btn('Open Vore', () => showTab('vore'))));
+    if (!v.enabled) return [main];
+    return [main, ...KINDS.map((k) => wayCard(v, k, l)),
+      card(el('div', { class: 'row head' }, 'How it goes'),
+        numberRow('Going down takes', v.swallow_s, 3, 600, set('swallow_s'), 's'),
+        numberRow('Biggest at', v.full_at, 1, 20, set('full_at'), 'people'),
+        toggle('They struggle', 'Now and then, by themselves.', v.struggle, set('struggle')),
+        toggle('Digestion', 'Off: they stay until you let them out.', v.digest, set('digest')),
+        v.digest && numberRow('Starts after', v.hold_min, 0, 1440, set('hold_min'), 'min'),
+        v.digest && numberRow('Takes', v.digest_min, 1, 1440, set('digest_min'), 'min')),
+      card(el('div', { class: 'row head' }, 'What viewers can do'),
+        toggle('Make them struggle', '', v.viewers_struggle, set('viewers_struggle')),
+        toggle('Ask to be eaten', 'You answer each time.', v.viewers_ask, set('viewers_ask')),
+        el('p', { class: 'hint foot-note' }, 'Only on panels with the Vore widget on. They never see names.')),
+      card(toggle('I can get eaten', 'Notices it from PreyThing, or another sensor.', v.eaten.on, eset('on')),
+        v.eaten.on && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Sensor'),
+          pickButton(v.eaten.sensor, l.vore?.me_sensor ? `Automatic: ${l.vore.me_sensor}` : 'Automatic: none found', { title: 'Sensor that feels you got eaten', auto: 'Find it on the avatar', fits: (p) => p.kind !== 'int' },
+            (x) => saveInteg((n) => { n.adult.vore.eaten.sensor = x.slice(0, 128); }))),
+        v.eaten.on && toggle('Show it on panels', 'Never who.', v.eaten.show, eset('show'))),
+      card(toggle('Feel struggles on the vest', i.vest.enabled ? '' : 'Needs Haptic vest.', v.vest, set('vest'))),
+      chatboxLink('How many are inside, and for how long.')];
+  }
+
+  function chatCard(i) {
+    const v = i.adult.vore;
+    return card(toggle('Vore', 'Shows while someone is inside.', v.chatbox, (n, x) => { n.adult.vore.chatbox = x; }),
+      v.chatbox && textRow('Text', v.chat_text, (n, x) => { n.adult.vore.chat_text = x || LINE; }, { maxlength: '144', 'aria-label': 'Vore text' }),
+      v.chatbox && el('p', { class: 'hint foot-note' }, 'Use {inside}, {time}, {stage} or {total}.'),
+      v.chatbox && v.eaten.on && textRow('When you\'re inside', v.eaten.chat_text, (n, x) => { n.adult.vore.eaten.chat_text = x || EATEN_LINE; }, { maxlength: '144', 'aria-label': 'Eaten text' }),
+      v.chatbox && v.eaten.on && el('p', { class: 'hint foot-note' }, 'Use {time} or {stage}.'),
+      v.chatbox && !v.enabled && openRow('vore', false, 'Vore'));
+  }
+
+  // --- home ---
+
+  /** Viewers who ask to be eaten. */
+  const asks = () => (live().asks ?? []).map((a) => el('div', { class: 'card join' },
+    el('span', { class: 'grow' }, el('b', {}, who(a.name)), ` wants to be in your ${WHERE[a.kind]}`),
+    btn('Eat', () => send({ do: 'answer', who: a.who, yes: true }), 'primary'),
+    btn('No', () => send({ do: 'answer', who: a.who, yes: false }))));
+
+  // --- the page ---
+
+  function row(p) {
+    const hide = pregBook.streaming();
+    const name = hide ? el('b', {}, p.name ? 'Name hidden' : 'Someone')
+      : el('input', { type: 'text', maxlength: '32', spellcheck: 'false', placeholder: 'Someone', 'aria-label': 'Name', onchange: (e) => send({ do: 'name', id: p.id, name: e.target.value.trim() }) });
+    if (!hide) name.value = p.name;
+    return el('div', { class: 'prey', 'data-id': String(p.id) },
+      el('div', { class: 'top' }, name, el('span', { class: 'hint' })),
+      el('div', { class: 'meter', role: 'progressbar', 'aria-label': 'Progress', 'aria-valuemin': '0', 'aria-valuemax': '100' }, el('span', {})),
+      el('div', { class: 'acts' },
+        cfg().digest && p.stage === 'held' && btn('Digest now', () => send({ do: 'digest', id: p.id })),
+        btn('Let out', () => send({ do: 'out', id: p.id }), 'primary'),
+        btn('Never happened', () => send({ do: 'undo', id: p.id }))));
+  }
+
+  /** The wearer inside someone. */
+  function mine(me) {
+    if (!me) {
+      const by = el('input', { type: 'text', maxlength: '32', spellcheck: 'false', placeholder: 'Who, if you like', 'aria-label': 'Who ate you' });
+      return [by, el('div', { class: 'vore-acts' }, btn('Someone ate me', () => send({ do: 'in', name: by.value.trim() }), 'primary'))];
+    }
+    const hide = pregBook.streaming();
+    const name = hide ? el('b', {}, me.name ? 'Name hidden' : 'Someone')
+      : el('input', { type: 'text', maxlength: '32', spellcheck: 'false', placeholder: 'Someone', 'aria-label': 'Who ate you', onchange: (e) => send({ do: 'by', name: e.target.value.trim() }) });
+    if (!hide) name.value = me.name;
+    return [el('div', { class: 'prey' }, el('div', { class: 'top' }, name, el('span', { class: 'hint' })),
+      me.digest > 0 && el('div', { class: 'meter', role: 'progressbar', 'aria-label': 'Progress', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(me.digest) }, el('span', { style: `width: ${me.digest}%` })),
+      el('div', { class: 'acts' }, btn('I got out', () => send({ do: 'left' }), 'primary'), btn('Never happened', () => send({ do: 'not_in' }))))];
+  }
+
+  /** Redrawn when someone comes, goes or gets further; the rest only changes its text, so a click always lands. */
+  function draw() {
+    const v = cfg();
+    $('vore-tab').hidden = !v?.enabled;
+    if ($('tab-vore').hidden) return;
+    if (!v?.enabled) return showTab('integrations');
+    const l = live(), inside = l.inside ?? [], on = KINDS.filter((k) => v[k].on);
+    const now = JSON.stringify([on, v.digest, pregBook.streaming(), inside.map((p) => [p.id, p.name, p.stage]), (l.ways ?? []).map((w) => w.slider), status?.avatar_id]);
+    if (now !== shape && !$('vore-inside').contains(document.activeElement?.closest('input') ?? null)) {
+      shape = now;
+      $('vore-inside').replaceChildren(...(inside.length ? inside.map(row) : [el('p', { class: 'empty-s' }, 'Nobody.')]));
+      $('vore-out').hidden = inside.length < 2;
+      $('vore-try').hidden = !inside.length;
+      $('vore-eat').replaceChildren(...(on.length ? on.map((k) => btn(NAME[k], () => {
+        send({ do: 'eat', kind: k, name: $('vore-name').value.trim() });
+        $('vore-name').value = '';
+      }, 'primary')) : [btn('Pick a kind', () => { goTo('vore'); showTab('integrations'); })]));
+      $('vore-sizes').replaceChildren(...on.map((k) => {
+        const slider = (l.ways ?? []).find((w) => w.kind === k)?.slider;
+        return el('div', { class: 'size', 'data-kind': k }, el('span', {}, WHERE[k][0].toUpperCase() + WHERE[k].slice(1)),
+          el('span', { class: `hint ellipsis${slider || !status?.avatar_id ? '' : ' warn'}`, title: slider ?? '' }, slider ?? (status?.avatar_id ? 'No slider on this avatar' : 'No avatar yet')),
+          el('b', {}), el('div', { class: 'meter' }, el('span', {})));
+      }));
+    }
+    $('vore-mine-box').hidden = !v.eaten.on;
+    const me = l.me ?? null, mnow = JSON.stringify([me && [me.name, me.digest, me.at], pregBook.streaming()]);
+    if (mnow !== mshape && !$('vore-mine').contains(document.activeElement?.closest('input') ?? null)) {
+      mshape = mnow;
+      $('vore-mine').replaceChildren(...mine(me));
+    }
+    const line = me && $('vore-mine').querySelector('.hint');
+    if (line) line.textContent = `${me.digest ? 'Digesting' : 'Held'} · ${span(Math.max(0, Date.now() - me.at))}`;
+    $('vore-boost').textContent = l.boost ? `You cum 3x as much, ${count(l.boost, 'more time', 'more times')}.` : '';
+    $('vore-count').textContent = inside.length ? `${inside.length} now` : '';
+    for (const p of inside) {
+      const r = $('vore-inside').querySelector(`[data-id="${p.id}"]`);
+      if (!r) continue;
+      r.querySelector('.hint').textContent = [`${STAGE[p.stage]} in your ${WHERE[p.kind]}`, span(Math.max(0, Date.now() - p.at)), p.struggles && count(p.struggles, 'struggle', 'struggles'), p.viewer && 'from a panel'].filter(Boolean).join(' · ');
+      const bar = r.querySelector('.meter');
+      bar.hidden = p.stage === 'held';
+      bar.setAttribute('aria-valuenow', String(p.pct));
+      bar.firstChild.style.width = `${p.pct}%`;
+    }
+    for (const w of l.ways ?? []) {
+      const r = $('vore-sizes').querySelector(`[data-kind="${w.kind}"]`);
+      if (!r) continue;
+      r.querySelector('b').textContent = `${w.size}%`;
+      r.querySelector('.meter span').style.width = `${w.size}%`;
+    }
+    if (rev !== (l.rev ?? 0)) load();
+  }
+
+  async function load() {
+    if (busy) return;
+    busy = true;
+    rev = live().rev ?? 0;
+    try { book = await invoke('vore_book'); drawBook(); } catch (err) { showError('vore-error', err); }
+    busy = false;
+  }
+
+  function drawBook() {
+    if (!book) return;
+    const t = book.total, tile = (title, n) => el('div', {}, el('span', { class: 'hint' }, title), el('b', {}, n));
+    $('vore-sums').replaceChildren(tile('Eaten', num.format(t.eaten)), tile('Let out', num.format(t.out)), tile('Digested', num.format(t.digested)), tile('Struggles', num.format(t.struggles)));
+    $('vore-records').textContent = t.eaten ? `Longest ${span(t.longest_ms)} · most at once ${book.most}` : '';
+    statsTable('vore-kinds', ['Kind', 'Eaten', 'Let out', 'Digested', 'Longest'],
+      KINDS.filter((k) => book.sums[k]?.eaten).map((k) => { const s = book.sums[k]; return [NAME[k], num.format(s.eaten), num.format(s.out), num.format(s.digested), span(s.longest_ms)]; }), 'Nobody yet.');
+    const m = book.me_sum;
+    $('vore-mine-sum').textContent = m.eaten ? `${count(m.eaten, 'time', 'times')} · digested ${num.format(m.digested)} · longest ${span(m.longest_ms)}` : '';
+    const rows = [...book.past.map((p) => [p.at, NAME[p.kind], num.format(p.struggles), p, 'Let out']), ...book.me_past.map((p) => [p.at, 'Ate you', '', p, 'You got out'])].sort((a, b) => b[0] - a[0]);
+    statsTable('vore-past', ['When', 'Who', 'Kind', 'Time inside', 'Struggles', 'How it ended'],
+      rows.map(([at, kind, struggles, p, got]) => [when(at / 1000), who(p.name), kind, span(p.until - p.at), struggles, p.end === 'digested' ? 'Digested' : got]), 'Nobody yet.');
+    $('vore-got').textContent = `${book.awards.filter((a) => a.at).length} of ${book.awards.length}`;
+    $('vore-awards').replaceChildren(...[...book.awards].sort((a, b) => !!b.at - !!a.at).map((a) => el('div', { class: a.at ? 'got' : '' },
+      el('div', {}, el('b', {}, a.name), el('span', { class: 'hint' }, a.at ? when(a.at / 1000) : a.hint)))));
+  }
+
+  /** The page was opened. */
+  function open() {
+    shape = mshape = '';
+    rev = -1;
+    draw();
+  }
+
+  function wire() {
+    $('vore-out').addEventListener('click', () => send({ do: 'out_all' }));
+    $('vore-try').addEventListener('click', () => send({ do: 'struggle' }));
+    $('vore-settings').addEventListener('click', () => { goTo('vore'); showTab('integrations'); });
+    $('vore-reset').addEventListener('click', async () => {
+      if (await ask('Your numbers, history and achievements go. Whoever is inside stays.', { title: 'Reset vore?', ok: 'Reset', danger: true })) send({ do: 'reset' });
+    });
+    // Streaming hides the names, and the time goes on.
+    let hid = false;
+    setInterval(() => {
+      if ($('tab-vore').hidden) return;
+      if (hid !== pregBook.streaming()) { hid = pregBook.streaming(); drawBook(); }
+      draw();
+    }, 1000);
+  }
+
+  return { KINDS, state, cards, chatCard, asks, draw, open, wire };
+})();

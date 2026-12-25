@@ -9,6 +9,7 @@
   <script src="preg.js" defer></script>
   <script src="pregfamily.js" defer></script>
   <script src="pregbook.js" defer></script>
+  <script src="vore.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -33,6 +34,7 @@
       <button data-tab="integrations">Integrations <span id="integ-count" class="count warn" title="Need attention" hidden></span></button>
       <button id="stats-tab" data-tab="stats" hidden>Stats</button>
       <button id="preg-tab" data-tab="preg" hidden>Pregnancy</button>
+      <button id="vore-tab" data-tab="vore" hidden>Vore</button>
       <button data-tab="help">Help <span id="report-count" class="count" title="New replies" hidden></span></button>
       <button data-tab="settings">Settings <span id="update-dot" class="count" title="Update available" hidden>1</span></button>
     </nav>
@@ -288,6 +290,46 @@
         </div>
       </section>
 
+      <section id="tab-vore" class="view wide" hidden>
+        <header class="page-h">
+          <h1>Vore</h1>
+          <p>Names stay on this PC.</p>
+        </header>
+        <p id="vore-error" class="error" hidden></p>
+        <div class="grid2">
+          <section class="card pad">
+            <div class="ch">Inside you <span id="vore-count" class="hint"></span></div>
+            <div id="vore-inside"></div>
+            <div class="vore-acts">
+              <button id="vore-try" class="small" hidden>Struggle</button>
+              <button id="vore-out" class="small" hidden>Let everyone out</button>
+            </div>
+          </section>
+          <section class="card pad">
+            <div class="ch">Eat someone</div>
+            <input id="vore-name" type="text" maxlength="32" spellcheck="false" placeholder="Name, if you like" aria-label="Name">
+            <div id="vore-eat" class="vore-acts"></div>
+            <div id="vore-sizes"></div>
+            <p id="vore-boost" class="hint"></p>
+          </section>
+        </div>
+        <section id="vore-mine-box" class="card pad">
+          <div class="ch">You inside someone <span id="vore-mine-sum" class="hint"></span></div>
+          <div id="vore-mine"></div>
+        </section>
+        <section class="card pad">
+          <div class="ch">All time <span id="vore-records" class="hint"></span></div>
+          <div id="vore-sums" class="stat-tiles"></div>
+        </section>
+        <section class="card pad"><div class="ch">By kind</div><div id="vore-kinds" class="stat-table"></div></section>
+        <section class="card pad"><div class="ch">History</div><div id="vore-past" class="stat-table"></div></section>
+        <section class="card pad"><div class="ch">Achievements <span id="vore-got" class="hint"></span></div><div id="vore-awards" class="awards"></div></section>
+        <div class="row foot">
+          <button id="vore-settings" class="small">Settings</button>
+          <button id="vore-reset" class="small danger">Reset vore</button>
+        </div>
+      </section>
+
       <section id="tab-preg" class="view wide" hidden>
         <header class="page-h">
           <h1>Pregnancy</h1>
@@ -376,10 +418,22 @@
 
           <div class="card console-card">
             <div class="card-h row"><span>Console <span class="hint inline">↑ sent · ↓ received</span></span>
-              <span class="num"><label class="check"><input id="console-follow" type="checkbox" checked> Follow</label><button id="console-clear" class="link">Clear</button></span></div>
+              <span class="num"><label class="check"><input id="console-follow" type="checkbox" checked> Follow</label><button id="console-copy" class="link">Copy</button><button id="console-clear" class="link">Clear</button></span></div>
+            <div class="console-find">
+              <input id="console-search" type="text" placeholder="Search" aria-label="Search the console" spellcheck="false">
+              <select id="console-kind" aria-label="What to show">
+                <option value="">Everything</option>
+                <option value="connection">Connection</option>
+                <option value="avatar">Avatar</option>
+                <option value="values">Parameters</option>
+                <option value="viewers">Viewers</option>
+                <option value="devices">Devices</option>
+                <option value="stats">Stats</option>
+              </select>
+            </div>
             <p id="console-empty" class="empty">Nothing yet.</p>
             <ol id="console" class="console mono"></ol>
-            <p class="hint console-note">The last 500 messages, newest at the bottom.</p>
+            <p class="hint console-note">The last 500 lines, newest at the bottom. Click one with an arrow to see all of it.</p>
           </div>
         </div>
 

@@ -31,8 +31,60 @@ function el(tag, attrs = {}, ...children) {
     else if (k === 'style') node.style.cssText = v;
     else node.setAttribute(k, v);
   }
+  // A screen reader doesn't read a placeholder everywhere.
+  if (tag === 'input' && attrs.placeholder && !attrs['aria-label']) node.setAttribute('aria-label', attrs.placeholder);
   for (const c of children) if (c != null && c !== false) node.append(c);
   return node;
+}
+
+// --- redrawing without getting in the way ---------------------------------
+// Live values come in all the time. A button that is replaced while the mouse is down on it never gets its click,
+// so redraws wait for the release, though never long.
+
+let held = null;
+let openList = null;
+const waiting = new Set();
+/** True when `draw` has to wait; it is called after the click. */
+const later = (draw) => held !== null && !!waiting.add(draw);
+function letGo() {
+  if (held === null) return;
+  clearTimeout(held);
+  held = null;
+  // The click comes right after the release.
+  setTimeout(() => { const all = [...waiting]; waiting.clear(); for (const draw of all) draw(); });
+}
+addEventListener('pointerdown', (e) => {
+  clearTimeout(held);
+  held = setTimeout(letGo, 1500);
+  openList = e.target.closest?.('select') ?? null;
+}, true);
+for (const e of ['pointerup', 'pointercancel', 'blur']) addEventListener(e, (x) => { if (e !== 'blur' || x.target === window) letGo(); }, true);
+addEventListener('keydown', (e) => { if (e.target.matches?.('select') && [' ', 'Enter', 'F4', 'ArrowDown', 'ArrowUp'].includes(e.key)) openList = e.target; }, true);
+addEventListener('change', (e) => { if (e.target === openList) openList = null; e.target.typed = false; }, true);
+addEventListener('focusout', (e) => { if (e.target === openList) openList = null; }, true);
+addEventListener('input', (e) => { e.target.typed = true; }, true);
+/** A list in `box` may be open: a redraw would close it. */
+const listOpen = (box) => !!openList && box.contains(openList);
+
+/** Redraws, and gives the keyboard its place back. */
+function keepFocus(box, draw) {
+  const all = () => [...box.querySelectorAll('button, select, input, textarea, summary, [tabindex]')], at = document.activeElement;
+  const was = at !== box && box.contains(at) ? all().indexOf(at) : -1;
+  draw();
+  if (was < 0 || at.isConnected) return;
+  const next = all()[was];
+  if (next?.tagName !== at.tagName || next.type !== at.type) return;
+  next.focus({ preventScroll: true });
+  if (!next.matches('textarea, input[type="text"], input[type="number"], input[type="password"]')) return;
+  if (at.typed) { next.value = at.value; next.typed = true; } else next.select();
+}
+
+/** Puts these in `box`, only when they look different or `key` (who they are for) does. */
+function fill(box, nodes, key = '') {
+  const now = JSON.stringify(key) + nodes.map((n) => n.outerHTML).join('');
+  if (box.shown === now) return;
+  box.shown = now;
+  keepFocus(box, () => box.replaceChildren(...nodes));
 }
 
 function host(url) {
@@ -210,10 +262,11 @@ function render() {
     el('span', { class: 'grow' }, el('b', {}, 'Listening for Bigger and Smaller'),
       ` ${crowd ? (integ?.height.mic ? 'Your microphone and everyone you hear in VRChat.' : 'Everyone you hear in VRChat.') : 'Your microphone.'} Only on this PC.`),
     el('button', { class: 'small', onclick: () => saveInteg((n) => { if (crowd) n.height.others = false; else n.height.voice = false; }) }, crowd ? 'Stop listening to others' : 'Turn off'));
-  $('asks').replaceChildren(...[came, mine, parent, hears, sizes, caps].filter(Boolean), ...met, ...vorePage.asks(), ...s.asks.map((a) => el('div', { class: 'card join' },
+  fill($('asks'), [...[came, mine, parent, hears, sizes, caps].filter(Boolean), ...met, ...vorePage.asks(), ...s.asks.map((a) => el('div', { class: 'card join' },
     el('span', { class: 'grow' }, el('b', {}, pregBook.who(a.name)), ` wants to join ${a.panel}`),
     el('button', { class: 'small primary', onclick: () => invoke('answer_ask', { viewer: a.viewer, admit: true }) }, 'Let in'),
-    el('button', { class: 'small', onclick: () => invoke('answer_ask', { viewer: a.viewer, admit: false }) }, 'No'))));
+    el('button', { class: 'small', onclick: () => invoke('answer_ask', { viewer: a.viewer, admit: false }) }, 'No')))],
+  [s.asks, s.integrations?.vore?.asks, s.integrations?.meet?.near, s.integrations?.meet?.asks, crowd]);
 
   // notices, newest first
   const nkeys = s.notices.map((x) => `${x.level}|${x.title}|${x.body}`);
@@ -229,24 +282,25 @@ function render() {
   $('looks-for').textContent = online && s.looks.length ? `For ${s.avatar_name || 'this avatar'}` : '';
   $('looks-empty').hidden = online && s.looks.length > 0;
   $('looks-empty').textContent = online ? 'No presets for this avatar. Make them on the dashboard.' : 'Presets show here while the server is online.';
-  $('looks').replaceChildren(...(online ? s.looks : []).map((l) => el('button', { title: `Use ${l.name}`, onclick: () => invoke('use_look', { look: l.id }) },
-    el('b', {}, l.name), el('span', { class: 'hint' }, l.panel))));
+  fill($('looks'), (online ? s.looks : []).map((l) => el('button', { title: `Use ${l.name}`, onclick: () => invoke('use_look', { look: l.id }) },
+    el('b', {}, l.name), el('span', { class: 'hint' }, l.panel))), s.looks);
 
   // viewers
   firstSeen(viewerSeen, s.viewers.map((v) => v.id));
   $('home-viewer-n').textContent = n ? `· ${n}` : '';
   $('home-viewers-empty').hidden = n > 0;
-  $('home-viewers').replaceChildren(...s.viewers.slice(0, 5).map((v) => el('li', {},
+  const them = s.viewers.map((v) => [v.id, v.name]);
+  fill($('home-viewers'), s.viewers.slice(0, 5).map((v) => el('li', {},
     el('span', { class: 'grow' }, el('b', {}, pregBook.who(v.name)), el('span', { class: 'hint' }, v.panel)),
-    ...kickButtons(v, false))));
+    ...kickButtons(v, false))), them);
   $('viewers-n').textContent = n ? `· ${n}` : '';
   $('viewers-empty').hidden = n > 0;
   $('viewers-head').hidden = n === 0;
-  $('viewers').replaceChildren(...s.viewers.map((v) => el('li', { class: 'vrow' },
+  fill($('viewers'), s.viewers.map((v) => el('li', { class: 'vrow' },
     el('b', { class: 'ellipsis' }, pregBook.who(v.name)),
     el('span', { class: 'dim ellipsis' }, v.panel),
     el('span', { class: 'dim mono' }, hm(viewerSeen.get(v.id))),
-    el('span', { class: 'acts' }, ...kickButtons(v, true)))));
+    el('span', { class: 'acts' }, ...kickButtons(v, true)))), them);
   const count = $('viewer-count');
   count.hidden = n === 0;
   count.textContent = String(n);
@@ -385,12 +439,15 @@ $('autostart').addEventListener('change', async (e) => {
   try { e.target.checked = await invoke('set_autostart', { on: e.target.checked }); }
   catch (err) { e.target.checked = !e.target.checked; ask(String(err), { title: LINUX ? 'Could not change start on sign-in' : 'Could not change start with Windows', cancel: false }); }
 });
-$('start-steamvr').addEventListener('change', async (e) => {
-  const next = structuredClone(integ);
-  next.steamvr.enabled = e.target.checked;
-  try { integ = await invoke('set_integrations', { integrations: next }); }
-  catch (err) { ask(String(err), { title: 'Could not change start with SteamVR', cancel: false }); }
-  renderInteg();
+$('start-steamvr').addEventListener('change', (e) => {
+  const on = e.target.checked;
+  inTurn(async () => {
+    const next = structuredClone(integ);
+    next.steamvr.enabled = on;
+    try { integ = await invoke('set_integrations', { integrations: next }); }
+    catch (err) { e.target.checked = !on; ask(String(err), { title: 'Could not change start with SteamVR', cancel: false }); }
+    renderInteg();
+  });
 });
 $('start-in-tray').addEventListener('change', async (e) => {
   try { e.target.checked = await invoke('set_start_in_tray', { on: e.target.checked }); }
@@ -440,23 +497,27 @@ function showIntegError(err) {
   $('integ-error').hidden = !err;
 }
 
-async function saveInteg(change) {
-  const next = structuredClone(integ);
-  change(next);
+// One after the other: each change starts from what the one before it saved.
+let saving = Promise.resolve();
+const inTurn = (run) => (saving = saving.then(run).catch(showIntegError));
+
+const saveInteg = (change) => inTurn(async () => {
   try {
+    const next = structuredClone(integ);
+    change(next);
     integ = await invoke('set_integrations', { integrations: next });
     showIntegError(null);
   } catch (err) { showIntegError(err); }
   renderInteg();
-}
+});
 
-async function integCall(cmd, args) {
+const integCall = (cmd, args) => inTurn(async () => {
   try {
     integ = await invoke(cmd, args);
     showIntegError(null);
   } catch (err) { showIntegError(err); }
   renderInteg();
-}
+});
 
 function toggle(title, hint, on, set) {
   const input = el('input', { type: 'checkbox', onchange: (e) => saveInteg((i) => set(i, e.target.checked)) });
@@ -466,14 +527,14 @@ function toggle(title, hint, on, set) {
 }
 
 function textRow(title, value, set, attrs = {}) {
-  const input = el('input', { type: 'text', spellcheck: 'false', ...attrs,
+  const input = el('input', { type: 'text', spellcheck: 'false', 'aria-label': title, ...attrs,
     onchange: (e) => saveInteg((i) => set(i, e.target.value.trim())) });
   input.value = value ?? '';
   return el('div', { class: 'row' }, el('span', { class: 'dim' }, title), input);
 }
 
 function numberRow(title, value, min, max, set, unit = '') {
-  const input = el('input', { type: 'number', min: String(min), max: String(max),
+  const input = el('input', { type: 'number', min: String(min), max: String(max), 'aria-label': title,
     onchange: (e) => {
       const n = Math.round(Number(e.target.value));
       if (!Number.isFinite(n)) return renderInteg();
@@ -485,7 +546,7 @@ function numberRow(title, value, min, max, set, unit = '') {
 }
 
 function selectRow(title, value, options, set) {
-  const select = el('select', { onchange: (e) => saveInteg((i) => set(i, e.target.value)) },
+  const select = el('select', { 'aria-label': title, onchange: (e) => saveInteg((i) => set(i, e.target.value)) },
     ...options.map(([v, label]) => el('option', { value: v }, label)));
   select.value = value;
   return el('div', { class: 'row' }, el('span', { class: 'dim' }, title), select);
@@ -771,13 +832,26 @@ function vestCards(i, live) {
       el('button', { class: 'small', ...(live.vest === 'ready' ? {} : { disabled: '' }), onclick: () => invoke('vest_test').catch(showIntegError) }, 'Try it')));
   if (!v.enabled) return [main];
   const needs = (on, what) => on ? '' : ` Needs ${what}.`;
+  // Electric pulses that come by themselves need one clear yes.
+  const owo = v.kind === 'owo', others = !owo || v.owo_others;
+  const pulses = (title, hint, key, ask1) => {
+    const input = el('input', { type: 'checkbox', onchange: async (e) => {
+      const on = e.target.checked;
+      if (on && !await ask('Electric pulses, at any moment. Safety mode stops it.', { title: ask1, ok: 'Turn on', danger: true })) return renderInteg();
+      await saveInteg((n) => { n.vest[key] = on; });
+    } });
+    input.checked = v[key];
+    return el('label', { class: 'row switch' }, el('span', {}, title, el('span', { class: 'hint' }, hint)), input, el('span', { class: 'knob' }));
+  };
   return [main, card(el('div', { class: 'row head' }, 'Also feel'),
-    toggle('Kicks and contractions', `In your belly.${needs(i.adult.pregnancy.enabled, 'Pregnancy')}`, v.kicks, set('kicks')),
+    owo ? pulses('Kicks and contractions', `In your belly.${needs(i.adult.pregnancy.enabled, 'Pregnancy')}`, 'owo_kicks', 'Let kicks set off your vest?')
+      : toggle('Kicks and contractions', `In your belly.${needs(i.adult.pregnancy.enabled, 'Pregnancy')}`, v.kicks, set('kicks')),
     toggle('My heartbeat', `On your chest.${needs(i.heart_rate.enabled, 'Heart Rate')}`, v.heart, set('heart')),
-    toggle('Headpats and boops', `On your shoulders and chest.${needs(i.counters.headpat.enabled || i.counters.boop.enabled, 'a headpat or boop counter')}`, v.touches, set('touches')),
-    toggle('SPS depth', `Low in your belly.${needs(i.adult.sps.enabled || i.adult.thrust.enabled, 'SPS stats')}`, v.deep, set('deep')),
-    toggle('Vore struggles', `In your belly.${needs(i.adult.vore.enabled, 'Vore')}`, i.adult.vore.vest, (n, x) => { n.adult.vore.vest = x; }),
-    toggle('Hugs from avatars nearby', `All around you.${needs(i.nearby.enabled, 'Avatars nearby')}`, i.nearby.hug, (n, x) => { n.nearby.hug = x; }),
+    owo && pulses('Touches from other avatars', 'Pick which ones after you turn it on.', 'owo_others', 'Let other avatars set off your vest?'),
+    others && toggle('Headpats and boops', `On your shoulders and chest.${needs(i.counters.headpat.enabled || i.counters.boop.enabled, 'a headpat or boop counter')}`, v.touches, set('touches')),
+    others && toggle('SPS depth', `Low in your belly.${needs(i.adult.sps.enabled || i.adult.thrust.enabled, 'SPS stats')}`, v.deep, set('deep')),
+    others && toggle('Vore struggles', `In your belly.${needs(i.adult.vore.enabled, 'Vore')}`, i.adult.vore.vest, (n, x) => { n.adult.vore.vest = x; }),
+    others && toggle('Hugs from avatars nearby', `All around you.${needs(i.nearby.enabled, 'Avatars nearby')}`, i.nearby.hug, (n, x) => { n.nearby.hug = x; }),
     v.kind === 'bhaptics' && el('p', { class: 'hint foot-note' }, 'Touches in VRChat come from bHaptics Player itself.'))];
 }
 
@@ -1151,7 +1225,13 @@ function integShape(live) {
 /** The list of tiles and the picked integration's settings. Rebuilt when the settings, the pick,
  *  the shockers and toys found, or the pregnancy's buttons change; status updates only touch the tiles' text. */
 function renderInteg() {
-  if (!integ) return;
+  if (!integ || later(renderInteg)) return;
+  keepFocus($('tab-integrations'), drawInteg);
+  vorePage.draw();
+  bodyPage.draw(true);
+}
+
+function drawInteg() {
   const live = status?.integrations ?? {};
   integKey = integShape(live);
   tileEls.clear();
@@ -1169,8 +1249,6 @@ function renderInteg() {
   $('integ-detail').replaceChildren(...(sel ? sel.cards(integ, live) : []));
   $('stats-tab').hidden = !integ.adult.sps.enabled;
   $('preg-tab').hidden = !integ.adult.pregnancy.enabled;
-  vorePage.draw();
-  bodyPage.draw();
   $('start-steamvr').checked = integ.steamvr.enabled;
   $('sleep-row').hidden = LINUX || !integ.sleep.enabled;
   renderTiles();
@@ -1212,7 +1290,7 @@ function onStatusInteg() {
   if (!$('tab-integrations').hidden && paramsKey !== avatarKey()) loadParams();
   // A redraw would throw away what is being typed; it waits until the field is left.
   const typing = $('integ-detail').contains(document.activeElement) && document.activeElement.matches('textarea, input[type="text"], input[type="number"], input[type="password"]');
-  if (key !== integKey && !typing) renderInteg();
+  if (key !== integKey && !typing && !listOpen($('integ-detail'))) renderInteg();
   else { renderTiles(); renderLive(); }
   renderStatsLive();
   pregPage.render();
@@ -1668,7 +1746,7 @@ function feelCards(i, live, plan, set, tryIt) {
   // A real shock from the belly needs one clear yes.
   const sure = async (next) => {
     const now = any(s) && s.how === 'shock' && s.shockers.length, then = any(next) && next.how === 'shock' && next.shockers.length;
-    return now || !then || ask('Real shocks, at any moment. Not with a heart condition, epilepsy, an implant or if pregnant. Never on your head, neck, chest or spine. Safety mode stops it.', { title: 'Let your belly shock you?', ok: 'Turn on', danger: true });
+    return now || !then || ask('Real shocks, at any moment. Safety mode stops it.', { title: 'Let your belly shock you?', ok: 'Turn on', danger: true });
   };
   const change = async (f) => {
     const next = structuredClone(s);
@@ -2599,7 +2677,7 @@ $('rec-add').addEventListener('click', async () => {
 tauri.event.listen('status', (e) => {
   status = e.payload;
   // A refused token means the device is gone; keep showing the main view with the banner.
-  render();
+  if (!later(render)) render();
 });
 tauri.event.listen('update-progress', (e) => { if ($('update-now').disabled) $('update-now').textContent = `Downloading ${e.payload}%`; });
 tauri.event.listen('bridge-event', (e) => {

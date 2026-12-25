@@ -322,11 +322,26 @@ pub struct VestSettings {
     pub touches: bool,
     /// How deep SPS says something is.
     pub deep: bool,
+    /// An OWO vest uses electric pulses, so it has its own switch for the kicks, off until the wearer confirms it.
+    pub owo_kicks: bool,
+    /// The same for everything other avatars set off: headpats, boops, depth, struggles and hugs.
+    pub owo_others: bool,
+}
+
+impl VestSettings {
+    pub fn feels_kicks(&self) -> bool {
+        if self.kind == vest::VestKind::Owo { self.owo_kicks } else { self.kicks }
+    }
+
+    /// What other avatars set off may reach it. They can fake any signal.
+    pub fn feels_others(&self) -> bool {
+        self.kind != vest::VestKind::Owo || self.owo_others
+    }
 }
 
 impl Default for VestSettings {
     fn default() -> Self {
-        Self { enabled: false, kind: Default::default(), owo_address: String::new(), max_level: 40, kicks: true, heart: false, touches: false, deep: false }
+        Self { enabled: false, kind: Default::default(), owo_address: String::new(), max_level: 40, kicks: true, heart: false, touches: false, deep: false, owo_kicks: false, owo_others: false }
     }
 }
 

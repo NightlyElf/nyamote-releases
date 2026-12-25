@@ -15,6 +15,7 @@ const vorePage = (() => {
   let busy = false;
   let shape = '';
   let mshape = '';
+  let hidden = null;
 
   const live = () => status?.integrations?.vore ?? {};
   const cfg = () => integ?.adult.vore;
@@ -135,13 +136,17 @@ const vorePage = (() => {
 
   /** Redrawn when someone comes, goes or gets further; the rest only changes its text, so a click always lands. */
   function draw() {
+    if (later(draw)) return;
     const v = cfg();
     $('vore-tab').hidden = !v?.enabled;
     if ($('tab-vore').hidden) return;
     if (!v?.enabled) return showTab('integrations');
     const l = live(), inside = l.inside ?? [], on = KINDS.filter((k) => v[k].on);
     const now = JSON.stringify([on, v.digest, pregBook.streaming(), inside.map((p) => [p.id, p.name, p.stage]), (l.ways ?? []).map((w) => w.slider), status?.avatar_id]);
-    if (now !== shape && !$('vore-inside').contains(document.activeElement?.closest('input') ?? null)) {
+    // Nobody's typing is interrupted, except when a stream starts: names go at once.
+    const at = document.activeElement?.closest('input') ?? null, hides = hidden !== pregBook.streaming();
+    hidden = pregBook.streaming();
+    if (now !== shape && (hides || !$('vore-inside').contains(at))) {
       shape = now;
       $('vore-inside').replaceChildren(...(inside.length ? inside.map(row) : [el('p', { class: 'empty-s' }, 'Nobody.')]));
       $('vore-out').hidden = inside.length < 2;
@@ -158,10 +163,15 @@ const vorePage = (() => {
       }));
     }
     $('vore-mine-box').hidden = !v.eaten.on;
-    const me = l.me ?? null, mnow = JSON.stringify([me && [me.name, me.digest, me.at], pregBook.streaming()]);
-    if (mnow !== mshape && !$('vore-mine').contains(document.activeElement?.closest('input') ?? null)) {
+    const me = l.me ?? null, mnow = JSON.stringify([me && [me.name, me.digest > 0, me.at], pregBook.streaming(), status?.integrations?.nearby?.held]);
+    if (mnow !== mshape && (hides || !$('vore-mine').contains(at))) {
       mshape = mnow;
       $('vore-mine').replaceChildren(...mine(me));
+    }
+    const bar = me && $('vore-mine').querySelector('.meter');
+    if (bar) {
+      bar.setAttribute('aria-valuenow', String(me.digest));
+      bar.firstChild.style.width = `${me.digest}%`;
     }
     const line = me && $('vore-mine').querySelector('.hint');
     if (line) line.textContent = `${me.digest ? 'Digesting' : 'Held'} · ${span(Math.max(0, Date.now() - me.at))}`;

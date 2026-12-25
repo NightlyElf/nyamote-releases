@@ -121,7 +121,7 @@ impl Engine {
         let Some(cfg) = self.near_cfg() else { return };
         if name == BELLY && cfg.belly {
             self.preg_touched(out);
-        } else if name == HUG && cfg.hug && self.nearby.now - self.nearby.hugged_at >= HUG_GAP && self.vest_feels() {
+        } else if name == HUG && cfg.hug && self.nearby.now - self.nearby.hugged_at >= HUG_GAP && self.vest_feels() && self.integ.settings.vest.feels_others() {
             self.nearby.hugged_at = self.nearby.now;
             out.push(Action::Vest(VestCmd::Touch { spots: (0..8).collect(), level: HUG_LEVEL }));
         }

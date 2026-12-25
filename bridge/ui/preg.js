@@ -305,6 +305,7 @@ const pregPage = (() => {
   }
 
   function render() {
+    if (later(render)) return;
     const on = !!integ?.adult.pregnancy.enabled;
     $('preg-tab').hidden = !on;
     if ($('tab-preg').hidden) return;

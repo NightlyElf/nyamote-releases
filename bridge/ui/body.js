@@ -58,16 +58,22 @@ const bodyPage = (() => {
     const grown = Object.fromEntries(Object.keys(PARTS).map((id) => [id, (spots.find((p) => p.id === id)?.grown ?? 0) / 100 * (hyper ? HYPER : 1)]));
     // Some species have a picture of their own for each build; the others are reshaped.
     const own = FIGURES[`${species}_${build}`];
-    const s = svg('svg', { viewBox: hyper ? '-35 -34 310 494' : '0 -34 240 494', class: 'figure', role: 'group', 'aria-label': 'Body' });
+    // The same scale for every size: a hyper figure grows into the card's margins instead of shrinking to fit.
+    const s = svg('svg', { viewBox: '0 -34 240 494', class: 'figure', role: 'group', 'aria-label': 'Body' });
     s.append(svg('path', { d: shaped(own ?? FIGURES[species] ?? FIGURES.humanoid, grown, own ? BUILD.neutral : BUILD[build] ?? BUILD.neutral), class: 'fig', 'fill-rule': 'evenodd', 'aria-hidden': 'true' }));
     for (const p of spots) {
-      const [x, y] = SPOT[p.id], r = 9 + p.grown / 20 * (hyper ? 1.6 : 1), choose = () => { part = part === p.id ? '' : p.id; draw(true); };
+      const [x, y] = SPOT[p.id], r = 9 + p.grown / 20 * (hyper ? 1.6 : 1), choose = () => {
+        part = part === p.id ? '' : p.id;
+        draw(true);
+        // Its card is the first one, which may be out of sight.
+        if (part) $('body-parts').firstElementChild?.scrollIntoView({ block: 'nearest' });
+      };
       const g = svg('g', { class: `spot${part === p.id ? ' on' : ''}`, 'data-part': p.id, tabindex: '0', role: 'button', 'aria-pressed': String(part === p.id), 'aria-label': `${PARTS[p.id]}, ${p.pct}%` },
         svg('circle', { cx: x, cy: y, r: 16, class: 'hit' }), svg('circle', { cx: x, cy: y, r, class: 'ring' }),
         svg('circle', { cx: x, cy: y, r, class: 'full', pathLength: 100, 'stroke-dasharray': `${p.pct} 100`, transform: `rotate(-90 ${x} ${y})` }),
         svg('circle', { cx: x, cy: y, r: 4, class: 'dot' }));
       g.addEventListener('click', choose);
-      g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(); s.isConnected || $('body-figure').querySelector(`[data-part="${p.id}"]`)?.focus(); } });
+      g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(); } });
       s.append(g);
     }
     return s;
@@ -151,6 +157,14 @@ const bodyPage = (() => {
 
   // --- the page ---
 
+  /** For a part of an avatar that isn't worn, so a click always shows something. */
+  function awayCard() {
+    const c = card(el('div', { class: 'row head' }, PARTS[part]), el('div', { class: 'row dim' }, 'Wear this avatar to see it.'));
+    c.dataset.part = part;
+    c.classList.add('on');
+    return c;
+  }
+
   function draw(now = false) {
     if (!integ) return;
     const i = integ, on = has(i);
@@ -163,9 +177,14 @@ const bodyPage = (() => {
     if (part && !list.some((s) => s.id === part)) part = '';
     const key = JSON.stringify([picked, part, all, bodies, i.adult.sps, i.adult.vore, i.adult.pregnancy.enabled, i.adult.real_amounts, list, here && [l.sps?.shot, l.sps?.tall, l.sps?.full, l.body, l.vore?.ways, l.vore?.boost,
       (l.vore?.inside ?? []).map((p) => [p.kind, p.name]), preg()?.pregnant, l.preg?.ml, l.preg?.others], pregBook.streaming(), status?.avatar_name]);
-    // A redraw would close a list that is open, or throw away what is being typed.
-    if (key === shape || (!now && $('tab-body').contains(document.activeElement?.closest('select, input[type="text"]') ?? null))) return;
+    // A redraw would close a list that is open.
+    if (key === shape || (!now && listOpen($('tab-body')))) return;
     shape = key;
+    keepFocus($('tab-body'), () => redraw(i, l, all, here, list));
+  }
+
+  function redraw(i, l, all, here, list) {
+    const bodies = i.adult.bodies;
 
     const name = (id) => (id === worn() && status?.avatar_name) || bodies[id]?.name || 'Unnamed avatar';
     const pick = el('select', { id: 'body-pick', 'aria-label': 'Avatar', onchange: (e) => { picked = e.target.value; part = ''; e.target.blur(); draw(true); } },
@@ -174,7 +193,7 @@ const bodyPage = (() => {
     $('body-avatar').replaceChildren(...(all.length ? [pick] : [el('p', { class: 'hint' }, 'Put on an avatar, or add one.')]));
     const species = bodies[picked]?.species ?? 'humanoid';
     $('body-figure').replaceChildren(figure(species, list, bodies[picked]?.build ?? 'neutral', !!bodies[picked]?.hyper));
-    $('body-note').textContent = here ? 'Pick a part.' : picked ? 'Wear it to see what its body holds.' : '';
+    $('body-note').textContent = here ? (part ? PARTS[part] : 'Pick a part.') : picked ? 'Wear it to see what its body holds.' : '';
 
     const about = card(el('div', { class: 'row head' }, 'About this avatar'),
       ...(picked ? bodyRows(i, l, cock(i), picked, name(picked), here) : [el('p', { class: 'hint foot-note' }, 'Put on an avatar to pick its species.')]),
@@ -185,7 +204,7 @@ const bodyPage = (() => {
       c.dataset.part = s.id;
       if (part === s.id) c.classList.add('on');
       return c;
-    }).sort((a, b) => b.classList.contains('on') - a.classList.contains('on')) : [];
+    }).sort((a, b) => b.classList.contains('on') - a.classList.contains('on')) : part ? [awayCard()] : [];
     const sizes = here ? [sizesCard(i)] : [], first = parts.some((c) => c.dataset.part === part);
     if (part && !first) sizes[0]?.classList.add('on');
     $('body-parts').replaceChildren(...(first ? [...parts, ...sizes, about] : part ? [...sizes, ...parts, about] : [about, ...sizes, ...parts]));

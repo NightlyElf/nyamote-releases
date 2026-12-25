@@ -229,7 +229,7 @@ pub(super) struct Preg {
     pressing: Vec<(&'static str, i64)>,
     /// Kicks seen from the companion.
     kicks: u32,
-    felt: f64,
+    pub(super) felt: f64,
     pub(super) dirty: bool,
 }
 
@@ -819,7 +819,7 @@ impl Engine {
     /// Kicks and contractions on the wearer's own toys, over whatever a viewer set, under the wearer's cap.
     fn preg_feel(&mut self, out: &mut Vec<Action>) {
         let share = f64::from(self.plan().feel.min(100)) / 100.0;
-        let live = self.preg.running && !self.safe_mode && !self.panel_lock;
+        let live = self.preg.running && !self.body_quiet();
         let raw = if live { self.preg.moves.feel(self.preg.now) } else { 0.0 };
         self.preg_feel_more(out, raw);
         let level = raw * share;
@@ -827,6 +827,12 @@ impl Engine {
             return;
         }
         self.preg.felt = level;
+        self.preg_toys(out);
+    }
+
+    /// Every toy runs at the kick felt now, or at what a viewer set when that is more.
+    pub(super) fn preg_toys(&self, out: &mut Vec<Action>) {
+        let level = self.preg.felt;
         for t in &self.status.integrations.toys {
             let cap = match ToySource::of(&t.id) {
                 Some((ToySource::Intiface, _)) => self.integ.settings.adult.toys.max_level,
@@ -1557,6 +1563,22 @@ mod tests {
     }
 
     #[test]
+    fn who_guessed_right_is_not_named_on_a_stream() {
+        use nyamote_protocol::bridge::{PlayAct, ServerMsg};
+        let mut r = Rig::new(true, FULL);
+        change(&mut r, |p| p.join.guess = true);
+        let mut s = r.e.integrations().clone();
+        s.stream = crate::integrations::StreamMode::On;
+        r.e.set_integrations(s);
+        r.e.preg_command(PregCmd::Start { week: 5.0 });
+        r.run(1);
+        r.e.on_server(ServerMsg::WombPlay { who: "x".into(), name: "Foxy".into(), act: PlayAct::Day { day: 280 } }, Instant::now());
+        let out: Vec<_> = r.e.preg_command(PregCmd::Birth).into_iter().chain(r.run(2)).collect();
+        let said = out.iter().find_map(|a| if let Action::Ui(UiEvent::Notice { title, body, .. }) = a { (title == "They guessed it").then_some(body) } else { None }).unwrap();
+        assert!(!said.contains("Foxy") && said.contains("one of them"), "{said}");
+    }
+
+    #[test]
     fn viewers_join_in_and_a_pat_shocks_nobody() {
         use nyamote_protocol::bridge::{PlayAct, ServerMsg};
         let play = |r: &mut Rig, who: &str, act: PlayAct| r.e.on_server(ServerMsg::WombPlay { who: who.into(), name: who.into(), act }, Instant::now());
@@ -1956,6 +1978,14 @@ mod tests {
         r.e.preg.moves.play(3, r.now);
         r.e.set_safe_mode(true);
         assert_eq!(level(&r.run(1)), None, "never in safety mode");
+        r.e.set_safe_mode(false);
+        r.run(5);
+        // The dashboard's Panic turns the triggers on in the middle of one.
+        r.e.preg.moves.play(3, r.now);
+        assert_eq!(level(&r.run(1)), Some(20.0));
+        r.e.preg.moves.play(3, r.now);
+        r.e.on_server(nyamote_protocol::bridge::ServerMsg::Set { name: "Nyamote/Safety/1".into(), value: Value::Bool(true) }, Instant::now());
+        assert_eq!(level(&r.run(1)), Some(0.0), "nor with a safety trigger on");
     }
 
     #[test]

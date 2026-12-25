@@ -1,0 +1,577 @@
+//! Random input at the whole engine: nothing may panic, and the wearer's limits hold whatever comes in.
+//! `NYAMOTE_FUZZ=200 cargo test -p nyamote-bridge-core fuzz` runs more rounds; `NYAMOTE_FUZZ_SEED` starts elsewhere.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::time::{Duration, Instant};
+
+use nyamote_protocol::bridge::{BridgeMsg, EstimLive, EstimStep, LinkKind, NoticeLevel, PlayAct, ServerMsg, ShockAction, StopReason, Toy, VoreKind};
+use nyamote_protocol::{Access, ParamInfo, ParamKind, Value};
+use rand::rngs::StdRng;
+use rand::seq::SliceRandom;
+use rand::{Rng, SeedableRng};
+use serde_json::Value as Json;
+
+use super::*;
+use crate::integrations::coyote::EstimCmd;
+use crate::integrations::locks::{LockFound, LockService};
+use crate::integrations::vest::{VestCmd, VestLink};
+use crate::integrations::{Event, IntegrationSettings, ToySource};
+use crate::speech::{Kind, SpeechEvent, State};
+use crate::vrclog::LogEvent;
+
+const NAMES: &[&str] = &[
+    "Hat", "Tail", "Outfit", "Secret", "MuteSelf", "EyeHeightAsMeters", "VRMode", "Mouth", "Balls Size", "Belly Size", "Belly", "BellyRub",
+    "Nyamote/PanelLock", "Nyamote/Safety/1", "Nyamote/Safety/2", "Nyamote/Safety/33", "Nyamote/Touch/HeadPat", "Nyamote/Touch/Boop",
+    "Nyamote/Touch/Belly", "Nyamote/Touch/Hug", "Nyamote/Vore/Oral/In", "Nyamote/Vore/Oral/Size", "Nyamote/Vore/Oral/Out",
+    "Nyamote/Vore/Oral/Struggle", "Nyamote/Vore/Oral/Count", "Nyamote/Vore/Cock/In", "Nyamote/Vore/Cock/Size", "Nyamote/Vore/Breast/In",
+    "Nyamote/Vore/Breast/Size", "Nyamote/Vore/Eaten", "Nyamote/Vore/Open", "Nyamote/Near/Out", "Nyamote/Near/In", "Nyamote/Near/Mouth",
+    "Nyamote/Near/Yes", "Nyamote/Near/Share", "Nyamote/Near/Partner", "Nyamote/Womb/Species", "VF12_Prey", "VF12_Carrier", "VF12_Squirm",
+    "VF12_Churn", "GetVored", "VF31_Cock_Stream", "VF31_Cock_Shoot", "TWEmergencyStop", "Pregnancy/Stage", "Pregnancy/Active",
+    "Pregnancy/AppActive", "Pregnancy/AppHeartbeat", "Pregnancy/BellyExtra", "Pregnancy/BabyCount", "Pregnancy/Labor", "Pregnancy/Fertile",
+    "Pregnancy/FertileLevel", "Pregnancy/FetalMovement", "Pregnancy/HideBelly", "Pregnancy/Visibility", "Pregnancy/Waiting",
+    "Pregnancy/PenetrationDepth", "Pregnancy/Control/Start", "Pregnancy/Control/Stop", "Pregnancy/Control/Pause", "PregSys_Pregnancy_Stage",
+    "OGB/Pen/Shaft/PenOthers", "OGB/Pen/Shaft/PenSelf", "OGB/Orf/Pussy/PenOthers", "OGB/Orf/Pussy/PenOthersNewTip",
+    "OGB/Orf/Pussy/PenOthersNewRoot", "OGB/Orf/A/PenOthers", "OGB/Orf/Mouth/PenOthers", "OGB/Pen/HorseCock/PenOthers",
+    "TPS_Internal/Orf/Old/Depth_In", "VRCOSC/Heartrate/Value", "Leash_IsGrabbed", "Leash_Stretch", "Leash_Angle", "_ShockButton_Pressed", "a b/c\n",
+];
+const PEOPLE: &[&str] = &["Zzfoxy", "Zzwolf ♡", "Zz\u{202e}bad", "ZzVeryLongNameThatGoesOnAndOnAndOnAndOnAndOnAndOnAndOnAndOn"];
+const WORDS: &[&str] = &["", " ", "on", "sh1", "bp:0", "lv:x", "{inside} {time} {stage} {total}", "{week}{babies}{left}", "♡♡♡", "x\n\ny"];
+
+struct Fuzz {
+    r: StdRng,
+    e: Engine,
+    now: i64,
+    at: Instant,
+    /// The last things done, to read when it fails.
+    log: Vec<String>,
+    /// Every string in the settings that could be a choice.
+    words: Vec<String>,
+    /// What each toy function was told last.
+    toys: BTreeMap<(String, u8), f32>,
+    /// How often each kind of thing came out, to see that the test reaches it.
+    count: BTreeMap<String, u32>,
+}
+
+fn strings(v: &Json, out: &mut BTreeSet<String>) {
+    match v {
+        Json::String(s) => {
+            out.insert(s.clone());
+        }
+        Json::Array(a) => a.iter().for_each(|v| strings(v, out)),
+        Json::Object(o) => o.values().for_each(|v| strings(v, out)),
+        _ => {}
+    }
+}
+
+/// The paths of every single value.
+fn leaves(v: &Json, at: String, out: &mut Vec<String>) {
+    match v {
+        Json::Object(o) if !o.is_empty() => o.iter().for_each(|(k, v)| leaves(v, format!("{at}/{}", k.replace('~', "~0").replace('/', "~1")), out)),
+        Json::Array(a) if !a.is_empty() => a.iter().enumerate().for_each(|(i, v)| leaves(v, format!("{at}/{i}"), out)),
+        _ => out.push(at),
+    }
+}
+
+impl Fuzz {
+    fn new(seed: u64) -> Self {
+        let mut words = BTreeSet::new();
+        strings(&serde_json::to_value(IntegrationSettings::default()).unwrap(), &mut words);
+        for w in ["on", "off", "auto", "shock", "vibrate", "beep", "wolf", "horse", "human", "dragon", "always", "both", "mic", "speaker", "en", "de", "fr", "stop", "look", "nothing", "voice", "sps", "bhaptics", "owo"] {
+            words.insert(w.into());
+        }
+        let mut f = Self {
+            r: StdRng::seed_from_u64(seed),
+            e: Engine::new("0.19.0", false),
+            now: 1_790_000_000_000,
+            at: Instant::now(),
+            log: Vec::new(),
+            words: words.into_iter().collect(),
+            toys: BTreeMap::new(),
+            count: BTreeMap::new(),
+        };
+        f.whole();
+        f
+    }
+
+    /// Everything is there and on, so that something happens.
+    fn whole(&mut self) {
+        self.log.push("all is well".into());
+        let f = self;
+        let mut s = IntegrationSettings::default();
+        s.adult.openshock.enabled = true;
+        s.adult.openshock.token = Some("t".into());
+        s.adult.openshock.shockers.insert("sh1".into(), crate::integrations::ShockerCaps { exposed: true, max_intensity: 30, ..Default::default() });
+        s.adult.toys.enabled = true;
+        s.adult.lovense.enabled = true;
+        s.adult.coyote.max = [50, 20];
+        s.adult.coyote.enabled = true;
+        s.adult.shock_button.enabled = true;
+        s.adult.chaster.enabled = true;
+        s.adult.chaster.token = Some("t".into());
+        (s.adult.pregnancy.plan.feel, s.adult.pregnancy.plan.feel_vr, s.adult.pregnancy.plan.feel_ogb) = (100, 100, 100);
+        s.adult.chaster.rules.max_min = 60;
+        s.adult.chaster.rules.day_min = 600;
+        s.adult.pregnancy.enabled = true;
+        s.adult.pregnancy.plan.run = true;
+        s.vest.enabled = true;
+        let mut j = serde_json::to_value(&s).unwrap();
+        let mut all = Vec::new();
+        leaves(&j, String::new(), &mut all);
+        for p in all {
+            if let Some(Json::Bool(b)) = j.pointer_mut(&p) {
+                *b |= f.r.gen_bool(0.7);
+            }
+        }
+        let s: IntegrationSettings = serde_json::from_value(j).unwrap();
+        let mut d = f.avatar();
+        d.id = Some("avtr_3e1f0c2a-7b31-4d6e-9a0b-1234567890ab".into());
+        for name in ["_ShockButton_Pressed", "Pregnancy/Stage", "Pregnancy/Active", "OGB/Orf/Pussy/PenOthers", "OGB/Pen/Shaft/PenOthers"] {
+            let kind = if name.starts_with("OGB") || name.ends_with("Stage") { ParamKind::Float } else { ParamKind::Bool };
+            d.params.retain(|p| p.name != name);
+            d.params.push(ParamInfo { name: name.into(), kind, value: None, access: Access::ReadWrite });
+        }
+        d.params.retain(|p| p.name != "Nyamote/PanelLock" && !p.name.starts_with("Nyamote/Safety"));
+        let vibe = |id: &str| Toy { id: id.into(), name: "Toy".into(), functions: vec!["Vibrate".into(); if id == "bp:0" { 2 } else { 1 }] };
+        let mut out = f.e.set_integrations(s);
+        f.e.set_vrchat(Vrc::Files);
+        out.extend(f.e.on_vrchat_safe_mode(false));
+        out.extend(f.e.set_safe_mode(false));
+        out.extend(f.e.set_sharing(true, StopReason::Wearer));
+        out.extend((1..=32).flat_map(|n| f.e.set_safety(n, false)));
+        out.extend(f.e.on_avatar(d));
+        out.extend(f.e.on_connected());
+        for ev in [
+            Event::Toys { source: ToySource::Intiface, toys: vec![vibe("bp:0")] },
+            Event::Toys { source: ToySource::Lovense, toys: vec![vibe("lv:x")] },
+            Event::ShockersFound(vec![("sh1".into(), "Collar".into())]),
+            Event::Estim(Some(EstimLive::default())),
+            Event::Vest(VestLink::Ready),
+            Event::Locks { service: LockService::Chaster, locks: vec![lock()] },
+            Event::Apps(crate::integrations::apps::OtherApps { shock_button: true, ..Default::default() }),
+        ] {
+            out.extend(f.e.on_integration(ev, f.at));
+        }
+        out.extend(f.e.preg_command(PregCmd::Start { week: 32.0 }));
+        f.check(&out);
+    }
+
+    fn name(&mut self) -> String {
+        (*NAMES.choose(&mut self.r).unwrap()).to_owned()
+    }
+
+    fn person(&mut self) -> String {
+        (*PEOPLE.choose(&mut self.r).unwrap()).to_owned()
+    }
+
+    fn float(&mut self) -> f32 {
+        match self.r.gen_range(0..12) {
+            0 => f32::NAN,
+            1 => f32::INFINITY,
+            2 => -1.0,
+            3 => 1e30,
+            4 => 0.0,
+            5 | 6 => 1.0,
+            _ => self.r.gen(),
+        }
+    }
+
+    fn value(&mut self) -> Value {
+        match self.r.gen_range(0..5) {
+            0 | 1 => Value::Bool(self.r.gen()),
+            2 => Value::Int(*[0, 1, 2, 7, 100, 255, -1, i32::MAX, i32::MIN].choose(&mut self.r).unwrap()),
+            _ => Value::Float(self.float()),
+        }
+    }
+
+    fn avatar(&mut self) -> AvatarDesc {
+        let id = *["avtr_3e1f0c2a-7b31-4d6e-9a0b-1234567890ab", "avtr_9b0c1d2e-3f40-4a5b-8c6d-7e8f90a1b2c3", "local:test"].choose(&mut self.r).unwrap();
+        let many = self.r.gen_range(0.0..1.0);
+        let mut params = Vec::new();
+        for n in NAMES {
+            if !self.r.gen_bool(many) {
+                continue;
+            }
+            let float = n.contains("Size") || n.starts_with("OGB") || n.contains("Extra") || n.contains("Near/In") || n.contains("Stretch");
+            let kind = match self.r.gen_range(0..10) {
+                0 => ParamKind::Int,
+                1 => ParamKind::Float,
+                2 => ParamKind::Bool,
+                _ if float => ParamKind::Float,
+                _ if n.contains("Stage") || n.contains("Out") || n.contains("Count") => ParamKind::Int,
+                _ => ParamKind::Bool,
+            };
+            let value = self.r.gen_bool(0.8).then(|| self.value().coerce(kind));
+            let access = if self.r.gen_bool(0.9) { Access::ReadWrite } else { Access::Read };
+            params.push(ParamInfo { name: (*n).into(), kind, value, access });
+        }
+        AvatarDesc { id: self.r.gen_bool(0.97).then(|| id.into()), name: None, params }
+    }
+
+    /// Change a few settings, as the window or a file edited by hand would.
+    fn settings(&mut self) -> IntegrationSettings {
+        let mut now = self.e.integrations().clone();
+        for _ in 0..self.r.gen_range(1..6) {
+            let mut j = serde_json::to_value(&now).unwrap();
+            let mut all = Vec::new();
+            leaves(&j, String::new(), &mut all);
+            let path = all.choose(&mut self.r).unwrap().clone();
+            let spot = j.pointer_mut(&path).unwrap();
+            let new = match spot {
+                Json::Bool(b) => Json::Bool(!*b),
+                Json::Number(_) => serde_json::json!(*[0, 1, 2, 5, 30, 60, 100, 200, 255, 65_535, 4_000_000_000_u32].choose(&mut self.r).unwrap()),
+                _ => match self.r.gen_range(0..4) {
+                    0 => Json::String(self.name()),
+                    1 => Json::String((*WORDS.choose(&mut self.r).unwrap()).into()),
+                    2 => serde_json::json!([*["sh1", "bp:0", "Hat"].choose(&mut self.r).unwrap()]),
+                    _ => Json::String(self.words.choose(&mut self.r).unwrap().clone()),
+                },
+            };
+            *spot = new.clone();
+            if let Ok(s) = serde_json::from_value(j) {
+                self.log.push(format!("setting {path} = {new}"));
+                now = s;
+            }
+        }
+        now
+    }
+
+    fn server(&mut self) -> ServerMsg {
+        let toy = (*["bp:0", "lv:x", "bp:9"].choose(&mut self.r).unwrap()).to_owned();
+        let (kind, link) = (*VoreKind::ALL.choose(&mut self.r).unwrap(), if self.r.gen() { LinkKind::Panel } else { LinkKind::Partner });
+        let who = format!("w{}", self.r.gen_range(0..4));
+        match self.r.gen_range(0..26) {
+            0 => ServerMsg::Config { blocklist: vec![self.name()], safety_names: vec!["a".into(); self.r.gen_range(0..40)] },
+            1..=3 => ServerMsg::Set { name: self.name(), value: self.value() },
+            4 => ServerMsg::SetMany { changes: (0..4).map(|_| (self.name(), self.value())).collect() },
+            5 => ServerMsg::Suppress { names: vec![self.name()] },
+            6 => ServerMsg::Height { meters: self.float() },
+            7 => ServerMsg::Move { vertical: self.float(), horizontal: self.float(), turn: self.float() },
+            8 | 9 => ServerMsg::Shock {
+                shocker: "sh1".into(),
+                action: *[ShockAction::Shock, ShockAction::Vibrate, ShockAction::Beep].choose(&mut self.r).unwrap(),
+                intensity: self.r.gen(),
+                duration_ms: self.r.gen(),
+            },
+            10 => ServerMsg::ShockButton,
+            11..=13 => ServerMsg::ToyLevel { toy, function: self.r.gen_range(0..4), level: self.float() },
+            14 => ServerMsg::EstimStrength { channel: self.r.gen_range(0..4), strength: self.r.gen() },
+            15 => ServerMsg::EstimWave { channel: self.r.gen_range(0..4), wave: vec![EstimStep(self.r.gen(), self.r.gen()); self.r.gen_range(0..300)] },
+            16 => ServerMsg::EstimStop { channel: None },
+            17 => ServerMsg::VestTouch { spots: (0..self.r.gen_range(0..60)).map(|_| self.r.gen()).collect(), level: self.r.gen() },
+            18 => ServerMsg::LockTime { lock: LockFound::wire_id(&lock()), seconds: *[0, 1, 60, -60, i32::MAX, i32::MIN].choose(&mut self.r).unwrap() },
+            19 => {
+                let act = match self.r.gen_range(0..4) {
+                    0 => PlayAct::Pat,
+                    1 => PlayAct::Count { n: self.r.gen() },
+                    2 => PlayAct::Day { day: self.r.gen() },
+                    _ => PlayAct::Vote { name: "Kit".into() },
+                };
+                ServerMsg::WombPlay { who, name: self.person(), act }
+            }
+            20 => ServerMsg::VoreAsk { who, name: self.person(), kind },
+            21 => ServerMsg::VoreStruggle { who, name: self.person() },
+            22 => ServerMsg::Cycle { start: self.r.gen(), length: *[0, -1, 1, 86_400, i64::MAX].choose(&mut self.r).unwrap(), fertile: self.r.gen() },
+            23 => ServerMsg::LinkCode { kind: link, code: self.r.gen() },
+            24 => ServerMsg::LinkAsk { id: self.r.gen_range(0..5), kind: link, name: self.person() },
+            _ => ServerMsg::LinkDone { kind: link, yes: self.r.gen(), name: self.person(), panel: Some("p".into()), pass: Some("x".into()) },
+        }
+    }
+
+    fn event(&mut self) -> Event {
+        match self.r.gen_range(0..12) {
+            0 => Event::HeartRate(self.r.gen::<bool>().then(|| self.r.gen())),
+            1 => Event::Sleep(*[None, Some(true), Some(false)].choose(&mut self.r).unwrap()),
+            2 => Event::Toys {
+                source: ToySource::Intiface,
+                toys: (0..self.r.gen_range(0..2)).map(|i| Toy { id: format!("bp:{i}"), name: "Toy".into(), functions: vec!["Vibrate".into(); 2] }).collect(),
+            },
+            3 => Event::Toys { source: ToySource::Lovense, toys: vec![Toy { id: "lv:x".into(), name: "Lush".into(), functions: vec!["Vibrate".into()] }] },
+            4 => Event::ShockersFound(vec![("sh1".into(), "Collar".into())]),
+            10 if self.r.gen() => Event::Apps(crate::integrations::apps::OtherApps { shock_button: self.r.gen_bool(0.8), streaming: self.r.gen(), pregnancy: self.r.gen_bool(0.2), oscleash: self.r.gen_bool(0.2) }),
+            5 => Event::Estim(self.r.gen::<bool>().then(|| EstimLive { battery: Some(self.r.gen()), ..Default::default() })),
+            6 => Event::Vest(*[VestLink::Ready, VestLink::Ready, VestLink::NoApp].choose(&mut self.r).unwrap()),
+            7 => Event::Locks { service: LockService::Chaster, locks: vec![lock()] },
+            8 => Event::LockRefused { service: LockService::Chaster, seconds: self.r.gen() },
+            9 => Event::Speech(SpeechEvent::Caption { text: "Mama mia ♡ ".repeat(self.r.gen_range(0..40)), end: self.r.gen() }),
+            10 => Event::Speech(SpeechEvent::Heard { kind: *[Kind::Count, Kind::Close].choose(&mut self.r).unwrap(), phrase: "i'm cumming".into(), mic: self.r.gen() }),
+            _ => Event::Speech(SpeechEvent::SizeState(State::default())),
+        }
+    }
+
+    fn vore(&mut self) -> VoreCmd {
+        let id = self.r.gen_range(0..8);
+        match self.r.gen_range(0..15) {
+            0..=3 => VoreCmd::Eat { kind: *VoreKind::ALL.choose(&mut self.r).unwrap(), name: self.person() },
+            4 => VoreCmd::Out { id },
+            5 => VoreCmd::OutAll,
+            6 => VoreCmd::Undo { id },
+            7 => VoreCmd::Digest { id },
+            8 => VoreCmd::In { name: self.person() },
+            9 => VoreCmd::Left,
+            10 => VoreCmd::NotIn,
+            11 => VoreCmd::Struggle,
+            12 => VoreCmd::Squirm,
+            13 => VoreCmd::Answer { who: format!("w{}", self.r.gen_range(0..4)), yes: self.r.gen() },
+            _ => VoreCmd::Reset,
+        }
+    }
+
+    fn preg(&mut self) -> PregCmd {
+        let week = *[0.0, 1.0, 20.0, 39.9, 40.0, 60.0, -3.0, f64::NAN, 1e300].choose(&mut self.r).unwrap();
+        let born = self.r.gen::<bool>().then_some(self.now);
+        match self.r.gen_range(0..22) {
+            0..=3 => PregCmd::Start { week },
+            4 => PregCmd::Pause,
+            5 => PregCmd::Stop,
+            6 | 7 => PregCmd::Jump { week },
+            8 => PregCmd::Length { minutes: *[0, 1, 60, u32::MAX].choose(&mut self.r).unwrap() },
+            9 => PregCmd::Labor,
+            10 => PregCmd::Birth,
+            11 => PregCmd::FindOut,
+            12 => PregCmd::Protected,
+            13 => PregCmd::Came { yes: self.r.gen(), mine: self.r.gen() },
+            14 => PregCmd::Sired,
+            15 => PregCmd::Kick,
+            16 => PregCmd::Trial,
+            17 => PregCmd::Hatch,
+            18 => PregCmd::Partner { name: self.person(), born },
+            19 => PregCmd::Note { text: "♡".repeat(self.r.gen_range(0..3000)), born },
+            20 => PregCmd::Names { names: (0..30).map(|_| self.person()).collect() },
+            _ => PregCmd::PersonName { name: self.person(), to: self.person() },
+        }
+    }
+
+    fn step(&mut self) {
+        let was = self.log.len();
+        let mut quiet = false;
+        let out = match self.r.gen_range(0..100) {
+            0..=24 => {
+                let (n, v) = (self.name(), self.value());
+                self.log.push(format!("param {n} {v:?}"));
+                self.e.on_param(&n, v)
+            }
+            25..=46 => {
+                let m = self.server();
+                self.log.push(format!("server {m:?}").chars().take(300).collect());
+                self.at += Duration::from_millis(self.r.gen_range(0..5000));
+                self.e.on_server(m, self.at)
+            }
+            47..=55 => {
+                let ev = self.event();
+                if let Event::Toys { source, toys } = &ev {
+                    // A toy that went away was stopped by its own task.
+                    self.toys.retain(|(id, _), _| ToySource::of(id).is_none_or(|(s, _)| s != *source) || toys.iter().any(|t| t.id == *id));
+                }
+                self.log.push(format!("event {ev:?}").chars().take(300).collect());
+                self.e.on_integration(ev, self.at)
+            }
+            56..=61 => {
+                let c = self.vore();
+                self.log.push(format!("vore {c:?}"));
+                self.e.vore_command(c)
+            }
+            62..=67 => {
+                let c = self.preg();
+                self.log.push(format!("preg {c:?}").chars().take(300).collect());
+                self.e.preg_command(c)
+            }
+            68..=71 => {
+                let s = self.settings();
+                self.e.set_integrations(s)
+            }
+            72 => {
+                let d = self.avatar();
+                self.log.push(format!("avatar {:?} with {}", d.id, d.params.len()));
+                self.e.on_avatar(d)
+            }
+            73 => {
+                self.log.push("other avatar".into());
+                self.e.on_avatar_change("avtr_9b0c1d2e-3f40-4a5b-8c6d-7e8f90a1b2c3".into())
+            }
+            74 => {
+                self.log.push("vrchat found".into());
+                self.e.set_vrchat(Vrc::Files);
+                vec![]
+            }
+            75 => {
+                let on = self.r.gen_bool(0.3);
+                self.log.push(format!("safe mode {on}"));
+                self.e.set_safe_mode(on)
+            }
+            76 => {
+                let on = self.r.gen_bool(0.3);
+                self.log.push(format!("vrchat safe mode {on}"));
+                self.e.on_vrchat_safe_mode(on)
+            }
+            77 => {
+                let on = self.r.gen_bool(0.8);
+                self.log.push(format!("sharing {on}"));
+                self.e.set_sharing(on, StopReason::Wearer)
+            }
+            78 => {
+                self.log.push("connected".into());
+                self.e.on_connected()
+            }
+            79 if self.r.gen_bool(0.4) => {
+                self.log.push("disconnected".into());
+                self.e.on_disconnected(Link::default())
+            }
+            80 | 81 => {
+                let ev = match self.r.gen_range(0..4) {
+                    0 => LogEvent::Left,
+                    1 => LogEvent::Me(self.person()),
+                    _ => LogEvent::Player { name: self.person(), id: None, here: self.r.gen_bool(0.7) },
+                };
+                self.log.push(format!("log {ev:?}"));
+                self.e.on_people(ev);
+                vec![]
+            }
+            82 | 83 => {
+                let c = match self.r.gen_range(0..4) {
+                    0 => meet::MeetCmd::Offer { kind: *[None, Some(LinkKind::Panel), Some(LinkKind::Partner)].choose(&mut self.r).unwrap() },
+                    1 => meet::MeetCmd::Near { code: self.r.gen(), yes: self.r.gen() },
+                    2 => meet::MeetCmd::Answer { id: self.r.gen_range(0..5), yes: self.r.gen() },
+                    _ => meet::MeetCmd::Open,
+                };
+                self.log.push(format!("meet {c:?}"));
+                self.e.meet_command(c)
+            }
+            84 => {
+                let (n, on) = (self.r.gen_range(0..40), self.r.gen_bool(0.3));
+                self.log.push(format!("safety {n} {on}"));
+                self.e.set_safety(n, on)
+            }
+            85 => {
+                // The PC slept, or its clock was set.
+                let by = *[3_600_000, 86_400_000 * 40, -3_600_000, 60_000, 10_000].choose(&mut self.r).unwrap();
+                self.log.push(format!("clock {by}"));
+                self.now += by;
+                self.at += Duration::from_secs(60);
+                vec![]
+            }
+            _ => {
+                quiet = true;
+                let ticks = self.r.gen_range(1..80);
+                self.log.push(format!("{ticks} ticks"));
+                let mut out = Vec::new();
+                for i in 0..ticks {
+                    self.now += 50;
+                    out.extend(self.e.flush());
+                    out.extend(self.e.sps_tick(self.now).0);
+                    if i % 10 == 0 {
+                        out.extend(self.e.preg_tick(self.now));
+                        out.extend(self.e.on_clock(self.now / 1000));
+                    }
+                }
+                out
+            }
+        };
+        assert!(self.log.len() > was || !quiet);
+        self.check(&out);
+    }
+
+    fn check(&mut self, out: &[Action]) {
+        let safe = self.e.safe_mode;
+        let s = self.e.integrations().clone();
+        for a in out {
+            let what = format!("{a:?}");
+            let what = what.split(['{', '[']).next().unwrap_or("").chars().take(40).collect::<String>();
+            *self.count.entry(what).or_default() += 1;
+            match a {
+                Action::Shock { intensity, duration_ms, .. } => {
+                    let most = s.adult.openshock.shockers["sh1"].max_intensity.clamp(1, 100);
+                    assert!(!safe, "a shock in Safety mode");
+                    assert!(*intensity <= most && *duration_ms <= 30_000, "{a:?} over {most}");
+                }
+                Action::PressShockButton => assert!(!safe),
+                Action::Toy { toy, function, level } => {
+                    assert!(level.is_finite() && (0.0..=1.0).contains(level), "{a:?}");
+                    self.toys.insert((toy.clone(), *function), *level);
+                }
+                Action::Estim(EstimCmd::Strength { channel, strength }) => {
+                    assert!(!safe && *strength <= s.adult.coyote.max[usize::from(*channel)], "{a:?}");
+                }
+                Action::Vest(VestCmd::Touch { .. } | VestCmd::Headpat | VestCmd::Boop) => assert!(!safe, "{a:?}"),
+                // One thing happens a step, so what holds now held then.
+                Action::Vest(VestCmd::Belly(1..) | VestCmd::Deep(1..) | VestCmd::Heart(1..)) => assert!(!self.e.body_quiet(), "{a:?}"),
+                Action::Haptic(l) | Action::Ogb(l) => assert!(l.is_finite() && (0.0..=1.0).contains(l), "{a:?}"),
+                Action::Lock(c) => assert!(!safe && c.seconds != 0, "{a:?}"),
+                Action::Osc(OscOut::Param { name, value }) => {
+                    assert!(!name.is_empty());
+                    match value {
+                        Value::Float(x) => assert!(x.is_finite(), "{a:?}"),
+                        Value::Int(i) => assert!((0..=255).contains(i), "{a:?}"),
+                        Value::Bool(_) => {}
+                    }
+                }
+                Action::Osc(OscOut::Height(m)) => assert!(m.is_finite() && *m > 0.0 && *m < 10_000.0, "{a:?}"),
+                Action::Osc(OscOut::Input { value, .. }) => {
+                    assert!(value.is_finite() && value.abs() <= 1.0, "{a:?}");
+                }
+                Action::Osc(OscOut::Chatbox(t)) => assert!(t.encode_utf16().count() <= 144 && t.lines().count() <= 9, "{} long: {t:?}", t.encode_utf16().count()),
+                Action::Server(m) => {
+                    let j = serde_json::to_string(m).unwrap();
+                    assert!(j.len() < 200_000, "{} bytes", j.len());
+                    let _: BridgeMsg = serde_json::from_str(&j).unwrap_or_else(|e| panic!("the server can't read {j}: {e}"));
+                }
+                Action::Ui(UiEvent::Vr { title, body, .. }) if self.e.streaming() => {
+                    assert!(!body.contains("Zz") && !title.contains("Zz"), "a name on a stream: {body:?}");
+                }
+                Action::Ui(UiEvent::Notice { level: NoticeLevel::Info, title, body }) if self.e.streaming() => {
+                    assert!(!body.contains("Zz") && !title.contains("Zz"), "a name on a stream: {title:?} {body:?}");
+                }
+                _ => {}
+            }
+        }
+        let live: Vec<_> = self.toys.iter().filter(|(_, l)| **l > 0.0).map(|(k, l)| (k.clone(), *l)).collect();
+        for ((toy, f), l) in live {
+            if !s.toys_on() && toy.starts_with("bp") || !s.lovense_on() && toy.starts_with("lv") {
+                // Their task ends and stops them.
+                self.toys.remove(&(toy, f));
+                continue;
+            }
+            let max = f32::from(if toy.starts_with("bp") { s.adult.toys.max_level } else { s.adult.lovense.max_level }.min(100)) / 100.0;
+            let kick = self.e.preg.felt;
+            assert!(l <= max + 1e-4, "{toy} runs at {l}, over the wearer's {max}");
+            assert!(self.e.devices_allowed() || kick > 0.0, "{toy} still runs at {l}: safe {safe}, sharing {}, lock {}", self.e.sharing, self.e.panel_lock);
+        }
+        let st = serde_json::to_string(&self.e.status()).unwrap();
+        assert!(st.len() < 400_000, "the status is {} bytes", st.len());
+        serde_json::to_string(&self.e.preg_book()).unwrap();
+        serde_json::to_string(&self.e.vore_book()).unwrap();
+        serde_json::to_string(&self.e.sps_view(self.now)).unwrap();
+    }
+}
+
+fn lock() -> LockFound {
+    LockFound { service: LockService::Chaster, id: "l1".into(), title: String::new(), ready: false, emergency: false, ends_at: Some(1_790_000_000), frozen: false, test: false }
+}
+
+#[test]
+fn random_input_never_breaks_the_rules() {
+    let env = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<u64>().ok());
+    let (rounds, first) = (env("NYAMOTE_FUZZ").unwrap_or(4), env("NYAMOTE_FUZZ_SEED").unwrap_or(1));
+    let mut seen = BTreeMap::<String, (u64, String)>::new();
+    let mut count = BTreeMap::<String, u32>::new();
+    for seed in first..first + rounds {
+        let mut f = Fuzz::new(seed);
+        for n in 0..1500 {
+            if let Err(e) = catch_unwind(AssertUnwindSafe(|| if n % 100 == 99 { f.whole() } else { f.step() })) {
+                let what = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| (*s).to_owned())).unwrap_or_default();
+                let key: String = what.chars().filter(|c| !c.is_ascii_digit()).take(60).collect();
+                let last = f.log[f.log.len().saturating_sub(8)..].join("\n    ");
+                seen.entry(key).or_insert((seed, format!("seed {seed}, step {n}: {what}\n    {last}")));
+                break;
+            }
+        }
+        for (k, n) in f.count {
+            *count.entry(k).or_default() += n;
+        }
+    }
+    println!("{count:#?}");
+    for must in ["Shock ", "Toy ", "Estim(Strength ", "Vest(Touch ", "Haptic(", "PressShockButton", "Osc(Chatbox(", "Lock(LockCmd ", "SaveVore(", "SavePregnancy("] {
+        assert!(rounds < 15 || !seen.is_empty() || count.keys().any(|k| k.starts_with(must)), "never reached: {must}");
+    }
+    assert!(seen.is_empty(), "{}", seen.values().map(|s| s.1.as_str()).collect::<Vec<_>>().join("\n\n"));
+}

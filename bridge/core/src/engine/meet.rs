@@ -177,21 +177,30 @@ impl Engine {
         }
         let m = &mut self.meet;
         m.refused.retain(|r| now - r.1 < REFUSED_FOR);
+        let unheard = m.live.near.iter().any(|n| n.waits && now - n.at >= ASK_FOR);
         m.live.near.retain(|n| now - n.at < if n.waits { ASK_FOR } else { LASTS });
         m.live.asks.retain(|a| now - a.at < ASK_FOR);
-        let Some((kind, code, until, next)) = m.offer else { return };
+        let offer = m.offer;
+        if unheard {
+            self.meet_sorry(out);
+        }
+        let Some((kind, code, until, next)) = offer else { return };
         if now >= until || !ready {
             self.meet_stop();
             if code.is_none() {
                 self.notice(out, NoticeLevel::Warn, "No answer from the server".into(), "Try again in a moment.".into());
             }
         } else if let Some(code) = code.filter(|_| now >= next) {
-            m.offer = Some((kind, Some(code), until, now + AGAIN));
+            self.meet.offer = Some((kind, Some(code), until, now + AGAIN));
             self.near_say(match kind {
                 LinkKind::Panel => Signal::Share(code),
                 LinkKind::Partner => Signal::Partner(code),
             });
         }
+    }
+
+    fn meet_sorry(&mut self, out: &mut Vec<Action>) {
+        self.notice(out, NoticeLevel::Info, "It didn't work out".into(), "They said no, or didn't answer in time.".into());
     }
 
     /// An avatar close by shows a number.
@@ -238,7 +247,10 @@ impl Engine {
         let name = crate::vore::clean_name(name);
         if !yes {
             if waited {
-                self.notice(out, NoticeLevel::Info, "It didn't work out".into(), "They said no, or the minute was over.".into());
+                self.meet_sorry(out);
+            } else if self.meet.offer.is_some_and(|o| o.0 == kind && o.1.is_none()) {
+                // There is no number for the wearer. The server's own notice says why.
+                self.meet_stop();
             }
             return;
         }
@@ -388,6 +400,34 @@ mod tests {
         r.press(YES);
         let out = r.server(done(true, "../../evil"));
         assert!(!opens(&out));
+    }
+
+    #[test]
+    fn whoever_waits_hears_how_it_ended() {
+        let says = |out: &[Action]| out.iter().filter_map(|a| if let Action::Ui(UiEvent::Notice { title, .. }) = a { Some(title.clone()) } else { None }).collect::<Vec<_>>();
+        let no = || ServerMsg::LinkDone { kind: LinkKind::Panel, yes: false, name: String::new(), panel: None, pass: None };
+        // The server has no number for them, and said why.
+        let mut r = Rig::new();
+        r.press(SHARE);
+        r.server(no());
+        assert!(r.live().offering.is_none());
+        assert!(says(&r.run(20)).is_empty(), "not a second message");
+        // Without any answer it says so itself.
+        r.press(SHARE);
+        assert_eq!(says(&r.run(20)), ["No answer from the server"]);
+        // A no to one question leaves the wearer's own number alone.
+        r.press(SHARE);
+        r.server(ServerMsg::LinkCode { kind: LinkKind::Panel, code: 9 });
+        r.server(no());
+        assert!(r.live().offering.is_some());
+        r.e.meet_command(MeetCmd::Offer { kind: None });
+        // Nobody answered the wearer's yes.
+        r.other.say(Signal::Share(4242));
+        r.run(8);
+        r.press(YES);
+        r.other = Voice::default();
+        assert_eq!(says(&r.run(150)), ["It didn't work out"]);
+        assert!(r.live().near.is_empty());
     }
 
     #[test]

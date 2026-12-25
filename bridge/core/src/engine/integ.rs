@@ -110,6 +110,17 @@ impl Engine {
             self.integ.toy_levels.remove(&(toy.clone(), function));
             out.push(Action::Toy { toy, function, level: 0.0 });
         }
+        // A toy that runs follows a lower maximum at once.
+        let (toys_max, lovense_max) = (s.adult.toys.max_level, s.adult.lovense.max_level);
+        for ((toy, function), level) in &mut self.integ.toy_levels {
+            let max = if matches!(ToySource::of(toy), Some((ToySource::Lovense, _))) { lovense_max } else { toys_max };
+            let max = f32::from(max.min(100)) / 100.0;
+            if *level > max {
+                *level = max;
+                out.push(Action::Toy { toy: toy.clone(), function: *function, level: max });
+            }
+        }
+        self.integ.toy_levels.retain(|_, level| *level > 0.0);
         self.status.integrations.toys.retain(|t| keep(&t.id));
         if !s.coyote_on() {
             self.integ.estim_active = false;
@@ -137,6 +148,10 @@ impl Engine {
             self.status.integrations.asleep = false;
             self.status.integrations.oyasumi = false;
             self.integ.stopped_by_sleep = false;
+        }
+        // A kick that is felt now follows a lower maximum too.
+        if self.preg.felt > 0.0 {
+            self.preg_toys(&mut out);
         }
         self.refresh_counters();
         self.push_apps(&mut out);
@@ -484,7 +499,7 @@ impl Engine {
                 _ => {}
             }
         } else if std::mem::take(&mut self.integ.stopped_by_sleep) && !self.sharing {
-            if s.resume_on_wake && !self.safe_mode_stop_pending() {
+            if s.resume_on_wake && !self.preg.more.vrc_safe {
                 out.extend(self.set_sharing(true, StopReason::Wearer));
             } else {
                 self.notice(&mut out, NoticeLevel::Info, "Good morning".into(), "Start sharing again when you are ready.".into());
@@ -577,10 +592,6 @@ impl Engine {
         self.vest_quiet(&mut out);
         self.vore_quiet(&mut out);
         out
-    }
-
-    fn safe_mode_stop_pending(&self) -> bool {
-        self.stopped_by_vrc_safe_mode
     }
 }
 
@@ -814,6 +825,60 @@ mod tests {
         let out = e.set_sharing(false, StopReason::Wearer);
         assert!(out.contains(&Action::Toy { toy: "bp:0".into(), function: 0, level: 0.0 }), "{out:?}");
         assert!(lvl(&mut e, 0, 1.0).is_empty());
+    }
+
+    #[test]
+    fn a_running_toy_follows_a_lower_maximum_and_a_locked_avatar() {
+        let mut e = ready();
+        e.set_integrations(adult());
+        e.on_integration(Event::Toys { source: ToySource::Intiface, toys: vec![vibe("bp:0")] }, Instant::now());
+        let go = |e: &mut Engine, level| e.on_server(ServerMsg::ToyLevel { toy: "bp:0".into(), function: 0, level }, Instant::now());
+        go(&mut e, 1.0);
+        let mut s = e.integrations().clone();
+        s.adult.toys.max_level = 20;
+        assert!(e.set_integrations(s.clone()).contains(&Action::Toy { toy: "bp:0".into(), function: 0, level: 0.2 }));
+        assert!(!e.set_integrations(s).iter().any(|a| matches!(a, Action::Toy { .. })), "nothing changed");
+        // An avatar that loads with the panel lock on.
+        let mut desc = desc_with(&[(nyamote_protocol::rules::PANEL_LOCK, ParamKind::Bool)]);
+        desc.id = Some("avtr_9b0c1d2e-3f40-4a5b-8c6d-7e8f90a1b2c3".into());
+        desc.params[0].value = Some(Value::Bool(true));
+        assert!(e.on_avatar(desc).contains(&Action::Toy { toy: "bp:0".into(), function: 0, level: 0.0 }));
+    }
+
+    #[test]
+    fn the_panel_lock_stops_the_walking() {
+        let mut e = ready();
+        e.on_server(ServerMsg::Move { vertical: 1.0, horizontal: 0.0, turn: 0.0 }, Instant::now());
+        let still = Action::Osc(super::super::OscOut::Input { axis: "Vertical", value: 0.0 });
+        assert!(e.on_param(nyamote_protocol::rules::PANEL_LOCK, Value::Bool(true)).contains(&still));
+    }
+
+    #[test]
+    fn waking_never_undoes_the_wearers_own_stop() {
+        let asleep = || {
+            let mut e = ready();
+            let mut s = IntegrationSettings::default();
+            s.sleep.enabled = true;
+            s.sleep.on_sleep = SleepAction::Stop;
+            s.sleep.resume_on_wake = true;
+            e.set_integrations(s);
+            e.on_integration(Event::Sleep(Some(false)), Instant::now());
+            e.on_integration(Event::Sleep(Some(true)), Instant::now());
+            assert!(!e.sharing());
+            e
+        };
+        let wake = |e: &mut Engine| {
+            e.on_integration(Event::Sleep(Some(false)), Instant::now());
+            e.sharing()
+        };
+        assert!(wake(&mut asleep()));
+        let mut e = asleep();
+        e.set_sharing(true, StopReason::Wearer);
+        e.set_sharing(false, StopReason::Wearer);
+        assert!(!wake(&mut e), "stopped by hand since");
+        let mut e = asleep();
+        e.on_vrchat_safe_mode(true);
+        assert!(!wake(&mut e), "VRChat's Safe Mode is on");
     }
 
     #[test]

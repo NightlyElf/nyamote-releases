@@ -249,7 +249,7 @@ impl Engine {
         if closed {
             s.live.rev += 1;
         }
-        if closed || (s.book.now.is_some() && !(0..SAVE_EVERY).contains(&(now - s.saved_at))) {
+        if closed || came || (s.book.now.is_some() && !(0..SAVE_EVERY).contains(&(now - s.saved_at))) {
             s.saved_at = now;
             out.push(Action::SaveSps(Box::new(s.book.clone())));
         }
@@ -530,9 +530,13 @@ mod tests {
                     r.e.on_param("OGB/Pen/P/PenOthers", Value::Float(d));
                     r.ticks(5);
                 }
+                let had = r.e.sps.book.now.as_ref().map_or(0, |n| n.sum.came);
                 r.ticks(80);
                 r.e.on_param("OGB/Pen/P/PenOthers", Value::Float(0.0));
-                r.ticks(1300);
+                let out = r.ticks(1300);
+                // Saved with the finish in it, not only a minute later.
+                let first = out.iter().find_map(|a| if let Action::SaveSps(b) = a { Some(b.clone()) } else { None });
+                assert!(!cock || first.is_some_and(|b| b.now.map_or(b.sessions.back().map_or(0, |s| s.sum.came), |n| n.sum.came) > had));
             };
             finish(&mut r);
             r.e.on_param(nyamote_protocol::rules::HEIGHT_PARAM, Value::Float(3.2));

@@ -50,7 +50,7 @@ struct Here {
 #[derive(Debug, Default)]
 pub(super) struct More {
     /// VRChat's own Safe Mode is on.
-    vrc_safe: bool,
+    pub(super) vrc_safe: bool,
     me: Option<String>,
     here: Vec<Here>,
     /// Did the wearer finish in someone? Asked then.
@@ -416,8 +416,7 @@ impl Engine {
     /// `share` of the wearer's strength, on every shocker they picked, under that shocker's own limits.
     fn own_shock(&mut self, out: &mut Vec<Action>, share: f64, birth: bool) {
         let now = self.preg.now;
-        let stopped = self.safe_mode || self.panel_lock || self.safety != 0 || self.preg.more.vrc_safe || self.status.integrations.asleep;
-        if stopped || self.preg.loading || self.status.vrchat == Vrc::NotFound {
+        if self.body_quiet() || self.preg.loading || self.status.vrchat == Vrc::NotFound {
             return;
         }
         if !birth && now - self.preg.more.shock_at < SHOCK_GAP {
@@ -486,7 +485,7 @@ impl Engine {
             if calm {
                 self.preg.moves.wake(now);
             }
-            let name = clean(name).unwrap_or_else(|| "Someone".into());
+            let name = clean(name).filter(|_| !self.streaming()).unwrap_or_else(|| "Someone".into());
             self.vr(&mut out, Topic::Kicks, 20, "A pat", format!("{name} pats your belly."));
         } else if p.plays.take(who, name, act) {
             self.preg.dirty = true;
@@ -518,7 +517,11 @@ impl Engine {
     /// The birth settles the guesses. After this nobody's guess is kept.
     pub(super) fn guessed_right(&mut self, out: &mut Vec<Action>, r: &Right) {
         const SHOWN: usize = 5;
+        let hide = self.streaming();
         let who = |l: &[String]| {
+            if hide {
+                return if l.len() == 1 { "one of them".to_owned() } else { format!("{} of them", l.len()) };
+            }
             let more = l.len().saturating_sub(SHOWN);
             let names = l.iter().take(SHOWN).cloned().collect::<Vec<_>>().join(", ");
             if more > 0 { format!("{names} and {more} more") } else { names }

@@ -27,7 +27,12 @@ impl Engine {
 
     /// Something may be felt on it now.
     pub(super) fn vest_feels(&self) -> bool {
-        self.vest_ready() && !self.safe_mode && !self.panel_lock
+        self.vest_ready() && !self.body_quiet()
+    }
+
+    /// Nothing may be felt now, whatever it comes from: no shock, no toy, no vest.
+    pub(super) fn body_quiet(&self) -> bool {
+        self.safe_mode || self.panel_lock || self.safety != 0 || self.preg.more.vrc_safe || self.status.integrations.asleep
     }
 
     pub(super) fn vest_listed(&self) -> Option<Vest> {
@@ -91,13 +96,14 @@ impl Engine {
     /// Every tick: what the wearer feels now. `deepest`: how deep something is, 0 to 1.
     pub(super) fn vest_tick(&mut self, out: &mut Vec<Action>, deepest: f32) {
         let v = &self.integ.settings.vest;
-        let live = self.vest_ready() && !self.safe_mode && !self.panel_lock;
+        let live = self.vest_feels();
         let percent = |on: bool, l: f64| if live && on { (l.clamp(0.0, 1.0) * 100.0).round() as u8 } else { 0 };
         let heart = if live && v.heart { self.status.integrations.heart_rate.unwrap_or(0) } else { 0 };
-        let struggle = percent(self.integ.settings.adult.vore.vest, self.vore.felt);
-        let belly = percent(v.kicks && self.integ.settings.pregnancy_on(), self.felt.kick).max(struggle);
-        let deep = percent(v.deep, f64::from(deepest));
-        let touches = live && v.touches;
+        let others = v.feels_others();
+        let struggle = percent(others && self.integ.settings.adult.vore.vest, self.vore.felt);
+        let belly = percent(v.feels_kicks() && self.integ.settings.pregnancy_on(), self.felt.kick).max(struggle);
+        let deep = percent(others && v.deep, f64::from(deepest));
+        let touches = live && others && v.touches;
         let f = &mut self.felt;
         if std::mem::replace(&mut f.heart, heart) != heart {
             out.push(Action::Vest(VestCmd::Heart(heart)));
@@ -167,6 +173,59 @@ mod tests {
         let out = e.set_integrations(s);
         assert!(out.iter().any(|a| matches!(a, Action::Server(BridgeMsg::Integrations(i)) if i.vest.is_none())), "{out:?}");
         assert!(touch(&mut e, &[1], 50).is_empty());
+    }
+
+    #[test]
+    fn an_owo_vest_waits_for_a_yes_to_kicks_and_other_avatars() {
+        use crate::integrations::vest::VestKind;
+        let mut e = vested();
+        let mut s = e.integrations().clone();
+        (s.vest.kind, s.vest.touches, s.vest.kicks, s.vest.heart, s.adult.vore.vest, s.adult.pregnancy.enabled) = (VestKind::Owo, true, true, false, true, true);
+        e.set_integrations(s.clone());
+        e.on_integration(Event::Vest(VestLink::Ready), Instant::now());
+        let all = |e: &mut Engine| {
+            (e.felt.kick, e.vore.felt) = (0.5, 0.3);
+            e.vest_count(CounterKind::Boop);
+            felt(e, 0.5)
+        };
+        assert!(all(&mut e).is_empty());
+        s.vest.owo_kicks = true;
+        e.set_integrations(s.clone());
+        assert_eq!(all(&mut e), [VestCmd::Belly(50)]);
+        (s.vest.owo_kicks, s.vest.owo_others) = (false, true);
+        e.set_integrations(s.clone());
+        assert_eq!(all(&mut e), [VestCmd::Belly(30), VestCmd::Deep(50), VestCmd::Boop]);
+        // The other kind only vibrates, and goes by its own switches.
+        (s.vest.kind, s.vest.owo_others) = (VestKind::Bhaptics, false);
+        e.set_integrations(s);
+        assert_eq!(all(&mut e), [VestCmd::Belly(50), VestCmd::Boop]);
+    }
+
+    #[test]
+    fn whatever_stops_the_shocks_stops_what_is_felt() {
+        let stops: [(&str, fn(&mut Engine, bool)); 5] = [
+            ("safety mode", |e, on| drop(e.set_safe_mode(on))),
+            ("a safety trigger", |e, on| drop(e.set_safety(2, on))),
+            ("VRChat's Safe Mode", |e, on| drop(e.on_vrchat_safe_mode(on))),
+            ("the panel lock", |e, on| drop(e.on_param(nyamote_protocol::rules::PANEL_LOCK, nyamote_protocol::Value::Bool(on)))),
+            ("asleep", |e, on| drop(e.on_integration(Event::Sleep(Some(on)), Instant::now()))),
+        ];
+        for (what, stop) in stops {
+            let mut e = vested();
+            let mut s = e.integrations().clone();
+            s.vest.touches = true;
+            s.sleep.enabled = true;
+            e.set_integrations(s);
+            e.on_integration(Event::Vest(VestLink::Ready), Instant::now());
+            e.on_integration(Event::HeartRate(Some(80)), Instant::now());
+            assert_eq!(felt(&mut e, 0.5), [VestCmd::Heart(80), VestCmd::Deep(50)]);
+            stop(&mut e, true);
+            e.vest_count(CounterKind::Boop);
+            assert_eq!(felt(&mut e, 0.5), [VestCmd::Heart(0), VestCmd::Deep(0)], "{what}");
+            assert!(!e.vest_feels(), "{what}");
+            stop(&mut e, false);
+            assert_eq!(felt(&mut e, 0.5), [VestCmd::Heart(80), VestCmd::Deep(50)], "{what} is over");
+        }
     }
 
     #[test]

@@ -164,7 +164,7 @@ impl Engine {
         let (kind, n) = match feed {
             Feed::Number(kind) => {
                 let (Some(Value::Int(b)), Value::Int(v)) = (before, value) else { return };
-                (kind, (v - b).clamp(0, MAX_STEP) as u32)
+                (kind, v.saturating_sub(b).clamp(0, MAX_STEP) as u32)
             }
             Feed::Edge(kind) => {
                 let was = before.map_or(0.0, Value::as_f32);

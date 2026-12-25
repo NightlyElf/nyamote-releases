@@ -35,6 +35,8 @@ mod caption;
 mod nearby;
 pub mod meet;
 mod vore;
+#[cfg(test)]
+mod fuzz;
 
 pub use record::{RecordPhase, RecordView};
 pub use counters::CounterLive;
@@ -601,7 +603,8 @@ impl Engine {
             _ => BTreeMap::new(),
         };
         let mut params = BTreeMap::new();
-        for p in desc.params {
+        for mut p in desc.params {
+            p.value = p.value.filter(|v| v.as_f32().is_finite());
             if let Some(v) = earlier.get(&p.name).copied().or(p.value) {
                 values.insert(p.name.clone(), v);
             }
@@ -626,6 +629,10 @@ impl Engine {
         self.preg_loaded();
         self.refresh_counters();
         let mut out = Vec::new();
+        if self.panel_lock {
+            out.extend(self.stop_toys());
+            out.extend(self.release_movement());
+        }
         self.server(&mut out, self.snapshot());
         self.push_apps(&mut out);
         out
@@ -681,10 +688,15 @@ impl Engine {
     /// A parameter value from VRChat.
     pub fn on_param(&mut self, name: &str, value: Value) -> Vec<Action> {
         let mut out = Vec::new();
+        // Not a number. JSON can't carry it, so the server would miss everything sent along with it.
+        if !value.as_f32().is_finite() {
+            return out;
+        }
         if name == PANEL_LOCK {
             self.panel_lock = value.as_f32() != 0.0;
             if self.panel_lock {
                 out.extend(self.stop_toys());
+                out.extend(self.release_movement());
             }
         }
         if name == HEIGHT_PARAM {
@@ -872,6 +884,8 @@ impl Engine {
             return Vec::new();
         }
         self.sharing = on;
+        // Whoever starts or stops it now decides: waking up changes nothing any more.
+        self.integ.stopped_by_sleep = false;
         let mut out = Vec::new();
         if !on {
             out.extend(self.release_movement());

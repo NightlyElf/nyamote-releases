@@ -12,7 +12,7 @@ const pregBook = (() => {
   const MOODS = { usual: '', quiet: 'It\'s quiet in there', busy: 'A busy spell', awake: 'Wide awake' };
   const HOUR = 3600e3;
 
-  let view = 'now', book = null, rev = null, busy = false, drawn = '', month = null, day = null, card = null, lists = 0;
+  let view = 'now', book = null, rev = null, busy = false, drawn = '', hid = null, month = null, day = null, card = null, lists = 0;
 
   /** Someone's name, or not, while the wearer streams. */
   const streaming = () => !!status?.integrations?.streaming;
@@ -421,12 +421,12 @@ const pregBook = (() => {
   // --- the page ---------------------------------------------------------------
   /** Draw the picked part again when the book, the view or what it depends on changed. */
   function render(force = false) {
-    if ($('tab-preg').hidden) return;
+    if ($('tab-preg').hidden || (!force && later(render))) return;
     const v = status?.integrations?.preg ?? {}, p = status?.integrations?.pregnancy ?? v.kept;
     if (book === null || rev !== v.rev) load();
     const mood = $('preg-mood');
     mood.textContent = p?.pregnant && !p.labor && pregPage.weekOf(p) >= 16 ? MOODS[v.mood] ?? '' : '';
-    $('preg-views').replaceChildren(...VIEWS.map(([id, name]) => el('button', { class: id === view ? 'on' : '', 'aria-pressed': String(id === view), onclick: () => { view = id; render(true); } },
+    fill($('preg-views'), VIEWS.map(([id, name]) => el('button', { class: id === view ? 'on' : '', 'aria-pressed': String(id === view), onclick: () => { view = id; render(true); } },
       id === 'others' && v.others ? `${name} · ${v.others}` : name)));
     $('preg-now').hidden = view !== 'now';
     $('preg-later').hidden = view !== 'now';
@@ -434,13 +434,17 @@ const pregBook = (() => {
     if (!book) return;
     // The times left are in minutes at best; the hour moves the kick chart.
     const k = JSON.stringify([view, rev, streaming(), p?.pregnant, Math.floor(Date.now() / (['others', 'nursery'].includes(view) ? 6e4 : HOUR)), integ?.adult.pregnancy.plan?.sire, integ?.adult.pregnancy.plan?.join, view === 'check' && [v.can_try, v.trying, v.running], view === 'calendar' && p?.due_at]);
-    const box = $('preg-more'), typing = box.contains(document.activeElement) && document.activeElement.matches('textarea, input, select') && document.activeElement.value;
-    if (!force && (k === drawn || typing)) return;
-    drawn = k;
+    const box = $('preg-more'), typing = box.contains(document.activeElement) && document.activeElement.matches('textarea, input, select') && document.activeElement.value
+      || [...box.querySelectorAll('textarea')].some((t) => t.value.trim());
+    // A stream that starts hides the names at once, also while something is being written.
+    const hides = hid !== streaming(), drafts = hides ? [...box.querySelectorAll('textarea')].map((t) => t.value) : [];
+    if (!force && (k === drawn || typing && !hides)) return;
+    [drawn, hid] = [k, streaming()];
     const n = book.now;
     const parts = { now: () => [n && p?.pregnant && el('div', { class: 'grid2' }, parent(n), kicks(n)), n && p?.pregnant && v.running && pregFamily.joinIn(n), p?.pregnant && cardPart()],
       journal, scans, others, nursery: () => pregFamily.nursery(book), partners: () => pregFamily.partners(book), check: () => pregFamily.check(), calendar, awards }[view]();
-    box.replaceChildren(...parts.filter(Boolean));
+    keepFocus(box, () => box.replaceChildren(...parts.filter(Boolean)));
+    if (!force) box.querySelectorAll('textarea').forEach((t, i) => { t.value ||= drafts[i] ?? ''; });
   }
 
   return { render, open: (v) => { view = v; render(true); }, who, streaming, drawScan, section, button, nothing, date };

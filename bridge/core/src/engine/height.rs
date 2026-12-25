@@ -122,7 +122,7 @@ impl Engine {
 
     /// Why others are not listened to now.
     fn size_paused(&self) -> Option<Paused> {
-        if self.safe_mode || self.stopped_by_vrc_safe_mode {
+        if self.safe_mode || self.preg.more.vrc_safe {
             Some(Paused::Safety)
         } else if self.panel_lock {
             Some(Paused::PanelLock)

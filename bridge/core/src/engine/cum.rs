@@ -102,6 +102,13 @@ pub(super) struct Cum {
     now: i64,
 }
 
+impl Cum {
+    /// When the plug was last in someone.
+    pub fn plug_at(&self) -> Option<i64> {
+        self.plug_at
+    }
+}
+
 impl Engine {
     fn cum_cfg(&self) -> Option<&CumEffect> {
         Some(&self.integ.settings.adult.sps.effect).filter(|c| c.on && self.sps_cock())

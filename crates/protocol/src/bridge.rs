@@ -90,7 +90,26 @@ pub enum BridgeMsg {
     Vore { status: Option<VoreStatus> },
     /// The wearer's answer to a viewer who asked to be eaten. Older servers ignore it.
     VoreAnswer { who: String, yes: bool },
+    /// The wearer wants a number for their avatar to show, or none any more. Older servers ignore these three.
+    LinkOffer { kind: Option<LinkKind> },
+    /// The wearer said yes to a number that an avatar close by showed.
+    LinkHeard { kind: LinkKind, code: u16 },
+    /// The wearer's answer to [`ServerMsg::LinkAsk`].
+    LinkAnswer { id: u64, yes: bool },
 }
+
+/// What two wearers can do when they meet in game.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkKind {
+    /// The one with the number lets the other on their panel.
+    Panel,
+    /// They become partners.
+    Partner,
+}
+
+/// A number works this long, in seconds.
+pub const LINK_SECS: u64 = 60;
 
 /// How many of one kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -650,6 +669,24 @@ pub enum ServerMsg {
     /// seconds, 0 = off. With `fertile` the bridge sets the VPS `Pregnancy/Fertile` parameter from it.
     /// Sent after `config` and whenever it changes. Older bridges ignore it.
     Cycle { start: i64, length: i64, fertile: bool },
+    /// The number the avatar shows for the next [`LINK_SECS`]. Older bridges ignore these four.
+    LinkCode { kind: LinkKind, code: u16 },
+    /// Someone heard it and wants in.
+    LinkAsk { id: u64, kind: LinkKind, name: String },
+    /// What came of a number the wearer said yes to, or of partnering up. `panel` is the link part after `/p/`,
+    /// `pass` opens it for the first browser that uses it.
+    LinkDone {
+        kind: LinkKind,
+        yes: bool,
+        #[serde(default)]
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        panel: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pass: Option<String>,
+    },
+    /// The wearer's partners by display name, on connect and when they change.
+    Partners { names: Vec<String> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

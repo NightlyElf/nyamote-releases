@@ -1,0 +1,207 @@
+// Body: each avatar's species, and what its body holds right now, beside a plain figure with a marker for each
+// part. Nothing here leaves this PC. Uses the helpers of app.js, which runs after this file.
+'use strict';
+
+const bodyPage = (() => {
+  const PARTS = { chest: 'Breasts', belly: 'Belly', butt: 'Butt', thighs: 'Thighs', cock: 'Cock', balls: 'Balls' };
+  /** As the bridge calls them. */
+  const SIZE = { chest: 'breasts', belly: 'belly', butt: 'butt', thighs: 'thighs', cock: 'cock', balls: 'balls' };
+  const KIND = { chest: 'breast', belly: 'oral', balls: 'cock' };
+  const SPOT = { chest: [120, 142], belly: [120, 202], butt: [80, 246], thighs: [92, 308], cock: [120, 238], balls: [120, 273] };
+
+  let picked = '';
+  let part = '';
+  let shape = '';
+
+  const live = () => status?.integrations ?? {};
+  const has = (i) => i.adult.pregnancy.enabled || i.adult.vore.enabled || (i.adult.sps.enabled && i.adult.sps.cock);
+  const cock = (i) => i.adult.sps.enabled && i.adult.sps.cock;
+  const worn = () => status?.avatar_id ?? '';
+  const line = (k, v) => el('div', { class: 'row' }, el('span', { class: 'dim' }, k), el('span', { class: 'body-v' }, v));
+  const bar = (label, pct) => el('div', { class: 'row body-bar' }, el('span', { class: 'dim' }, label), el('b', {}, `${pct}%`),
+    el('div', { class: 'meter', role: 'progressbar', 'aria-label': label, 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct) }, el('span', { style: `width: ${pct}%` })));
+
+  // --- the figure ---
+
+  const svg = (tag, attrs = {}, ...kids) => {
+    const n = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+    n.append(...kids);
+    return n;
+  };
+  /** How much wider the shoulders, waist and hips are than on the neutral figure. */
+  const BUILD = { neutral: [0, 0, 0], male: [12, 6, -5], female: [-9, -10, 11] };
+  const HYPER = 2.6;
+
+  /** The outline in this build, with this much more chest, belly, hips and thighs, each 0 to 1 (more when hyper). */
+  function shaped(d, s, [shoulders, waist, hips]) {
+    const near = (y, at, wide) => Math.exp(-(((y - at) / wide) ** 2));
+    const move = (x, y) => {
+      const side = x < 120 ? -1 : 1, off = Math.abs(x - 120);
+      const out = (15 * s.chest * near(y, 142, 26) + 15 * s.belly * near(y, 206, 32) + 15 * s.butt * near(y, 252, 26)
+        + shoulders * near(y, 118, 20) + waist * near(y, 184, 22) + hips * near(y, 250, 28)) * Math.tanh(off / 18);
+      const leg = 12 * s.thighs * near(y, 304, 34) * Math.tanh((off - 27) / 9);
+      return [120 + side * Math.max(Math.min(off, 2), off + out + leg), y];
+    };
+    return d.split('Z').filter(Boolean).map((ring) => {
+      const pts = ring.slice(1).split('L').map((p) => p.split(' ').map(Number));
+      // Long straight pieces get points in between, so they can bend.
+      const fine = pts.flatMap(([x, y], n) => {
+        const [x2, y2] = pts[(n + 1) % pts.length], steps = Math.ceil(Math.hypot(x2 - x, y2 - y) / 5) || 1;
+        return Array.from({ length: steps }, (_, k) => [x + (x2 - x) * k / steps, y + (y2 - y) * k / steps]);
+      });
+      return `M${fine.map(([x, y]) => move(x, y).map((v) => v.toFixed(1)).join(' ')).join('L')}Z`;
+    }).join('');
+  }
+
+  function figure(species, spots, build, hyper) {
+    const grown = Object.fromEntries(Object.keys(PARTS).map((id) => [id, (spots.find((p) => p.id === id)?.grown ?? 0) / 100 * (hyper ? HYPER : 1)]));
+    // Some species have a picture of their own for each build; the others are reshaped.
+    const own = FIGURES[`${species}_${build}`];
+    const s = svg('svg', { viewBox: hyper ? '-35 -34 310 494' : '0 -34 240 494', class: 'figure', role: 'group', 'aria-label': 'Body' });
+    s.append(svg('path', { d: shaped(own ?? FIGURES[species] ?? FIGURES.humanoid, grown, own ? BUILD.neutral : BUILD[build] ?? BUILD.neutral), class: 'fig', 'fill-rule': 'evenodd', 'aria-hidden': 'true' }));
+    for (const p of spots) {
+      const [x, y] = SPOT[p.id], r = 9 + p.grown / 20 * (hyper ? 1.6 : 1), choose = () => { part = part === p.id ? '' : p.id; draw(true); };
+      const g = svg('g', { class: `spot${part === p.id ? ' on' : ''}`, 'data-part': p.id, tabindex: '0', role: 'button', 'aria-pressed': String(part === p.id), 'aria-label': `${PARTS[p.id]}, ${p.pct}%` },
+        svg('circle', { cx: x, cy: y, r: 16, class: 'hit' }), svg('circle', { cx: x, cy: y, r, class: 'ring' }),
+        svg('circle', { cx: x, cy: y, r, class: 'full', pathLength: 100, 'stroke-dasharray': `${p.pct} 100`, transform: `rotate(-90 ${x} ${y})` }),
+        svg('circle', { cx: x, cy: y, r: 4, class: 'dot' }));
+      g.addEventListener('click', choose);
+      g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(); s.isConnected || $('body-figure').querySelector(`[data-part="${p.id}"]`)?.focus(); } });
+      s.append(g);
+    }
+    return s;
+  }
+
+  // --- the parts ---
+
+  const preg = () => live().pregnancy ?? live().preg?.kept ?? null;
+  const way = (id) => (live().vore?.ways ?? []).find((w) => w.kind === KIND[id]);
+  const inside = (id) => (live().vore?.inside ?? []).filter((p) => p.kind === KIND[id]);
+
+  /** The parts that have something to tell, with how full each one is. */
+  function spots(i, here) {
+    const v = i.adult.vore, on = (id) => v.enabled && v[KIND[id]].on, l = live();
+    const slider = (id) => (here ? l.body?.shape ?? [] : []).find((x) => x.part === SIZE[id]);
+    const size = (id) => way(id)?.size ?? 0, p = preg();
+    const week = p?.pregnant ? pregPage.weekOf(p) : 0;
+    return [
+      (on('chest') || slider('chest')) && { id: 'chest', pct: here ? size('chest') : 0 },
+      (on('belly') || i.adult.pregnancy.enabled || slider('belly')) && { id: 'belly', pct: here ? Math.min(100, Math.max(size('belly'), Math.round(week / 40 * 100))) : 0 },
+      slider('butt') && { id: 'butt', pct: 0 },
+      slider('thighs') && { id: 'thighs', pct: 0 },
+      slider('cock') && { id: 'cock', pct: 0 },
+      (on('balls') || cock(i) || slider('balls')) && { id: 'balls', pct: here ? Math.max(size('balls'), cock(i) ? l.sps?.full ?? 0 : 0) : 0 },
+    ].filter(Boolean).map((s) => {
+      // How big it is on the avatar; the ring shows that too when nothing fills the part.
+      const at = slider(s.id)?.pct ?? 0, grown = s.id === 'belly' ? Math.max(at, s.pct) : s.id === 'chest' ? Math.max(at, size('chest')) : at;
+      return { ...s, grown, pct: s.pct || at };
+    });
+  }
+
+  function voreRows(i, id) {
+    const v = i.adult.vore;
+    if (!v.enabled || !v[KIND[id]].on) return [];
+    const w = way(id), all = inside(id);
+    return [bar('Size', w?.size ?? 0), line('Vore slider', w?.slider ?? 'None on this avatar'),
+      line('Inside', all.length ? all.map((p) => (p.name ? pregBook.who(p.name) : 'Someone')).join(', ') : 'Nobody'),
+      el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Vore'), el('button', { class: 'small', onclick: () => showTab('vore') }, 'Open Vore'))];
+  }
+
+  function bellyRows(i) {
+    if (!i.adult.pregnancy.enabled) return [];
+    const p = preg(), v = live().preg ?? {};
+    return [line('Pregnancy', p?.pregnant ? `Week ${Math.floor(pregPage.weekOf(p))}` : 'Not pregnant'),
+      !p?.pregnant && v.times > 0 && line('Fluid inside', `About ${pregPage.volume(pregPage.real(v.ml, true))}`),
+      v.others > 0 && line('Carrying yours', String(v.others)),
+      el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Everything else'), el('button', { class: 'small', onclick: () => showTab('preg') }, 'Open Pregnancy'))];
+  }
+
+  function ballsRows(i) {
+    if (!cock(i)) return [];
+    const l = live(), s = l.sps ?? {}, b = l.body ?? {};
+    return [line('Each time now', shotText(s)), el('p', { class: 'hint foot-note' }, shotWhy(l)),
+      i.adult.sps.recover && bar('Full', s.full ?? 0), b.balls && line('Balls size', `${b.balls[1]}%`),
+      l.vore?.boost > 0 && line('3x as much', count(l.vore.boost, 'more time', 'more times')),
+      el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Your numbers'), el('button', { class: 'small', onclick: () => showTab('stats') }, 'Open Stats'))];
+  }
+
+  function figureRows(i, id, name) {
+    const b = i.adult.bodies[id], set = (f) => (n, v) => { n.adult.bodies[id] = { ...NEW_BODY, ...n.adult.bodies[id], name, [f]: v }; };
+    return [selectRow('Figure', b?.build ?? 'neutral', [['neutral', 'Neutral'], ['male', 'Male'], ['female', 'Female']], set('build')),
+      toggle('Hyper sizes', 'The figure grows much further with your sliders.', !!b?.hyper, set('hyper'))];
+  }
+
+  /** How big each part is on the avatar, and the slider that says so. */
+  function sizesCard(i) {
+    const found = live().body?.shape ?? [], mine = i.adult.bodies[picked] ?? {};
+    return card(el('div', { class: 'row head' }, 'Sizes'), ...Object.keys(PARTS).map((id) => {
+      const s = found.find((x) => x.part === SIZE[id]), own = (id === 'balls' ? mine.balls_param : mine.sliders?.[SIZE[id]]) ?? '';
+      const save = (v) => saveInteg((n) => {
+        const x = n.adult.bodies[picked] = { ...NEW_BODY, ...n.adult.bodies[picked], name: n.adult.bodies[picked]?.name || status?.avatar_name || '' };
+        if (id === 'balls') x.balls_param = v.slice(0, 128);
+        else x.sliders = { ...x.sliders, [SIZE[id]]: v.slice(0, 128) };
+      });
+      return el('div', { class: `row body-size${part === id ? ' on' : ''}`, 'data-size': id }, el('span', { class: 'dim' }, PARTS[id]), el('b', {}, s ? `${s.pct}%` : '-'),
+        pickButton(own, s ? `Automatic: ${s.slider}` : 'Automatic: none found', { title: `Slider for your ${PARTS[id].toLowerCase()}`, auto: 'Find it on the avatar', fits: (p) => p.kind === 'float' }, save));
+    }), el('p', { class: 'hint foot-note' }, 'The figure follows these sliders.'));
+  }
+
+  const ROWS = { chest: (i) => voreRows(i, 'chest'), belly: (i) => [...bellyRows(i), ...voreRows(i, 'belly')], balls: (i) => [...ballsRows(i), ...voreRows(i, 'balls')] };
+
+  // --- the page ---
+
+  function draw(now = false) {
+    if (!integ) return;
+    const i = integ, on = has(i);
+    $('body-tab').hidden = !on;
+    if ($('tab-body').hidden) return;
+    if (!on) return showTab('integrations');
+    const bodies = i.adult.bodies, all = [...new Set([worn(), ...Object.keys(bodies)].filter(Boolean))];
+    if (!all.includes(picked)) picked = all[0] ?? '';
+    const here = !!picked && picked === worn(), l = live(), list = spots(i, here);
+    if (part && !list.some((s) => s.id === part)) part = '';
+    const key = JSON.stringify([picked, part, all, bodies, i.adult.sps, i.adult.vore, i.adult.pregnancy.enabled, i.adult.real_amounts, list, here && [l.sps?.shot, l.sps?.tall, l.sps?.full, l.body, l.vore?.ways, l.vore?.boost,
+      (l.vore?.inside ?? []).map((p) => [p.kind, p.name]), preg()?.pregnant, l.preg?.ml, l.preg?.others], pregBook.streaming(), status?.avatar_name]);
+    // A redraw would close a list that is open, or throw away what is being typed.
+    if (key === shape || (!now && $('tab-body').contains(document.activeElement?.closest('select, input[type="text"]') ?? null))) return;
+    shape = key;
+
+    const name = (id) => (id === worn() && status?.avatar_name) || bodies[id]?.name || 'Unnamed avatar';
+    const pick = el('select', { id: 'body-pick', 'aria-label': 'Avatar', onchange: (e) => { picked = e.target.value; part = ''; e.target.blur(); draw(true); } },
+      ...all.map((id) => el('option', { value: id }, id === worn() ? `${name(id)} (worn now)` : name(id))));
+    pick.value = picked;
+    $('body-avatar').replaceChildren(...(all.length ? [pick] : [el('p', { class: 'hint' }, 'Put on an avatar, or add one.')]));
+    const species = bodies[picked]?.species ?? 'humanoid';
+    $('body-figure').replaceChildren(figure(species, list, bodies[picked]?.build ?? 'neutral', !!bodies[picked]?.hyper));
+    $('body-note').textContent = here ? 'Pick a part.' : picked ? 'Wear it to see what its body holds.' : '';
+
+    const about = card(el('div', { class: 'row head' }, 'About this avatar'),
+      ...(picked ? bodyRows(i, l, cock(i), picked, name(picked), here) : [el('p', { class: 'hint foot-note' }, 'Put on an avatar to pick its species.')]),
+      ...(picked ? figureRows(i, picked, name(picked)) : []),
+      here && l.sps?.tall && line('Height', `${num.format(l.sps.tall)} m`));
+    const parts = here ? list.filter((s) => ROWS[s.id]?.(i).length).map((s) => {
+      const c = card(el('div', { class: 'row head' }, PARTS[s.id]), ...ROWS[s.id](i));
+      c.dataset.part = s.id;
+      if (part === s.id) c.classList.add('on');
+      return c;
+    }).sort((a, b) => b.classList.contains('on') - a.classList.contains('on')) : [];
+    const sizes = here ? [sizesCard(i)] : [], first = parts.some((c) => c.dataset.part === part);
+    if (part && !first) sizes[0]?.classList.add('on');
+    $('body-parts').replaceChildren(...(first ? [...parts, ...sizes, about] : part ? [...sizes, ...parts, about] : [about, ...sizes, ...parts]));
+  }
+
+  function open() {
+    shape = '';
+    draw(true);
+  }
+
+  function wire() {
+    $('body-add').addEventListener('click', async () => {
+      const a = await addBody();
+      if (a) { picked = a; part = ''; draw(true); }
+    });
+  }
+
+  return { draw, open, wire };
+})();

@@ -72,6 +72,9 @@ pub const SPS_PATTERNS: &[&str] = &["OGB/*", "VFH/Zone/*", "TPS_Internal/*"];
 
 /// Known systems, most specific first: the first match names a parameter.
 pub const SYSTEMS: &[System] = &[
+    // The touch sensors from Nyamote's own Unity package, before the names Nyamote keeps for itself.
+    System { name: "Headpat sensor", patterns: &["Nyamote/Touch/HeadPat"], adult: false, role: Role::Counter(CounterKind::Headpat) },
+    System { name: "Boop sensor", patterns: &["Nyamote/Touch/Boop"], adult: false, role: Role::Counter(CounterKind::Boop) },
     System { name: "Nyamote", patterns: &["Nyamote/*"], adult: false, role: Role::Internal },
     System { name: "SPS (VRCFury)", patterns: SPS_PATTERNS, adult: true, role: Role::Internal },
     System { name: "GoGo Loco", patterns: &["Go/*"], adult: false, role: Role::Internal },
@@ -122,7 +125,13 @@ pub fn detect<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<&'static Syst
             found[i] = true;
         }
     }
-    SYSTEMS.iter().zip(found).filter(|(_, f)| *f).map(|(s, _)| s).collect()
+    let mut out: Vec<&System> = Vec::new();
+    for (s, _) in SYSTEMS.iter().zip(found).filter(|(_, f)| *f) {
+        if !out.iter().any(|o| o.name == s.name) {
+            out.push(s);
+        }
+    }
+    out
 }
 
 /// Whether a parameter is a sensor for this counter: a known sensor name, not a physbone's own value.
@@ -190,6 +199,9 @@ mod tests {
     fn systems_by_name() {
         assert_eq!(system_of("OGB/Orf/Mouth/PenOthers").map(|s| s.name), Some("SPS (VRCFury)"));
         assert_eq!(system_of("VFH/Zone/Socket/Hole/DepthOthers").map(|s| s.role), Some(Role::Internal));
+        assert!(is_sensor(CounterKind::Headpat, "Nyamote/Touch/HeadPat") && is_sensor(CounterKind::Boop, "Nyamote/Touch/Boop"));
+        assert_eq!(system_of("Nyamote/Touch/Belly").map(|s| s.role), Some(Role::Internal));
+        assert_eq!(detect(["HeadPat", "Nyamote/Touch/HeadPat"]).len(), 1);
         assert_eq!(system_of("HeadPat").map(|s| s.role), Some(Role::Counter(CounterKind::Headpat)));
         assert_eq!(system_of("Contact/NoseBoop").map(|s| s.role), Some(Role::Counter(CounterKind::Boop)));
         assert_eq!(system_of("TCS/ThrustCount").map(|s| s.role), Some(Role::Counter(CounterKind::Thrust)));

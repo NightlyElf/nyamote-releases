@@ -16,6 +16,7 @@ struct Api {
     model_free: unsafe extern "C" fn(Ptr),
     find_word: unsafe extern "C" fn(Ptr, *const c_char) -> c_int,
     recognizer_new: unsafe extern "C" fn(Ptr, f32, *const c_char) -> Ptr,
+    recognizer_free_text: unsafe extern "C" fn(Ptr, f32) -> Ptr,
     accept: unsafe extern "C" fn(Ptr, *const c_short, c_int) -> c_int,
     result: unsafe extern "C" fn(Ptr) -> *const c_char,
     partial: unsafe extern "C" fn(Ptr) -> *const c_char,
@@ -80,6 +81,7 @@ impl Model {
                 model_free: *lib.get(b"vosk_model_free\0")?,
                 find_word: *lib.get(b"vosk_model_find_word\0")?,
                 recognizer_new: *lib.get(b"vosk_recognizer_new_grm\0")?,
+                recognizer_free_text: *lib.get(b"vosk_recognizer_new\0")?,
                 accept: *lib.get(b"vosk_recognizer_accept_waveform_s\0")?,
                 result: *lib.get(b"vosk_recognizer_result\0")?,
                 partial: *lib.get(b"vosk_recognizer_partial_result\0")?,
@@ -104,6 +106,14 @@ impl Model {
         let g = CString::new(grammar)?;
         // SAFETY: the model lives as long as self; the recogniser keeps it.
         let ptr = unsafe { (self.0.api.recognizer_new)(self.0.model, super::listen::RATE as f32, g.as_ptr()) };
+        ensure!(!ptr.is_null(), "the speech recogniser didn't start");
+        Ok(Recognizer { ptr, model: self.clone() })
+    }
+
+    /// One that writes down every word of the language.
+    pub fn dictation(&self) -> Result<Recognizer> {
+        // SAFETY: as above.
+        let ptr = unsafe { (self.0.api.recognizer_free_text)(self.0.model, super::listen::RATE as f32) };
         ensure!(!ptr.is_null(), "the speech recogniser didn't start");
         Ok(Recognizer { ptr, model: self.clone() })
     }
@@ -150,7 +160,7 @@ impl Recognizer {
 
 impl Drop for Recognizer {
     fn drop(&mut self) {
-        // SAFETY: made by vosk_recognizer_new_grm, freed once, before its model.
+        // SAFETY: made by vosk_recognizer_new or _new_grm, freed once, before its model.
         unsafe { (self.model.0.api.recognizer_free)(self.ptr) }
     }
 }

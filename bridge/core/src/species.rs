@@ -24,11 +24,17 @@ pub struct Body {
     pub balls: bool,
     /// That slider; empty: found by name.
     pub balls_param: String,
+    /// Size sliders the wearer picked for the figure; the others are found by name.
+    pub sliders: std::collections::BTreeMap<crate::shape::Part, String>,
+    /// Only for the figure.
+    pub build: crate::shape::Build,
+    /// The figure's sizes go much further.
+    pub hyper: bool,
 }
 
 impl Default for Body {
     fn default() -> Self {
-        Self { name: String::new(), species: None, eggs: None, balls: true, balls_param: String::new() }
+        Self { name: String::new(), species: None, eggs: None, balls: true, balls_param: String::new(), sliders: Default::default(), build: Default::default(), hyper: false }
     }
 }
 

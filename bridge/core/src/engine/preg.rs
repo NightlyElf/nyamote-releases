@@ -995,6 +995,8 @@ impl Engine {
             }
             SpeechEvent::SizeState(s) => self.status.integrations.height.state = s,
             SpeechEvent::Size { way, mine, loud } => self.on_size_said(way, mine, loud, out),
+            SpeechEvent::CaptionState(s) => self.status.integrations.caption.state = s,
+            SpeechEvent::Caption { text, end } => self.on_caption(&text, end),
             SpeechEvent::Unknown(list) => self.status.integrations.speech.unknown = list,
             SpeechEvent::Heard { kind, phrase, mic } => {
                 if !self.speech_on() {
@@ -1061,15 +1063,34 @@ impl Engine {
         }
     }
 
+    /// The avatar of whoever is inside says that they finished, with this much.
+    pub(super) fn preg_told(&mut self, out: &mut Vec<Action>, ml: f64, who: String) {
+        let now = self.preg.now;
+        if self.preg.loading || !self.preg_tries() || !self.running() || !self.preg.finish.told(true, now) {
+            return;
+        }
+        // Anyone's avatar can say so.
+        if self.plan().came == Came::Ask {
+            return self.preg_ask(out);
+        }
+        let people = if who.is_empty() { self.company() } else { vec![who] };
+        self.preg_came_with(out, people, Some(ml));
+    }
+
     /// Someone finished inside: the chance they had.
     fn preg_came(&mut self, out: &mut Vec<Action>) {
+        let people = self.company();
+        self.preg_came_with(out, people, None);
+    }
+
+    fn preg_came_with(&mut self, out: &mut Vec<Action>, people: Vec<String>, ml: Option<f64>) {
         self.preg.asked = None;
-        let (fertile, people) = (self.fertile_now(), self.company());
+        let fertile = self.fertile_now();
         self.with_slot(out, |s, plan, _, now, rng| {
             let before = s.wait.as_ref().map_or(0, |w| w.times);
             let happened = s.try_now(plan, fertile, people, now, rng);
             if let Some(w) = s.wait.as_mut().filter(|w| w.times != before) {
-                w.ml += f64::from(rng.gen_range(INSIDE_ML));
+                w.ml += ml.unwrap_or_else(|| f64::from(rng.gen_range(INSIDE_ML)));
             }
             happened.into_iter().collect()
         });

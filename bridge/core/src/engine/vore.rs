@@ -64,6 +64,8 @@ pub enum VoreCmd {
     By { name: String },
     /// Try it.
     Struggle,
+    /// The wearer struggles in whoever has them, when their avatar hears that.
+    Squirm,
     /// To a viewer who asked.
     Answer { who: String, yes: bool },
     /// Forget everything that is over.
@@ -117,6 +119,8 @@ pub struct VoreLive {
     pub me: Option<vore::Trip>,
     /// The sensor on this avatar that says so.
     pub me_sensor: Option<String>,
+    /// The vore systems found on this avatar.
+    pub systems: Vec<&'static str>,
     /// Goes up when the book changed.
     pub rev: u32,
 }
@@ -145,7 +149,7 @@ pub struct VoreAward {
 
 #[derive(Debug, Default)]
 pub(super) struct Vore {
-    book: Book,
+    pub(super) book: Book,
     pub live: VoreLive,
     /// The slider of each kind on the avatar worn now, in [`VoreKind::ALL`] order.
     sliders: [Option<String>; 3],
@@ -352,7 +356,7 @@ impl Engine {
         true
     }
 
-    fn vore_save(&mut self, out: &mut Vec<Action>) {
+    pub(super) fn vore_save(&mut self, out: &mut Vec<Action>) {
         for a in self.vore.book.earn(self.vore.now) {
             self.vr(out, Topic::Vore, 0, "Achievement", a.name);
         }
@@ -436,6 +440,9 @@ impl Engine {
             VoreCmd::Struggle => {
                 self.vore_shake(None);
             }
+            VoreCmd::Squirm => {
+                self.near_struggle();
+            }
             VoreCmd::Answer { who, yes } => {
                 let Some(i) = self.vore.asks.iter().position(|a| a.who == who) else { return out };
                 let ask = self.vore.asks.remove(i);
@@ -475,6 +482,16 @@ impl Engine {
         p.struggles += 1;
         self.vore.book.sums.entry(p.kind).or_default().struggles += 1;
         self.vore.shook[at(p.kind)] = now;
+        true
+    }
+
+    /// This one struggles, told by their own avatar.
+    pub(super) fn vore_shake_one(&mut self, id: u32) -> bool {
+        let Some(p) = self.vore.book.inside.iter_mut().find(|p| p.id == id) else { return false };
+        p.struggles += 1;
+        let kind = p.kind;
+        self.vore.book.sums.entry(kind).or_default().struggles += 1;
+        self.vore.shook[at(kind)] = self.vore.now;
         true
     }
 
@@ -626,6 +643,7 @@ impl Engine {
         }
         for kind in std::mem::take(&mut self.vore.bitten) {
             if self.vore_eat(out, kind, "", None) {
+                self.near_ate(kind);
                 self.vr(out, Topic::Vore, 5, "Someone went in", format!("They are in your {}.", part(kind)));
             }
         }
@@ -816,7 +834,12 @@ impl Engine {
             let (stage, part) = p.stage(cfg, now);
             VoreIn { id: p.id, name: p.name.clone(), kind: p.kind, stage, pct: fives(part), at: p.at, struggles: p.struggles, viewer: p.who.is_some() }
         };
+        let kobold = v.sensors.iter().flatten().any(|n| plain(n) == "Prey") && (v.squirm.is_some() || v.churn.is_some());
+        let ours = v.sensors.iter().flatten().chain(v.sliders.iter().flatten()).chain(&v.eaten.sensor).any(|n| plain(n).starts_with("Nyamote/Vore/"));
+        let preything = v.eaten.sensor.as_deref().is_some_and(|n| plain(n) == "GetVored");
+        let systems = [(ours, "Nyamote"), (kobold, "Killer Kobold's Vore System"), (preything, "PreyThing")];
         let live = VoreLive {
+            systems: systems.into_iter().filter(|s| s.0).map(|s| s.1).collect(),
             ways: VoreKind::ALL
                 .into_iter()
                 .enumerate()
@@ -1122,6 +1145,7 @@ mod tests {
         let mut r = Rig::on(&on("VF12_Prey"), |v| (v.oral.follow, v.digest, v.hold_min, v.digest_min) = (true, true, 0, 1));
         let ways = r.e.vore.live.ways.clone();
         assert_eq!((ways[0].slider.as_deref(), ways[0].sensor.as_deref()), (Some("Belly"), Some("VF12_Prey")));
+        assert_eq!(r.e.vore.live.systems, ["Killer Kobold's Vore System"]);
         // Their contact feels someone: ours follows, and the belly grows.
         r.e.on_param("VF12_Prey", Value::Bool(true));
         r.run(10);
@@ -1173,7 +1197,7 @@ mod tests {
     fn digesting_someone_in_the_balls_makes_the_next_three_bigger() {
         let mut r = Rig::new(|v| (v.cock.on, v.digest, v.hold_min, v.digest_min) = (true, true, 0, 1));
         let mut s = r.e.integrations().clone();
-        (s.adult.sps.enabled, s.adult.sps.cock) = (true, true);
+        (s.adult.sps.enabled, s.adult.sps.cock, s.adult.sps.recover) = (true, true, false);
         r.e.set_integrations(s);
         let shot = |r: &Rig| r.e.status().integrations.sps.shot;
         r.run(1);

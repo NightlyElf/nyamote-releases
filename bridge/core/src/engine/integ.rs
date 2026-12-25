@@ -37,9 +37,12 @@ pub struct LiveIntegrations {
     pub preg: super::PregView,
     pub sps: super::SpsLive,
     pub vore: super::VoreLive,
+    pub nearby: super::nearby::NearbyLive,
+    pub meet: super::meet::MeetLive,
     pub body: super::BodyLive,
     pub speech: crate::speech::SpeechLive,
     pub height: super::HeightLive,
+    pub caption: super::caption::CaptionLive,
     /// The Coyote e-stim box, while connected.
     pub estim: Option<EstimLive>,
     pub vest: crate::integrations::vest::VestLink,

@@ -168,6 +168,9 @@ fn span(ms: i64) -> String {
     }
 }
 
+/// From this week on a hand on the belly gets a kick back.
+const FELT_FROM: f64 = 16.0;
+
 impl Engine {
     /// VRChat's Safe Mode went on or off, or VRChat closed.
     pub(super) fn preg_vrc_safe(&mut self, on: bool) {
@@ -491,6 +494,25 @@ impl Engine {
         }
         self.push_apps(&mut out);
         out
+    }
+
+    /// The wearer's VRChat name.
+    pub(super) fn my_name(&self) -> Option<&str> {
+        self.preg.more.me.as_deref()
+    }
+
+    /// Someone's hand on the belly: a little kick back, which reaches no shocker, toy or controller.
+    pub(super) fn preg_touched(&mut self, out: &mut Vec<Action>) {
+        let now = self.preg.now;
+        let shows = !self.hide_here() && self.avatar_value(PREG_HIDE).is_none_or(|v| v.as_f32() == 0.0);
+        let far = self.slot().and_then(|s| s.now.as_ref()).is_some_and(|p| p.week(now) >= FELT_FROM);
+        if !self.running() || self.preg.loading || !shows || !far || !pat_ready(self.preg.more.pat_at, now) {
+            return;
+        }
+        self.preg.more.pat_at = now;
+        if self.preg.moves.pat(now) {
+            self.push_apps(out);
+        }
     }
 
     /// The birth settles the guesses. After this nobody's guess is kept.

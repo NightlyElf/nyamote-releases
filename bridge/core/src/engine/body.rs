@@ -4,6 +4,7 @@ use serde::Serialize;
 
 use super::Engine;
 use crate::depth::{self, ZoneKind};
+use crate::shape::{Part, PartSize};
 use crate::species::{self, Body, Hint, Species};
 
 /// What the window shows.
@@ -16,6 +17,8 @@ pub struct BodyLive {
     pub balls: Option<(String, u8)>,
     /// Not picked yet: what the avatar may be, the likeliest first, each with the part that says so.
     pub suggest: Vec<(Species, String)>,
+    /// The parts with a size slider.
+    pub shape: Vec<PartSize>,
 }
 
 /// What was found on the avatar.
@@ -23,6 +26,7 @@ pub struct BodyLive {
 pub(super) struct Found {
     hints: Vec<Hint>,
     balls: Option<String>,
+    shape: Vec<(Part, String)>,
     /// What the window last heard.
     shown: BodyLive,
 }
@@ -30,10 +34,10 @@ pub(super) struct Found {
 impl Engine {
     /// The avatar or the settings changed: look at the names on it.
     pub(super) fn refresh_body(&mut self) {
-        let (cock, wanted) = (self.sps_cock(), self.sps_cock() || self.integ.settings.pregnancy_on());
+        let (cock, wanted) = (self.sps_cock(), self.sps_cock() || self.integ.settings.pregnancy_on() || self.integ.settings.adult.vore.enabled);
         let body = self.body().cloned().unwrap_or_default();
         let f = &mut self.found;
-        (f.hints, f.balls) = (Vec::new(), None);
+        (f.hints, f.balls, f.shape) = (Vec::new(), None, Vec::new());
         let Some(a) = self.avatar.as_ref().filter(|_| wanted) else { return };
         let params = || a.params.values().map(|p| (p.name.as_str(), p.kind));
         let zones = depth::zones(a.params.keys().map(String::as_str));
@@ -44,6 +48,17 @@ impl Engine {
             "" => species::balls_slider(params()),
             own => a.params.contains_key(own).then(|| own.to_owned()),
         };
+        f.shape = Part::ALL
+            .into_iter()
+            .filter_map(|part| {
+                let own = if part == Part::Balls { Some(&body.balls_param) } else { body.sliders.get(&part) };
+                let name = match own.map(|n| n.trim()).unwrap_or_default() {
+                    "" => part.slider(params()),
+                    own => a.params.contains_key(own).then(|| own.to_owned()),
+                };
+                Some((part, name?))
+            })
+            .collect();
     }
 
     /// What the wearer said about the avatar they wear, or wore last.
@@ -69,7 +84,13 @@ impl Engine {
             eggs: body.is_some_and(Body::lays),
             balls: self.found.balls.clone().map(|n| (n, (self.balls().unwrap_or(0.0) * 100.0).round() as u8)),
             suggest,
+            shape: self.found.shape.iter().map(|(part, slider)| PartSize { part: *part, slider: slider.clone(), pct: self.slider_pct(slider) }).collect(),
         }
+    }
+
+    fn slider_pct(&self, name: &str) -> u8 {
+        let v = self.avatar.as_ref().and_then(|a| a.values.get(name)).map_or(0.0, |v| v.as_f32());
+        if v.is_finite() { (v.clamp(0.0, 1.0) * 100.0).round() as u8 } else { 0 }
     }
 
     /// Whether the window has something new to show.

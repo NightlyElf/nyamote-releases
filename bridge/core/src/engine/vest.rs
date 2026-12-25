@@ -25,6 +25,11 @@ impl Engine {
         self.integ.settings.vest.enabled && self.status.integrations.vest == VestLink::Ready
     }
 
+    /// Something may be felt on it now.
+    pub(super) fn vest_feels(&self) -> bool {
+        self.vest_ready() && !self.safe_mode && !self.panel_lock
+    }
+
     pub(super) fn vest_listed(&self) -> Option<Vest> {
         let v = &self.integ.settings.vest;
         (self.vest_ready() && v.max_level > 0).then(|| Vest { name: v.kind.name().into() })

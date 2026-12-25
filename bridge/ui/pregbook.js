@@ -50,7 +50,7 @@ const pregBook = (() => {
       rows.push(el('div', { class: 'row flat' }, select, use, !name && button('I don\'t know', forget)));
     }
     if (!name) {
-      const before = (book.persons ?? []).map((p) => p.name).filter((n) => !people.includes(n)), list = `names-${++lists}`;
+      const before = [...new Set([...(status?.integrations?.meet?.partners ?? []), ...(book.persons ?? []).map((p) => p.name)])].filter((n) => !people.includes(n)), list = `names-${++lists}`;
       const text = el('input', { type: 'text', list, maxlength: '32', spellcheck: 'false', placeholder: people.length ? 'Someone else' : 'Name', 'aria-label': 'Name of the other parent',
         onkeydown: (e) => { if (e.key === 'Enter') save(); } });
       const save = () => text.value.trim() && send(text.value.trim());

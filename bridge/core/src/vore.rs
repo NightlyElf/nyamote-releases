@@ -505,13 +505,17 @@ fn slider_words(kind: VoreKind) -> &'static [&'static str] {
 
 /// The avatar's slider for the size of this part, by name.
 pub fn slider<'a>(kind: VoreKind, params: impl Iterator<Item = (&'a str, ParamKind)>) -> Option<String> {
+    by_words(slider_words(kind), &[], false, params)
+}
+
+/// The slider whose name best tells the size of a part. `strict`: the name has to say that it is a size.
+pub(crate) fn by_words<'a>(of: &[&str], not: &[&str], strict: bool, params: impl Iterator<Item = (&'a str, ParamKind)>) -> Option<String> {
     let rate = |name: &str| {
         let words = words(name);
         let any = |l: &[&str]| words.iter().any(|w| l.contains(&w.as_str()));
-        if is_sps(name) || any(OTHER) || PHYSBONE_SUFFIXES.iter().any(|s| name.ends_with(s)) {
+        if is_sps(name) || any(OTHER) || any(not) || PHYSBONE_SUFFIXES.iter().any(|s| name.ends_with(s)) {
             return None;
         }
-        let of = slider_words(kind);
         // `bellysize` and `BellySize`.
         let joined = words.iter().any(|w| SIZE.iter().any(|s| w.strip_suffix(s).is_some_and(|b| of.contains(&b))));
         if any(of) && any(&["vore", "cv", "bv"]) {
@@ -519,7 +523,7 @@ pub fn slider<'a>(kind: VoreKind, params: impl Iterator<Item = (&'a str, ParamKi
         } else if joined || (any(of) && any(SIZE)) {
             Some(2)
         } else {
-            any(of).then_some(1)
+            (any(of) && !strict).then_some(1)
         }
     };
     let mut best: Option<(u8, &str)> = None;

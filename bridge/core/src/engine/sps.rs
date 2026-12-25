@@ -22,6 +22,8 @@ const SEND_EVERY: i64 = 1000;
 const SAVE_EVERY: i64 = 60_000;
 /// VRChat drops chatbox lines that come faster than about one in 1.5 seconds.
 const CHAT_EVERY: i64 = 3000;
+/// Captions have to keep up with someone talking.
+const TALK_EVERY: i64 = 1700;
 /// VRChat hides a line after a while, so an unchanged one is sent again.
 const CHAT_AGAIN: i64 = 20_000;
 /// The line goes away this long after the last contact.
@@ -44,6 +46,9 @@ pub struct SpsLive {
     pub session: Option<(u64, u64)>,
     /// What the wearer would come now, in ml; 0 when that isn't counted.
     pub shot: f64,
+    /// What it goes by: the height in metres, if VRChat told it, and how full they are in percent.
+    pub tall: Option<f32>,
+    pub full: u8,
     /// The avatar's cum effect.
     pub effect: Option<String>,
     /// Goes up when the book changed in another way: a session closed, the wearer finished, or a reset.
@@ -55,6 +60,9 @@ pub struct SpsLive {
 struct Shot {
     ml: f64,
     eggs: bool,
+    /// The share of a full one, and the minutes it takes to fill up; none when that is off.
+    full: f64,
+    rest: Option<u16>,
 }
 
 #[derive(Debug, Default)]
@@ -77,12 +85,15 @@ pub(super) struct Sps {
 
 impl Sps {
     /// The wearer finished, in the session going on. False without one.
-    fn came(&mut self, shot: Shot) -> bool {
+    fn came(&mut self, shot: Shot, now: i64) -> bool {
         let Some(n) = &mut self.book.now else { return false };
         n.sum.came += 1;
         n.sum.ml += shot.ml;
         if shot.eggs {
             n.sum.eggs += u64::from(rand::thread_rng().gen_range(EGGS));
+        }
+        if let Some(mins) = shot.rest {
+            self.book.reserve.finish(now, mins);
         }
         self.live.rev += 1;
         true
@@ -164,11 +175,15 @@ impl Engine {
         self.refresh_cum();
     }
 
-    /// By their height, species and balls, and who they digested.
-    fn shot(&self) -> Shot {
+    /// By their height, species and balls, how long they rested, and who they digested.
+    fn shot(&self, now: i64) -> Shot {
         let body = self.body();
         let species = body.map(Body::kind).unwrap_or_default();
-        Shot { ml: amount(self.tall()) * species.factor() * balls_factor(self.balls()) * self.vore_boost(), eggs: body.is_some_and(Body::lays) }
+        let cfg = &self.integ.settings.adult.sps;
+        let rest = cfg.recover.then_some(cfg.recover_min.clamp(5, 600));
+        let full = rest.map_or(1.0, |mins| self.sps.book.reserve.now(now, mins));
+        let ml = amount(self.tall()) * species.factor() * balls_factor(self.balls()) * self.vore_boost() * full;
+        Shot { ml, eggs: body.is_some_and(Body::lays), full, rest }
     }
 
     /// Called every ~50 ms. True when the window has something new to show.
@@ -190,9 +205,13 @@ impl Engine {
         self.preg_watch(&mut out, &zones, &depths, now);
         let vore = self.vore_tick(&mut out, &zones, &depths, now);
         self.cum_tick(&mut out, &zones, &depths, now);
+        if self.near_tick(&mut out, &zones, &depths, now) {
+            self.vore_save(&mut out);
+        }
         self.vest_tick(&mut out, deepest);
         self.speech_watch(&mut out, &zones, &depths, now);
         self.size_watch(&mut out);
+        self.caption_watch(&mut out, now);
         self.count_news(&mut out);
         let body = due && self.body_changed();
         if !cfg.enabled {
@@ -214,7 +233,9 @@ impl Engine {
         let readings: Vec<Reading> =
             zones.iter().zip(depths).map(|(z, depth)| Reading { kind: z.kind, name: &z.name, depth }).collect();
         let plug = readings.iter().filter(|r| r.kind == ZoneKind::Plug).flat_map(|r| r.depth).fold(0.0, f32::max);
-        let shot = cfg.cock.then(|| self.shot());
+        let shot = cfg.cock.then(|| self.shot(now));
+        // Rounded, so the window isn't redrawn for a hair.
+        let tall = self.tall().filter(|_| cfg.cock).map(|m| (m * 100.0).round() / 100.0);
         let rhythm = cfg.rhythm && self.status.experiment;
         let s = &mut self.sps;
         s.tracker.rhythm = rhythm;
@@ -223,7 +244,7 @@ impl Engine {
         s.tracker.partner_ms = cfg.partners.then(|| partner_ms(cfg.partner_s));
         let closed = s.tracker.step(&mut s.book, now, &readings, idle);
         // Told from how it ends, like someone finishing in the wearer.
-        let came = shot.filter(|_| s.finish.step(plug, &Plan::default(), now)).is_some_and(|shot| s.came(shot));
+        let came = shot.filter(|_| s.finish.step(plug, &Plan::default(), now)).is_some_and(|shot| s.came(shot, now));
         s.zones = zones;
         if closed {
             s.live.rev += 1;
@@ -235,6 +256,7 @@ impl Engine {
         if came {
             let more = self.vore_boost() > 1.0;
             self.cum_start(&mut out, false, more);
+            self.near_finished(shot.map_or(0.0, |s| s.ml));
             self.vore_spent(&mut out);
         }
         if closed && self.sps.book.total.sessions > sessions {
@@ -254,6 +276,8 @@ impl Engine {
             pace: s.tracker.pace(now),
             session,
             shot: shot.map_or(0.0, |s| s.ml),
+            tall,
+            full: shot.map_or(0, |s| percent(s.full as f32)),
             effect: self.cum.effect.clone(),
             rev: s.live.rev,
         };
@@ -278,8 +302,9 @@ impl Engine {
         if !self.sps_cock() || self.sps.book.now.is_none() || !self.sps.finish.said(now) {
             return false;
         }
-        let shot = self.shot();
-        if self.sps.came(shot) {
+        let shot = self.shot(now);
+        if self.sps.came(shot, now) {
+            self.near_finished(shot.ml);
             self.vore_spent(out);
         }
         self.sps.saved_at = now;
@@ -390,12 +415,12 @@ impl Engine {
         self.sps.sent_at = 0;
     }
 
-    /// What the chatbox shows now: one line, the pregnancy's first, and who is inside last. Nothing while the Chatbox integration is off.
+    /// What the chatbox shows now: one line, what the wearer says first, then the pregnancy's, and who is inside last. Nothing while the Chatbox integration is off.
     fn chat_now(&self, now: i64, sps: bool) -> Option<String> {
         if !self.integ.settings.chatbox.enabled {
             return None;
         }
-        self.preg_line(now).or_else(|| if sps { self.sps_line(now) } else { None }).or_else(|| self.vore_line(now))
+        self.caption_line().or_else(|| self.preg_line(now)).or_else(|| if sps { self.sps_line(now) } else { None }).or_else(|| self.vore_line(now))
     }
 
     /// The line with the stats, if there should be one.
@@ -421,11 +446,12 @@ impl Engine {
     }
 
     fn sps_chat(&mut self, out: &mut Vec<Action>, now: i64, line: Option<String>) {
+        let every = if self.caption_line().is_some() { TALK_EVERY } else { CHAT_EVERY };
         let s = &mut self.sps;
         let line = line.unwrap_or_default();
         let since = now.saturating_sub(s.chat_at);
         let again = !line.is_empty() && since >= CHAT_AGAIN;
-        if (line == s.chat && !again) || (0..CHAT_EVERY).contains(&since) {
+        if (line == s.chat && !again) || (0..every).contains(&since) {
             return;
         }
         s.chat = line.clone();
@@ -497,7 +523,7 @@ mod tests {
     #[test]
     fn the_wearer_finishing_counts_by_their_height() {
         for cock in [true, false] {
-            let mut r = Rig::new(|s| s.cock = cock);
+            let mut r = Rig::new(|s| (s.cock, s.recover) = (cock, false));
             r.e.on_avatar(desc_with(&[("OGB/Pen/P/PenOthers", ParamKind::Float), (nyamote_protocol::rules::HEIGHT_PARAM, ParamKind::Float)]));
             let finish = |r: &mut Rig| {
                 for d in [0.9, 0.3].repeat(16).into_iter().chain([0.9]) {
@@ -514,6 +540,48 @@ mod tests {
             let sum = r.e.sps_view(r.now).total;
             assert_eq!((sum.came, sum.ml.round()), if cock { (2, 1125.0) } else { (0, 0.0) }, "125 ml, then eight times that");
         }
+    }
+
+    #[test]
+    fn each_finish_is_less_until_they_rested() {
+        let mut r = Rig::new(|s| s.cock = true);
+        r.e.on_avatar(desc_with(&[("OGB/Pen/P/PenOthers", ParamKind::Float), (nyamote_protocol::rules::HEIGHT_PARAM, ParamKind::Float)]));
+        r.ticks(20);
+        let live = |r: &Rig| r.e.status().integrations.sps;
+        assert_eq!((live(&r).shot.round(), live(&r).full, live(&r).tall), (125.0, 100, None));
+        r.e.on_param(nyamote_protocol::rules::HEIGHT_PARAM, Value::Float(1.6));
+        let finish = |r: &mut Rig| {
+            r.e.on_param("OGB/Pen/P/PenOthers", Value::Float(0.8));
+            r.ticks(5);
+            assert!(r.e.sps_said(&mut Vec::new(), r.now));
+            r.e.on_param("OGB/Pen/P/PenOthers", Value::Float(0.0));
+            // A bit more than a minute, so the next one counts.
+            r.ticks(1300);
+        };
+        finish(&mut r);
+        // 60 % is left, and about 3 % came back since.
+        assert_eq!((live(&r).full, live(&r).tall), (63, Some(1.6)));
+        assert!((live(&r).shot - 125.0 * 0.63).abs() < 1.0, "{}", live(&r).shot);
+        finish(&mut r);
+        let less = live(&r).full;
+        assert!((35..=45).contains(&less), "{less}");
+        let sum = r.e.sps_view(r.now).total;
+        assert_eq!((sum.came, sum.ml.round()), (2, (125.0f64 * 1.63).round()));
+
+        // Off: always a full one. Back on, it goes on from where it was.
+        let set = |r: &mut Rig, on: bool| {
+            let mut s = r.e.integrations().clone();
+            s.adult.sps.recover = on;
+            r.e.set_integrations(s);
+            r.ticks(20);
+        };
+        set(&mut r, false);
+        assert_eq!((live(&r).shot.round(), live(&r).full), (125.0, 100));
+        set(&mut r, true);
+        assert!(live(&r).full < 50);
+        r.now += 30 * 60_000;
+        r.ticks(20);
+        assert_eq!((live(&r).shot.round(), live(&r).full), (125.0, 100), "rested");
     }
 
     #[test]
@@ -540,6 +608,16 @@ mod tests {
         assert_eq!((shot(&r), live(&r).suggest), (1000.0, vec![]));
         pick(&mut r, Body { species: Some(Species::Equine), balls: false, ..Body::default() });
         assert_eq!((shot(&r), live(&r).balls), (500.0, None));
+
+        // The figure follows the size sliders: found by name, or the one picked.
+        use crate::shape::{Part, PartSize};
+        r.e.on_avatar(desc_with(&[("Cock/BallSize", ParamKind::Float), ("BreastSize", ParamKind::Float), ("Odd", ParamKind::Float)]));
+        r.e.on_param("BreastSize", Value::Float(0.4));
+        r.e.on_param("Odd", Value::Float(0.7));
+        pick(&mut r, Body { sliders: [(Part::Butt, "Odd".into()), (Part::Thighs, "Gone".into())].into(), ..Body::default() });
+        let size = |part, slider: &str, pct| PartSize { part, slider: slider.into(), pct };
+        assert_eq!(live(&r).shape, [size(Part::Breasts, "BreastSize", 40), size(Part::Butt, "Odd", 70), size(Part::Balls, "Cock/BallSize", 50)]);
+        r.e.on_avatar(desc_with(&[("OGB/Pen/HorseCock/PenOthers", ParamKind::Float), ("Cock/BallSize", ParamKind::Float)]));
 
         pick(&mut r, Body { species: Some(Species::Insectoid), ..Body::default() });
         assert!(live(&r).eggs);

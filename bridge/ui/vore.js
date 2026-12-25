@@ -61,6 +61,7 @@ const vorePage = (() => {
   function cards(i, l) {
     const v = i.adult.vore, set = (f) => (n, x) => { n.adult.vore[f] = x; }, eset = (f) => (n, x) => { n.adult.vore.eaten[f] = x; };
     const main = card(toggle('Vore', 'Your body grows with whoever is inside.', v.enabled, set('enabled')),
+      v.enabled && status?.avatar_id && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Vore system on this avatar'), el('span', {}, (l.vore?.systems ?? []).join(', ') || 'None we know')),
       v.enabled && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Who is inside, and your numbers'), btn('Open Vore', () => showTab('vore'))));
     if (!v.enabled) return [main];
     return [main, ...KINDS.map((k) => wayCard(v, k, l)),
@@ -80,7 +81,6 @@ const vorePage = (() => {
           pickButton(v.eaten.sensor, l.vore?.me_sensor ? `Automatic: ${l.vore.me_sensor}` : 'Automatic: none found', { title: 'Sensor that feels you got eaten', auto: 'Find it on the avatar', fits: (p) => p.kind !== 'int' },
             (x) => saveInteg((n) => { n.adult.vore.eaten.sensor = x.slice(0, 128); }))),
         v.eaten.on && toggle('Show it on panels', 'Never who.', v.eaten.show, eset('show'))),
-      card(toggle('Feel struggles on the vest', i.vest.enabled ? '' : 'Needs Haptic vest.', v.vest, set('vest'))),
       chatboxLink('How many are inside, and for how long.')];
   }
 
@@ -130,7 +130,7 @@ const vorePage = (() => {
     if (!hide) name.value = me.name;
     return [el('div', { class: 'prey' }, el('div', { class: 'top' }, name, el('span', { class: 'hint' })),
       me.digest > 0 && el('div', { class: 'meter', role: 'progressbar', 'aria-label': 'Progress', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(me.digest) }, el('span', { style: `width: ${me.digest}%` })),
-      el('div', { class: 'acts' }, btn('I got out', () => send({ do: 'left' }), 'primary'), btn('Never happened', () => send({ do: 'not_in' }))))];
+      el('div', { class: 'acts' }, status?.integrations?.nearby?.held && btn('Struggle', () => send({ do: 'squirm' })), btn('I got out', () => send({ do: 'left' }), 'primary'), btn('Never happened', () => send({ do: 'not_in' }))))];
   }
 
   /** Redrawn when someone comes, goes or gets further; the rest only changes its text, so a click always lands. */

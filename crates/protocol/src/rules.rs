@@ -51,6 +51,8 @@ pub const DEFAULT_BLOCKLIST: &[&str] = &[
     "Go/*",
     // VRCFury Parameter Compressor internals.
     "VF*_Sync*",
+    // What avatars close together tell each other: it stays between them.
+    "Nyamote/Near/*",
     // SPS (VRCFury) and legacy TPS contacts: sensors, and private. Nyamote's thrust counter reads them on
     // the bridge; they never go to the server.
     "OGB/*",

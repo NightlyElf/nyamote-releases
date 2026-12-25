@@ -525,6 +525,22 @@ fn vore(state: State<'_, App>, cmd: nyamote_bridge::engine::VoreCmd) {
     state.bridge.send(Command::Vore(cmd));
 }
 
+/// Meeting another wearer in game: sharing the panel and partnering up.
+#[tauri::command]
+fn meet(state: State<'_, App>, cmd: nyamote_bridge::engine::meet::MeetCmd) {
+    state.bridge.send(Command::Meet(cmd));
+}
+
+/// Someone's panel on the wearer's own server, with the pass in the part of a link that browsers don't send.
+fn open_shared(state: &App, slug: &str, pass: &str) {
+    let server = state.settings.lock().unwrap().server_url.clone();
+    if let Some(server) = server.filter(|_| nyamote_bridge::engine::meet::plain(slug) && nyamote_bridge::engine::meet::plain(pass)) {
+        if let Err(e) = open_link(&format!("{}/p/{slug}#pass={pass}", server.trim_end_matches('/'))) {
+            tracing::warn!("{e}");
+        }
+    }
+}
+
 /// The history and totals for the Vore page. Nothing is asked of the server.
 #[tauri::command]
 async fn vore_book(state: State<'_, App>) -> CmdResult<nyamote_bridge::engine::VoreBook> {
@@ -695,8 +711,12 @@ fn main() {
                 loop {
                     match events.recv().await {
                         Ok(ev) => {
-                            if matches!(ev, UiEvent::Ask { .. } | UiEvent::Came | UiEvent::VoreAsk { .. }) {
+                            if matches!(ev, UiEvent::Ask { .. } | UiEvent::Came | UiEvent::VoreAsk { .. } | UiEvent::Meet { name: Some(_), .. }) {
                                 show_window(&handle);
+                            }
+                            if let UiEvent::OpenPanel { slug, pass } = &ev {
+                                open_shared(&handle.state::<App>(), slug, pass);
+                                continue;
                             }
                             let _ = handle.emit("bridge-event", &ev);
                         }
@@ -749,6 +769,7 @@ fn main() {
             sps_stats,
             reset_sps,
             vore,
+            meet,
             vore_book,
             download_speech,
             resize,

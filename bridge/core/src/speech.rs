@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 mod backup;
+pub mod caption;
 mod listen;
 pub mod pack;
 pub mod phrases;
@@ -119,6 +120,10 @@ pub enum SpeechEvent {
     SizeState(State),
     /// "Bigger" or "Smaller", from the wearer or someone else, and how loud (0–100).
     Size { way: size::Way, mine: bool, loud: u8 },
+    /// What the listener of the live captions does.
+    CaptionState(State),
+    /// What the wearer says: so far, or all of it.
+    Caption { text: String, end: bool },
 }
 
 /// What came of a phrase.

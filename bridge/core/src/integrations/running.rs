@@ -12,6 +12,7 @@ use super::toys::ToyCmd;
 use super::vest::{self, VestCmd, VestKind, VestLink};
 use super::{apps, coyote, heart_rate, lovense, music, openshock, oyasumi, pishock, procs, pulsoid, toys, xsoverlay, Event, HrSource, IntegrationSettings, ToySource, XsOverlaySettings};
 use crate::engine::UiEvent;
+use crate::speech::caption::CaptionListener;
 use crate::speech::size::{SizeListener, Want as SizeWant};
 use crate::speech::{pack, Lang, Listener, Pack, SpeechEvent, SpeechSettings, State as SpeechState};
 
@@ -59,6 +60,8 @@ pub struct Running {
     langs: Vec<Lang>,
     /// Languages the voice control of the height was started without.
     size_missing: Vec<Lang>,
+    /// The live captions: language, microphone open, and the listener once the language is there.
+    caption: Option<(Lang, bool, Option<CaptionListener>)>,
     speech_tx: mpsc::UnboundedSender<SpeechEvent>,
     download: Option<Task<Lang>>,
 }
@@ -74,7 +77,7 @@ impl Running {
                 }
             }
         });
-        Self { speech_dir, speech: None, speech_near: false, size: None, langs: Vec::new(), size_missing: Vec::new(), speech_tx, download: None, events, apps: None, sleep: None, music: None, heart: None, shock: None, pishock: None, intiface: None, lovense: None, coyote: None, vest: None, chaster: None, emlalock: None, xs: None, xs_settings: XsOverlaySettings::default() }
+        Self { speech_dir, speech: None, speech_near: false, size: None, langs: Vec::new(), size_missing: Vec::new(), caption: None, speech_tx, download: None, events, apps: None, sleep: None, music: None, heart: None, shock: None, pishock: None, intiface: None, lovense: None, coyote: None, vest: None, chaster: None, emlalock: None, xs: None, xs_settings: XsOverlaySettings::default() }
     }
 
     /// Start what was turned on, stop what was turned off, restart what changed.
@@ -315,6 +318,44 @@ impl Running {
         }
     }
 
+    /// The live captions: in this language and with the microphone open or not, or off.
+    pub fn caption(&mut self, want: Option<(Lang, bool)>) {
+        let Some((lang, open)) = want else {
+            self.caption = None;
+            let _ = self.speech_tx.send(SpeechEvent::CaptionState(SpeechState::Off));
+            return;
+        };
+        if self.caption.as_ref().is_none_or(|c| c.0 != lang) {
+            self.caption = Some((lang, open, self.caption_start(lang)));
+        }
+        if let Some(c) = &mut self.caption {
+            c.1 = open;
+            if let Some(l) = &c.2 {
+                l.open(open);
+            }
+        }
+    }
+
+    fn caption_start(&self, lang: Lang) -> Option<CaptionListener> {
+        if !crate::speech::CAN_LISTEN {
+            let _ = self.speech_tx.send(SpeechEvent::CaptionState(SpeechState::Unsupported));
+            return None;
+        }
+        let dir = self.speech_dir.clone()?;
+        self.pack_state(&dir, lang);
+        pack::installed(&dir, lang).is_some().then(|| CaptionListener::start(lang, dir, self.speech_tx.clone()))
+    }
+
+    /// A language pack is there now.
+    pub fn caption_ready(&mut self, lang: Lang) {
+        if let Some((l, open, None)) = self.caption {
+            if l == lang {
+                self.caption(None);
+                self.caption(Some((l, open)));
+            }
+        }
+    }
+
     /// The wearer pressed Download.
     pub fn speech_download(&mut self, lang: Lang) {
         let Some(dir) = self.speech_dir.clone().filter(|_| crate::speech::CAN_LISTEN) else { return };
@@ -400,6 +441,7 @@ impl Running {
         if let Some(xs) = &self.xs {
             let hidden = match ev {
                 UiEvent::Ask { viewer, panel, .. } if streaming => Some(UiEvent::Ask { viewer: *viewer, name: "Someone".into(), panel: panel.clone() }),
+                UiEvent::Meet { name: Some(_), about } if streaming => Some(UiEvent::Meet { name: Some("Someone".into()), about: *about }),
                 UiEvent::VoreAsk { part, .. } if streaming => Some(UiEvent::VoreAsk { name: "Someone".into(), part }),
                 _ => None,
             };

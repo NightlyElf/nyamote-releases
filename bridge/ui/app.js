@@ -51,6 +51,7 @@ function showTab(name) {
   if (name === 'stats') loadStats();
   if (name === 'preg') pregPage.render();
   if (name === 'vore') vorePage.open();
+  if (name === 'body') bodyPage.open();
   consoleTab(name === 'help');
 }
 for (const b of document.querySelectorAll('#tabs button')) b.addEventListener('click', () => showTab(b.dataset.tab));
@@ -200,11 +201,16 @@ function render() {
     el('span', { class: 'grow' }, el('b', {}, 'Speech test is listening'), integ?.adult.pregnancy.speech.plug ? ' Only on this PC, and only while someone is in you or you are in them.' : ' Only on this PC, and only while someone is in.'),
     el('button', { class: 'small', onclick: () => saveInteg((n) => { n.adult.pregnancy.speech.enabled = false; }) }, 'Turn off'));
   const size = s.integrations?.height, crowd = !!integ?.height.others && !!s.experiment && !size?.paused;
+  const cap = s.integrations?.caption;
+  const met = meetAsks(s);
+  const caps = cap && ['listening', 'waiting'].includes(cap.state?.is) && !['no_vrchat', 'safety'].includes(cap.still) && el('div', { class: 'card join' },
+    el('span', { class: 'grow' }, el('b', {}, 'Live captions are on'), ' Everyone near you can read what you say.'),
+    el('button', { class: 'small', onclick: () => saveInteg((n) => { n.chatbox.captions = false; }) }, 'Turn off'));
   const sizes = size?.state?.is === 'listening' && el('div', { class: 'card join' },
     el('span', { class: 'grow' }, el('b', {}, 'Listening for Bigger and Smaller'),
       ` ${crowd ? (integ?.height.mic ? 'Your microphone and everyone you hear in VRChat.' : 'Everyone you hear in VRChat.') : 'Your microphone.'} Only on this PC.`),
     el('button', { class: 'small', onclick: () => saveInteg((n) => { if (crowd) n.height.others = false; else n.height.voice = false; }) }, crowd ? 'Stop listening to others' : 'Turn off'));
-  $('asks').replaceChildren(...[came, mine, parent, hears, sizes].filter(Boolean), ...vorePage.asks(), ...s.asks.map((a) => el('div', { class: 'card join' },
+  $('asks').replaceChildren(...[came, mine, parent, hears, sizes, caps].filter(Boolean), ...met, ...vorePage.asks(), ...s.asks.map((a) => el('div', { class: 'card join' },
     el('span', { class: 'grow' }, el('b', {}, pregBook.who(a.name)), ` wants to join ${a.panel}`),
     el('button', { class: 'small primary', onclick: () => invoke('answer_ask', { viewer: a.viewer, admit: true }) }, 'Let in'),
     el('button', { class: 'small', onclick: () => invoke('answer_ask', { viewer: a.viewer, admit: false }) }, 'No'))));
@@ -770,6 +776,8 @@ function vestCards(i, live) {
     toggle('My heartbeat', `On your chest.${needs(i.heart_rate.enabled, 'Heart Rate')}`, v.heart, set('heart')),
     toggle('Headpats and boops', `On your shoulders and chest.${needs(i.counters.headpat.enabled || i.counters.boop.enabled, 'a headpat or boop counter')}`, v.touches, set('touches')),
     toggle('SPS depth', `Low in your belly.${needs(i.adult.sps.enabled || i.adult.thrust.enabled, 'SPS stats')}`, v.deep, set('deep')),
+    toggle('Vore struggles', `In your belly.${needs(i.adult.vore.enabled, 'Vore')}`, i.adult.vore.vest, (n, x) => { n.adult.vore.vest = x; }),
+    toggle('Hugs from avatars nearby', `All around you.${needs(i.nearby.enabled, 'Avatars nearby')}`, i.nearby.hug, (n, x) => { n.nearby.hug = x; }),
     v.kind === 'bhaptics' && el('p', { class: 'hint foot-note' }, 'Touches in VRChat come from bHaptics Player itself.'))];
 }
 
@@ -854,8 +862,8 @@ const INTEGS = [
       const coming = packs.find((p) => p.is === 'downloading');
       if (coming) return ['ok', packText(coming)];
       if (!packs.length || packs.some((p) => p.is !== 'ready')) return ['warn', 'Needs the language pack'];
-      if (!i.height.voice && !i.adult.pregnancy.speech.enabled) return ['warn', 'Not used yet'];
-      return ['ok', live.height?.state?.is === 'listening' || live.speech?.state?.is === 'listening' ? 'Listening' : 'Ready'];
+      if (!i.height.voice && !i.adult.pregnancy.speech.enabled && !(i.chatbox.enabled && i.chatbox.captions)) return ['warn', 'Not used yet'];
+      return ['ok', live.height?.state?.is === 'listening' || live.caption?.state?.is === 'listening' || live.speech?.state?.is === 'listening' ? 'Listening' : 'Ready'];
     },
     cards: voiceCards },
   { id: 'chatbox', name: 'Chatbox', group: 'info',
@@ -863,7 +871,7 @@ const INTEGS = [
     state: (i) => {
       if (!i.chatbox.enabled) return ['off', 'Off'];
       const { sps, vore, pregnancy: { enabled, plan } } = i.adult, preg = enabled && plan.run;
-      const n = [sps.enabled && sps.chatbox, vore.enabled && vore.chatbox, preg && plan.chat_events, preg && plan.chat_week].filter(Boolean).length;
+      const n = [i.speech.enabled && i.chatbox.captions, sps.enabled && sps.chatbox, vore.enabled && vore.chatbox, preg && plan.chat_events, preg && plan.chat_week].filter(Boolean).length;
       return n ? ['ok', plural(n, 'line on', 'lines on')] : ['warn', 'Not used yet'];
     },
     cards: chatboxCards },
@@ -982,6 +990,25 @@ const INTEGS = [
     on: (i) => i.adult.vore.enabled,
     state: vorePage.state,
     cards: vorePage.cards },
+  { id: 'nearby', name: 'Avatars nearby', adult: true, group: 'avatar',
+    on: (i) => i.nearby.enabled,
+    state: (i, live) => !i.nearby.enabled ? ['off', 'Off'] : live.nearby?.ready ? ['ok', 'Ready'] : ['warn', status?.avatar_id ? 'Not on this avatar' : 'Waiting for VRChat'],
+    cards: (i) => {
+      const n = i.nearby, set = (f) => (s, v) => { s.nearby[f] = v; };
+      const main = card(toggle('Avatars nearby', 'Your avatar talks to other Nyamote avatars.', n.enabled, set('enabled')),
+        n.enabled && el('p', { class: 'hint foot-note' }, 'Needs "Talk to other avatars" from our Unity package, on both avatars.'));
+      if (!n.enabled) return [main];
+      return [main,
+        card(toggle('Vore', 'You both know who got eaten, let out or digested.', n.vore, set('vore')),
+          n.vore && toggle('They may digest me', 'Off: you just get out at the end.', n.digest, set('digest')),
+          n.vore && !(i.adult.vore.enabled && i.adult.vore.eaten.on) && openRow('vore', false, 'Vore')),
+        card(toggle('Finishing inside', 'The amount goes to their pregnancy, and theirs to yours.', n.finish, set('finish'))),
+        card(toggle('Tell my name', 'Anyone close with a matching avatar could read it.', n.name, set('name')),
+          el('p', { class: 'hint foot-note' }, 'Only when you eat someone, get eaten or finish inside.'),
+          i.adult.pregnancy.enabled && i.adult.pregnancy.plan.people ? null : el('p', { class: 'hint foot-note' }, 'To know theirs, turn on "Save who was there" in Pregnancy.')),
+        card(toggle('Belly touches', 'A hand on your belly gets a little kick, from week 16.', n.belly, set('belly')),
+          el('p', { class: 'hint foot-note' }, 'Any avatar can fake all of these, but none reaches a shocker or toy.'))].flatMap((c, at) => (at === 0 ? [c, meetCard(i)] : [c]));
+    } },
 ].filter((x) => !(LINUX && x.windows));
 
 // A group without integrations on this system gets no filter.
@@ -1118,7 +1145,7 @@ function lockCards(service, i, live) {
 function integShape(live) {
   return JSON.stringify([live.vest, live.shockers_found ?? [], (live.toys ?? []).map((t) => t.id), live.locks ?? [], integSel === 'pregnancy' && [pregShape(live), speechShape(live)],
     integSel === 'speech' && speechShape(live), integSel === 'height' && status?.experiment, integSel === 'sps' && [live.sps?.effect, status?.experiment, status?.avatar_id, live.body?.suggest, live.body?.balls?.[0]],
-    integSel === 'vore' && [live.vore?.me_sensor, (live.vore?.ways ?? []).map((w) => [w.slider, w.sensor, w.tell])]]);
+    integSel === 'vore' && [live.vore?.me_sensor, live.vore?.systems, status?.avatar_id, (live.vore?.ways ?? []).map((w) => [w.slider, w.sensor, w.tell])]]);
 }
 
 /** The list of tiles and the picked integration's settings. Rebuilt when the settings, the pick,
@@ -1143,6 +1170,7 @@ function renderInteg() {
   $('stats-tab').hidden = !integ.adult.sps.enabled;
   $('preg-tab').hidden = !integ.adult.pregnancy.enabled;
   vorePage.draw();
+  bodyPage.draw();
   $('start-steamvr').checked = integ.steamvr.enabled;
   $('sleep-row').hidden = LINUX || !integ.sleep.enabled;
   renderTiles();
@@ -1178,6 +1206,7 @@ function renderTiles() {
 
 function onStatusInteg() {
   vorePage.draw();
+  bodyPage.draw();
   const live = status?.integrations ?? {};
   const key = integShape(live);
   if (!$('tab-integrations').hidden && paramsKey !== avatarKey()) loadParams();
@@ -1250,6 +1279,8 @@ function spsCards(i) {
     s.partners && el('p', { class: 'hint foot-note' }, 'Each hole or plug in use counts as one, so it can be off.')));
   cards.push(card(toggle('I have a cock', 'Counts how often you finish, and how much.', s.cock, (n, v) => { n.adult.sps.cock = v; }),
     s.cock && toggle('Realistic amounts', 'Off: fantasy amounts. Changes past numbers too.', i.adult.real_amounts, (n, v) => { n.adult.real_amounts = v; }),
+    s.cock && toggle('Less each time', 'You fill up again while you rest.', s.recover, (n, v) => { n.adult.sps.recover = v; }),
+    s.cock && s.recover && numberRow('Empty to full takes', s.recover_min, 5, 600, (n, v) => { n.adult.sps.recover_min = v; }, 'min'),
     s.cock && el('p', { class: 'hint foot-note' }, `${i.adult.real_amounts ? 4 : 125} ml each time at 1.6 m, more when taller. It's a guess.`)));
   if (s.cock) cards.push(effectCard(i, status?.integrations?.sps?.effect), bodyCard(i, status?.integrations ?? {}, true));
   cards.push(chatboxLink('Thrusts, time and more during a session.'));
@@ -1271,64 +1302,74 @@ function effectCard(i, found) {
     c.on && toggle('Starting it from my menu counts', 'As one time, during a session.', c.count, set('count')));
 }
 
-// The names, how much they come next to a humanoid, and whether they leave eggs; as in species.rs.
+// The names, and whether they leave eggs; as in species.rs. How much each one comes isn't shown.
 const SPECIES = {
-  humanoid: ['Humanoid', 1], canine: ['Canine', 1.5], feline: ['Feline', 0.6], equine: ['Equine', 4], bovine: ['Bovine', 3], rabbit: ['Rabbit', 0.6],
-  reptile: ['Reptile', 1], dragon: ['Dragon', 5], avian: ['Avian', 0.6], aquatic: ['Aquatic', 4], insectoid: ['Insectoid', 0.8, true], robot: ['Robot', 1.5],
-  alien: ['Alien', 2], demon: ['Demon', 2], slime: ['Slime', 3],
+  humanoid: ['Humanoid'], canine: ['Canine'], feline: ['Feline'], equine: ['Equine'], bovine: ['Bovine'], rabbit: ['Rabbit'],
+  reptile: ['Reptile'], dragon: ['Dragon'], avian: ['Avian'], aquatic: ['Aquatic'], insectoid: ['Insectoid', true], robot: ['Robot'],
+  alien: ['Alien'], demon: ['Demon'], slime: ['Slime'],
 };
-const speciesOptions = (unset, cock) => [...(unset ? [['', 'Not picked']] : []),
-  ...Object.entries(SPECIES).map(([k, [name, times, eggs]]) => [k, cock ? `${name} (${times}x${eggs ? ', eggs' : ''})` : name])];
+const speciesOptions = (unset) => [...(unset ? [['', 'Not picked']] : []), ...Object.entries(SPECIES).map(([k, [name]]) => [k, name])];
 /** The ones that usually lay eggs when pregnant. */
 const LAYS = ['insectoid', 'reptile', 'dragon', 'avian'];
 
-/** What the wearer is on each avatar. The worn one first, with what its parts look like. */
-function bodyCard(i, all, cock) {
-  const s = i.adult, live = all.body ?? {};
-  const id = status?.avatar_id, name = status?.avatar_name || 'Unnamed avatar', b = s.bodies[id], found = live.suggest ?? [];
-  const edit = (a, f) => saveInteg((n) => {
-    const all = n.adult.bodies;
-    all[a] ??= { name, species: null, eggs: null, balls: true, balls_param: '' };
-    if (a === id) all[a].name = name;
-    f(all[a]);
-  });
-  const mine = !id ? [el('p', { class: 'hint foot-note' }, 'Put on an avatar to pick its species.')] : [
-    selectRow(name, b?.species ?? '', speciesOptions(!b?.species, cock), (n, v) => {
-      const all = n.adult.bodies;
-      all[id] = { eggs: null, balls: true, balls_param: '', ...all[id], name, species: v || null };
-    }),
+const NEW_BODY = { species: null, eggs: null, balls: true, balls_param: '', sliders: {}, build: 'neutral', hyper: false };
+
+/** What one avatar is, to edit. What its parts look like only shows for the one worn now. */
+function bodyRows(i, live, cock, id, name, worn) {
+  const b = i.adult.bodies[id], body = live.body ?? {}, found = worn ? body.suggest ?? [] : [];
+  const edit = (f) => (n, v) => { const x = n.adult.bodies[id] = { ...NEW_BODY, ...n.adult.bodies[id], name }; f(x, v); };
+  return [
+    selectRow(name, b?.species ?? '', speciesOptions(!b?.species), edit((x, v) => { x.species = v || null; })),
     found.length > 1 && el('div', { class: 'row' }, el('span', {}, 'Which one are you?', el('span', { class: 'hint' }, 'Your avatar has parts of several.'))),
     ...found.map(([k, from]) => el('div', { class: 'row' },
       el('span', {}, found.length > 1 ? SPECIES[k][0] : `Looks like ${SPECIES[k][0].toLowerCase()}`, el('span', { class: 'hint' }, `From "${from}"`)),
-      el('button', { class: 'small', onclick: () => edit(id, (x) => { x.species = k; }) }, 'Use it'))),
-    cock && b?.species && toggle('Eggs too', 'You leave 4 to 12 eggs each time, with the cum.', b.eggs ?? !!SPECIES[b.species][2], (n, v) => { n.adult.bodies[id].eggs = v; }),
-    cock && toggle('Balls size changes how much', 'Follows your avatar\'s slider, up to three times as much.', b?.balls ?? true, (n, v) => {
-      n.adult.bodies[id] = { species: null, eggs: null, balls_param: '', ...n.adult.bodies[id], name, balls: v };
-    }),
-    cock && (b?.balls ?? true) && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Slider'),
-      pickButton(b?.balls_param ?? '', live.balls ? `Automatic: ${live.balls[0]}` : 'Automatic: none found', { title: 'Slider for the balls', auto: 'Find it on the avatar', fits: (p) => p.kind === 'float' },
-        (v) => edit(id, (x) => { x.balls_param = v.slice(0, 128); }))),
-    cock && (b?.balls ?? true) && paramNote(b?.balls_param) && el('p', { class: 'hint warn foot-note' }, paramNote(b.balls_param)),
+      el('button', { class: 'small', onclick: () => saveInteg((n) => edit((x) => { x.species = k; })(n)) }, 'Use it'))),
+    cock && b?.species && toggle('Eggs too', 'You leave 4 to 12 eggs each time, with the cum.', b.eggs ?? !!SPECIES[b.species][1], edit((x, v) => { x.eggs = v; })),
+    cock && toggle('Balls size changes how much', 'Follows your avatar\'s slider, up to three times as much.', b?.balls ?? true, edit((x, v) => { x.balls = v; })),
+    cock && worn && (b?.balls ?? true) && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Slider'),
+      pickButton(b?.balls_param ?? '', body.balls ? `Automatic: ${body.balls[0]}` : 'Automatic: none found', { title: 'Slider for the balls', auto: 'Find it on the avatar', fits: (p) => p.kind === 'float' },
+        (v) => saveInteg((n) => edit((x) => { x.balls_param = v.slice(0, 128); })(n)))),
+    cock && worn && (b?.balls ?? true) && paramNote(b?.balls_param) && el('p', { class: 'hint warn foot-note' }, paramNote(b.balls_param)),
+  ];
+}
+
+/** Adds an avatar to the list, and gives back its id. */
+async function addBody() {
+  const a = await pickAvatar('Pick an avatar', [status?.avatar_id, ...Object.keys(integ.adult.bodies)].filter(Boolean));
+  if (a) await saveInteg((n) => { n.adult.bodies[a.id] ??= { ...NEW_BODY, name: a.name }; });
+  return a?.id;
+}
+
+/** What the wearer is on each avatar. The worn one first, with what its parts look like. */
+function bodyCard(i, all, cock) {
+  const s = i.adult, id = status?.avatar_id;
+  const mine = !id ? [el('p', { class: 'hint foot-note' }, 'Put on an avatar to pick its species.')] : [
+    ...bodyRows(i, all, cock, id, status?.avatar_name || 'Unnamed avatar', true),
     cock && liveRow('Each time now', 'live-shot'),
+    cock && el('p', { id: 'live-shot-why', class: 'hint foot-note' }, ''),
   ];
   const others = Object.entries(s.bodies).filter(([a]) => a !== id).sort((x, y) => x[1].name.localeCompare(y[1].name));
-  const add = async () => {
-    const a = await pickAvatar('Pick an avatar', [id, ...Object.keys(s.bodies)].filter(Boolean));
-    if (a) saveInteg((n) => { n.adult.bodies[a.id] ??= { name: a.name, species: null, eggs: null, balls: true, balls_param: '' }; });
-  };
-  return card(el('div', { class: 'row head' }, 'Species of your avatars', el('button', { class: 'small', onclick: add }, 'Add avatar')), ...mine,
+  return card(el('div', { class: 'row head' }, 'Species of your avatars', el('button', { class: 'small', onclick: addBody }, 'Add avatar')), ...mine,
     ...others.map(([a, o]) => {
-      const row = selectRow(o.name || 'Unnamed avatar', o.species ?? '', speciesOptions(!o.species, cock), (n, v) => { n.adult.bodies[a].species = v || null; });
+      const row = selectRow(o.name || 'Unnamed avatar', o.species ?? '', speciesOptions(!o.species), (n, v) => { n.adult.bodies[a].species = v || null; });
       const pick = row.lastChild;
       row.append(el('span', { class: 'num' }, pick, el('button', { class: 'small', onclick: () => saveInteg((n) => { delete n.adult.bodies[a]; }) }, 'Remove')));
       return row;
     }),
-    el('p', { class: 'hint foot-note' }, cock ? 'The number is how much you cum next to a humanoid.' : 'Your next babies and eggs will look like it.'));
+    !cock && el('p', { class: 'hint foot-note' }, 'Your next babies and eggs will look like it.'));
 }
 
 /** 12 ml, 8 eggs */
 function shotText(s) {
   return s.shot ? `About ${pregPage.volume(pregPage.real(s.shot))}${status?.integrations?.body?.eggs ? ' and 4 to 12 eggs' : ''}` : '-';
+}
+
+/** 0.95 m tall, equine, balls 2x, 63% full */
+function shotWhy(live) {
+  const s = live.sps ?? {}, b = live.body ?? {}, [name] = SPECIES[b.species ?? 'humanoid'];
+  if (!s.shot) return '';
+  return [s.tall ? `${num.format(s.tall)} m tall` : 'height not known yet', name.toLowerCase(),
+    b.balls?.[1] > 0 && `balls ${num.format(1 + b.balls[1] / 50)}x`, live.vore?.boost > 0 && 'digested 3x', s.full < 100 && `${s.full}% full`].filter(Boolean).join(', ');
 }
 
 /** 45 s, 12 min, 3 h 5 min */
@@ -1738,6 +1779,14 @@ function chatboxCards(i) {
     toggle('Chatbox', 'Shows lines over your head. Everyone near you can read them.', on, (n, v) => { n.chatbox.enabled = v; }),
     on && el('p', { class: 'hint foot-note' }, 'One line at a time. Off in Safety mode.'))];
   if (!on) return cards;
+  const c = i.chatbox;
+  cards.push(card(captionSwitch(i),
+    c.captions && !i.speech.enabled && openRow('speech', false, 'Speech recognition'),
+    ...(c.captions && i.speech.enabled ? [
+      toggle('Also while muted', 'Your microphone stays on when you mute in VRChat.', c.captions_muted, (n, v) => { n.chatbox.captions_muted = v; }),
+      liveRow('Status', 'live-caption'),
+      liveRow('Shows now', 'live-caption-text'),
+      el('p', { class: 'hint foot-note' }, 'Words missing? Check the Chatbox Language Filter in VRChat\'s safety settings.')] : [])));
   cards.push(card(toggle('SPS stats', 'Shows during a session.', s.chatbox, (n, v) => { n.adult.sps.chatbox = v; }),
     s.chatbox && textRow('Text', s.chat_text, (n, v) => { n.adult.sps.chat_text = v || SPS_LINE; }, { maxlength: '144', 'aria-label': 'SPS stats text' }),
     s.chatbox && el('p', { class: 'hint foot-note' }, 'Use {thrusts}, {time}, {pace}, {depth}, {today} or {total}.'),
@@ -1753,6 +1802,46 @@ function chatboxCards(i) {
     lines && el('p', { class: 'hint foot-note' }, 'Nothing is written while your belly is hidden.'),
     lines && !(preg.enabled && plan.run) && openRow('pregnancy', false, 'Pregnancy', 'It needs "Run it from Nyamote" on in Pregnancy.')));
   return cards;
+}
+
+const meet = (cmd) => invoke('meet', { cmd }).catch(showIntegError);
+
+/** Sharing the panel and partnering up with someone who stands next to you. */
+function meetCard(i) {
+  const on = i.nearby.meet;
+  return card(toggle('Share panels and partner up', 'Stand close, press a button, and both say yes.', on, (n, v) => { n.nearby.meet = v; }),
+    on && el('div', { class: 'row' }, el('span', {}, 'Share my panel', el('span', { class: 'hint' }, 'Your primary panel, for one person.')),
+      el('button', { class: 'small', id: 'meet-panel', onclick: () => meet({ do: 'offer', kind: meetKind() === 'panel' ? null : 'panel' }) }, 'Share')),
+    on && el('div', { class: 'row' }, el('span', {}, 'Partner up', el('span', { class: 'hint' }, 'You become friends with each other\'s panel.')),
+      el('button', { class: 'small', id: 'meet-partner', onclick: () => meet({ do: 'offer', kind: meetKind() === 'partner' ? null : 'partner' }) }, 'Start')),
+    on && liveRow('Last panel you got', 'meet-got'),
+    on && el('p', { class: 'hint foot-note' }, 'Your avatar\'s menu has these buttons too. The other one sees your Nyamote name.'));
+}
+const meetKind = () => status?.integrations?.meet?.offering ?? null;
+
+/** Questions on Home: from avatars close by, and from people who said yes to yours. */
+function meetAsks(s) {
+  const m = s.integrations?.meet ?? {};
+  const row = (who, text, ...buttons) => el('div', { class: 'card join' }, el('span', { class: 'grow' }, el('b', {}, who), text), ...buttons);
+  const two = (yes, no) => [el('button', { class: 'small primary', onclick: () => meet(yes) }, 'Yes'), el('button', { class: 'small', onclick: () => meet(no) }, 'No')];
+  return [
+    ...(m.near ?? []).map((n) => (n.waits
+      ? row('Waiting for their yes', n.kind === 'panel' ? ' Then their panel opens in your browser.' : ' Then you are partners.')
+      : row('Someone close', n.kind === 'panel' ? ' shares their panel. Ask to open it?' : ' wants to partner up.',
+        ...two({ do: 'near', code: n.code, yes: true }, { do: 'near', code: n.code, yes: false })))),
+    ...(m.asks ?? []).map((a) => row(pregBook.who(a.name), a.kind === 'panel' ? ' wants to use your panel.' : ' wants to partner up.',
+      ...two({ do: 'answer', id: a.id, yes: true }, { do: 'answer', id: a.id, yes: false }))),
+  ];
+}
+
+/** On the pages of both integrations it needs. */
+const captionSwitch = (i) => toggle('Live captions', 'Shows every word you say, uncensored, so deaf friends can read along.', i.chatbox.captions, (n, v) => { n.chatbox.captions = v; });
+
+function captionText(c, s) {
+  if (s?.pack?.is !== 'ready') return 'Needs the language pack, under Speech recognition';
+  const still = { no_vrchat: 'VRChat isn\'t running', muted: 'You are muted in VRChat', mute_unknown: 'Mute and unmute once in VRChat', safety: 'Paused: Safety mode is on' }[c?.still];
+  if (c?.state?.is === 'failed') return c.state.why;
+  return still ?? { loading: 'Starting', listening: 'Listening' }[c?.state?.is] ?? 'Not listening';
 }
 
 /** In an integration that can write in the chatbox: the way to its line. */
@@ -1772,7 +1861,7 @@ function voiceCards(i, live) {
     p?.is !== 'ready' && !busy && el('div', { class: 'row wrap' },
       el('button', { class: 'small primary', onclick: () => invoke('download_speech', { lang }).catch(showIntegError) }, `Download${second ? ` ${name(lang)}` : ''} (${mb} MB)`))];
   const cards = [card(
-    toggle('Speech recognition', 'Listens for a few words. The sound is never saved or sent.', v.enabled, (n, on) => { n.speech.enabled = on; }),
+    toggle('Speech recognition', 'Turns speech into text on this PC. The sound is never saved or sent.', v.enabled, (n, on) => { n.speech.enabled = on; }),
     v.enabled && selectRow('Language', v.lang, SPEECH_LANGS, (n, lang) => {
       n.speech.lang = lang;
       if (n.speech.second === lang) n.speech.second = null;
@@ -1787,6 +1876,8 @@ function voiceCards(i, live) {
   cards.push(card(el('div', { class: 'row head' }, 'Use it for'),
     toggle('Height', 'Say "Bigger" or "Smaller" to change size.', i.height.voice, (n, on) => { n.height.voice = on; }),
     i.height.voice && openRow('height', i.height.enabled, 'Height'),
+    captionSwitch(i),
+    i.chatbox.captions && openRow('chatbox', i.chatbox.enabled, 'Chatbox'),
     status?.experiment && speechSwitch(i.adult.pregnancy.speech ?? {}),
     status?.experiment && i.adult.pregnancy.speech?.enabled && openRow('pregnancy', i.adult.pregnancy.enabled && i.adult.pregnancy.plan.run && i.adult.pregnancy.plan.sps, 'Pregnancy', 'It needs "Run it from Nyamote" and "From SPS sockets" on in Pregnancy.')));
   return cards;
@@ -1920,6 +2011,7 @@ function renderLive() {
   set('live-bpm', live.heart_rate ? `${live.heart_rate} bpm` : 'Not connected');
   set('live-asleep', !live.oyasumi ? 'OyasumiVR not running' : live.asleep ? 'Asleep' : 'Awake');
   set('live-shot', shotText(live.sps ?? {}));
+  set('live-shot-why', shotWhy(live));
   set('live-leash', live.apps?.oscleash ? 'OSCLeash app is running, it walks you' : live.leashed ? 'Pulling' : 'Slack');
   set('live-shock-button', live.apps?.shock_button ? 'Running' : 'Not running');
   if (integ) set('live-vest', vestText(integ.vest, live));
@@ -1938,6 +2030,12 @@ function renderLive() {
   }
   set('live-speech-pack', packText(live.speech?.pack));
   set('live-speech-pack2', packText(live.speech?.pack2));
+  set('meet-panel', meetKind() === 'panel' ? 'Stop' : 'Share');
+  set('meet-partner', meetKind() === 'partner' ? 'Stop' : 'Start');
+  const got = live.meet?.got;
+  set('meet-got', got ? pregBook.who(got) : 'None yet');
+  set('live-caption', captionText(live.caption, live.speech));
+  set('live-caption-text', live.caption?.text || 'Nothing');
   const h = live.height ?? {};
   set('live-height', h.meters ? `${meters(h.meters)} m` : 'VRChat hasn\'t told it yet');
   set('live-height-voice', heightVoiceText(h, live.speech));
@@ -2513,6 +2611,7 @@ $('pair-again').addEventListener('click', () => {
 });
 
 vorePage.wire();
+bodyPage.wire();
 refresh().then(loadReports);
 
 // The server is under maintenance: why, the admin's words, and when it should be back.

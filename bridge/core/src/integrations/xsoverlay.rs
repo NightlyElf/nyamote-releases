@@ -3,7 +3,7 @@
 
 use std::net::{SocketAddr, UdpSocket};
 
-use nyamote_protocol::bridge::NoticeLevel;
+use nyamote_protocol::bridge::{LinkKind, NoticeLevel};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -45,6 +45,8 @@ pub fn notification(ev: &UiEvent, on: impl Fn(Topic) -> bool) -> Option<Vec<u8>>
     let mut volume = 0.5;
     let (title, content, timeout) = match ev {
         UiEvent::Ask { .. } if !on(Topic::Join) => return None,
+        UiEvent::Meet { .. } if !on(Topic::Join) => return None,
+        UiEvent::OpenPanel { .. } => return None,
         UiEvent::Came if !on(Topic::Pregnancy) => return None,
         UiEvent::VoreAsk { .. } if !on(Topic::Vore) => return None,
         UiEvent::Vr { quiet, title, body } => {
@@ -58,6 +60,15 @@ pub fn notification(ev: &UiEvent, on: impl Fn(Topic) -> bool) -> Option<Vec<u8>>
         }
         UiEvent::Came => ("Did they finish inside?".into(), "Answer in the Nyamote window. No answer doesn't count.".into(), 8.0),
         UiEvent::VoreAsk { name, part } => (format!("{name} wants to be eaten"), format!("Into your {part}. Answer in the Nyamote window."), 8.0),
+        UiEvent::Meet { name, about: kind } => {
+            let who = name.as_deref().unwrap_or("Someone close");
+            let title = match (kind, name) {
+                (LinkKind::Panel, Some(_)) => format!("{who} wants your panel"),
+                (LinkKind::Panel, None) => format!("{who} shares their panel"),
+                (LinkKind::Partner, _) => format!("{who} wants to partner up"),
+            };
+            (title, "Press Yes in your avatar's menu, or answer in the Nyamote window.".into(), 8.0)
+        }
         UiEvent::Notice { level: NoticeLevel::Info, .. } => return None,
         UiEvent::Notice { title, body, .. } => (title.clone(), body.clone(), 5.0),
     };

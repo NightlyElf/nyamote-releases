@@ -10,6 +10,8 @@
   <script src="pregfamily.js" defer></script>
   <script src="pregbook.js" defer></script>
   <script src="vore.js" defer></script>
+  <script src="figures.js" defer></script>
+  <script src="body.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -32,6 +34,7 @@
       <button data-tab="viewers">Viewers <span id="viewer-count" class="count" hidden></span></button>
       <button data-tab="record">Record <span id="rec-dot" class="rec-dot" title="Recording" hidden></span></button>
       <button data-tab="integrations">Integrations <span id="integ-count" class="count warn" title="Need attention" hidden></span></button>
+      <button id="body-tab" data-tab="body" hidden>Body</button>
       <button id="stats-tab" data-tab="stats" hidden>Stats</button>
       <button id="preg-tab" data-tab="preg" hidden>Pregnancy</button>
       <button id="vore-tab" data-tab="vore" hidden>Vore</button>
@@ -287,6 +290,22 @@
         <div class="row foot">
           <span class="hint">Depth is a share of the plug's length.</span>
           <button id="stats-reset" class="small danger">Reset stats</button>
+        </div>
+      </section>
+
+      <section id="tab-body" class="view wide" hidden>
+        <header class="page-h">
+          <h1>Body</h1>
+          <p>What each avatar is, and what it holds now.</p>
+        </header>
+        <div class="body-page">
+          <section class="card pad body-left">
+            <div id="body-avatar"></div>
+            <div id="body-figure"></div>
+            <p id="body-note" class="hint"></p>
+            <button id="body-add" class="small">Add avatar</button>
+          </section>
+          <div id="body-parts" class="stack-page"></div>
         </div>
       </section>
 

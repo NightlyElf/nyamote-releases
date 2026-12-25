@@ -320,6 +320,9 @@ pub fn describe_out(msg: &BridgeMsg) -> Option<Entry> {
         BridgeMsg::CounterReset { kind } => entry(Stats, "Counter reset", format!("{kind:?}").to_lowercase()),
         BridgeMsg::SpsStats { stats } => entry(Stats, "SPS stats", stats.as_ref().map_or_else(|| "nothing to show".into(), sps)),
         BridgeMsg::Vore { status } => entry(Stats, "Vore", status.as_ref().map_or_else(|| "nothing to show".into(), vore)),
+        BridgeMsg::LinkOffer { kind } => entry(Viewers, "Meeting in game", match kind { Some(k) => format!("showing a number, {k:?}").to_lowercase(), None => "stopped".into() }),
+        BridgeMsg::LinkHeard { kind, .. } => entry(Viewers, "Meeting in game", format!("yes to someone close, {kind:?}").to_lowercase()),
+        BridgeMsg::LinkAnswer { yes, .. } => entry(Viewers, "Meeting in game", if *yes { "you said yes" } else { "you said no" }),
         BridgeMsg::VoreAnswer { yes, .. } => entry(Viewers, if *yes { "Eaten: yes" } else { "Eaten: no" }, "to a viewer who asked"),
     })
 }
@@ -375,6 +378,10 @@ pub fn describe_in(msg: &ServerMsg) -> Option<Entry> {
         }, if let PlayAct::Day { day } = act { format!("day {day}, week {}", day / 7) } else { String::new() }).private(),
         ServerMsg::VoreAsk { name, kind, .. } => entry(Viewers, format!("{name} wants to be eaten"), format!("{kind:?}").to_lowercase()).private(),
         ServerMsg::VoreStruggle { name, .. } => entry(Viewers, format!("{name} struggles"), "").private(),
+        ServerMsg::LinkCode { kind, .. } => entry(Viewers, "Meeting in game", format!("got a number, {kind:?}").to_lowercase()),
+        ServerMsg::LinkAsk { name, kind, .. } => entry(Viewers, format!("{name} asks"), format!("{kind:?}").to_lowercase()).private(),
+        ServerMsg::LinkDone { yes, name, .. } => entry(Viewers, "Meeting in game", if *yes { format!("yes from {name}") } else { "it didn't work out".into() }).private(),
+        ServerMsg::Partners { names } => entry(Viewers, "Partners", names.len().to_string()),
         ServerMsg::StopSharing => entry(Connection, "Stop sharing", "from the dashboard or the app"),
         ServerMsg::Notice { level, title, body } => entry(Connection, format!("Notice: {title}"), if body.is_empty() { format!("{level:?}").to_lowercase() } else { body.clone() }).private(),
         ServerMsg::Looks { list: l } => entry(Avatar, many(l.len(), "preset", "presets"), if l.is_empty() { "none for this avatar".into() } else { list(l.iter().map(|x| x.name.as_str())) }),

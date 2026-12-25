@@ -130,6 +130,8 @@ pub enum Command {
     ResetSps,
     /// The wearer eats someone, lets them out, or answers a viewer.
     Vore(crate::engine::VoreCmd),
+    /// Meeting another wearer in game.
+    Meet(crate::engine::meet::MeetCmd),
     /// The history and totals for the Vore page.
     VoreBook(oneshot::Sender<crate::engine::VoreBook>),
     /// The wearer runs or changes their pregnancy.
@@ -461,6 +463,7 @@ impl Runtime {
                             self.running.speech_ready();
                         }
                         self.running.size_ready(*lang);
+                        self.running.caption_ready(*lang);
                     }
                     let actions = self.engine.on_integration(ev, Instant::now());
                     self.apply(actions);
@@ -538,6 +541,7 @@ impl Runtime {
                 Action::Lock(cmd) => self.running.lock(cmd),
                 Action::Speech { settings, near } => self.running.speech(settings, near),
                 Action::SizeVoice(want) => self.running.size(want),
+                Action::Caption(want) => self.running.caption(want),
                 Action::SaveLocks(list) => {
                     if let Some(f) = &self.locks_file {
                         if let Err(e) = crate::integrations::locks::save_added(f, &list) {
@@ -619,6 +623,7 @@ impl Runtime {
             }
             Command::ResetSps => self.engine.sps_reset(),
             Command::Vore(cmd) => self.engine.vore_command(cmd),
+            Command::Meet(cmd) => self.engine.meet_command(cmd),
             Command::VoreBook(tx) => {
                 let _ = tx.send(self.engine.vore_book());
                 Vec::new()

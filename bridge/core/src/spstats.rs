@@ -61,6 +61,44 @@ pub fn amount(meters: Option<f32>) -> f64 {
     125.0 * (f64::from(m) / 1.6).powi(3)
 }
 
+/// How much of an amount is left after a finish, and the least it goes down to.
+const KEEPS: f64 = 0.6;
+const LEAST: f64 = 0.1;
+
+/// How much the wearer has left: each finish takes some, and it comes back with time.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Reserve {
+    /// Right after the last finish, 0 to 1.
+    pub left: f64,
+    /// When that was, in ms.
+    pub at: i64,
+}
+
+impl Default for Reserve {
+    fn default() -> Self {
+        Self { left: 1.0, at: 0 }
+    }
+}
+
+impl Reserve {
+    /// The share of a full amount now, 0.1 to 1. From nothing to full takes `mins`.
+    pub fn now(&self, now: i64, mins: u16) -> f64 {
+        let ms = now - self.at;
+        // The clock was set back: don't keep them empty for that long.
+        if ms < 0 || !self.left.is_finite() {
+            return 1.0;
+        }
+        let share = self.left + ms as f64 / (f64::from(mins.max(1)) * 60_000.0);
+        // Whole percents, so the window isn't redrawn for less.
+        ((share * 100.0).floor() / 100.0).clamp(LEAST, 1.0)
+    }
+
+    pub fn finish(&mut self, now: i64, mins: u16) {
+        *self = Self { left: (self.now(now, mins) * KEEPS).max(LEAST), at: now };
+    }
+}
+
 impl Sum {
     fn add(&mut self, o: &Sum) {
         self.thrusts += o.thrusts;
@@ -157,6 +195,8 @@ pub struct Book {
     pub days: BTreeMap<i32, Sum>,
     /// Newest last.
     pub sessions: VecDeque<Session>,
+    /// What the last finishes left.
+    pub reserve: Reserve,
     /// The session going on, so a crash loses at most a minute of it.
     pub now: Option<Session>,
 }

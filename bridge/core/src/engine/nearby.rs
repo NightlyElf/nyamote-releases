@@ -1,0 +1,538 @@
+//! What the wearer's avatar tells the avatars around it, and what comes of what they say. Every kind has its
+//! own switch. Nothing said here starts a shocker or a toy, or touches a lock.
+
+use nyamote_protocol::bridge::{LinkKind, VoreKind, VoreStage};
+use nyamote_protocol::value::{ParamKind, Value};
+use serde::Serialize;
+
+use super::{Action, Engine, OscOut};
+use crate::depth::{Zone, ZoneKind};
+use crate::integrations::vest::VestCmd;
+use crate::integrations::xsoverlay::Topic;
+use crate::nearby::{code, Ear, NearbySettings, Signal, Voice, AT_MOUTH, BELLY, HUG, IN, OPEN, OUT};
+use crate::vore::End;
+
+/// They were at the mouth this long ago at most when they got eaten.
+const AT_MOUTH_FOR: i64 = 15_000;
+/// Someone's plug this deep in the wearer is one that could eat them.
+const DEEP: f32 = 0.5;
+/// The plug was in someone this long ago at most, for a finish to be in them.
+const LATELY: i64 = 30_000;
+/// A name goes with what is said this long before or after it.
+const NAME_FOR: i64 = 60_000;
+const STRUGGLE_GAP: i64 = 2_000;
+const HUG_GAP: i64 = 3_000;
+const HUG_LEVEL: u8 = 50;
+/// More digestion is told at these.
+const TELL_AT: [u8; 4] = [1, 25, 50, 75];
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct NearbyLive {
+    /// The avatar can tell others something, and hear them.
+    pub ready: bool,
+    /// The wearer allows being eaten, in the menu.
+    pub open: bool,
+    /// Who ate the wearer was told by their avatar.
+    pub held: bool,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Nearby {
+    voice: Voice,
+    ear: Ear,
+    pub live: NearbyLive,
+    /// Who the wearer ate and told so, and how far they were told that it is.
+    prey: Option<(u32, u8)>,
+    mouth_at: Option<i64>,
+    /// Someone's plug was deep in the wearer.
+    deep_at: Option<i64>,
+    /// Someone's name, as their avatar said it.
+    named: Option<(String, i64)>,
+    struggled_at: i64,
+    hugged_at: i64,
+    shaken_at: i64,
+    now: i64,
+}
+
+impl Engine {
+    fn near_cfg(&self) -> Option<&NearbySettings> {
+        Some(&self.integ.settings.nearby).filter(|n| n.enabled)
+    }
+
+    fn near_on(&self, name: &str) -> bool {
+        self.avatar_value(name).is_some_and(|v| v.as_f32() > 0.5)
+    }
+
+    pub(super) fn near_say(&mut self, signal: Signal) {
+        if self.nearby.live.ready && !self.safe_mode && self.safety == 0 {
+            self.nearby.voice.say(signal);
+        }
+    }
+
+    /// Before or after something that others may put a name to.
+    fn near_name(&mut self) {
+        if self.near_cfg().is_some_and(|n| n.name) {
+            if let Some(me) = self.my_name().map(code) {
+                self.near_say(Signal::Name(me));
+            }
+        }
+    }
+
+    /// The wearer finished, with this much.
+    pub(super) fn near_finished(&mut self, ml: f64) {
+        let lately = self.cum.plug_at().is_some_and(|t| self.nearby.now - t <= LATELY);
+        if lately && self.near_cfg().is_some_and(|n| n.finish) {
+            self.near_name();
+            self.near_say(Signal::Finish(ml.round().clamp(1.0, f64::from(u16::MAX)) as u16));
+        }
+    }
+
+    /// Someone went in by themselves.
+    pub(super) fn near_ate(&mut self, kind: VoreKind) {
+        if !self.near_cfg().is_some_and(|n| n.vore) {
+            return;
+        }
+        let Some(id) = self.vore.book.inside.last().map(|p| p.id) else { return };
+        let digests = self.integ.settings.adult.vore.digest;
+        self.near_say(Signal::Eat { kind, digests });
+        self.near_name();
+        self.nearby.prey = Some((id, 0));
+    }
+
+    /// The wearer struggles in whoever has them. False when nobody would hear it.
+    pub(super) fn near_struggle(&mut self) -> bool {
+        let n = &mut self.nearby;
+        if !n.live.held || n.now - n.struggled_at < STRUGGLE_GAP {
+            return false;
+        }
+        n.struggled_at = n.now;
+        self.near_say(Signal::Struggle);
+        true
+    }
+
+    /// A touch, from VRChat.
+    pub(super) fn near_param(&mut self, name: &str, before: Option<Value>, value: Value, out: &mut Vec<Action>) {
+        if super::meet::pressed(name, before, value) {
+            return self.meet_param(name, out);
+        }
+        if (name != BELLY && name != HUG) || value.as_f32() <= 0.5 || before.is_none_or(|b| b.as_f32() > 0.5) || self.safe_mode || self.safety != 0 {
+            return;
+        }
+        let Some(cfg) = self.near_cfg() else { return };
+        if name == BELLY && cfg.belly {
+            self.preg_touched(out);
+        } else if name == HUG && cfg.hug && self.nearby.now - self.nearby.hugged_at >= HUG_GAP && self.vest_feels() {
+            self.nearby.hugged_at = self.nearby.now;
+            out.push(Action::Vest(VestCmd::Touch { spots: (0..8).collect(), level: HUG_LEVEL }));
+        }
+    }
+
+    /// Called every ~50 ms, also while everything here is off. True when the book of vore changed.
+    pub(super) fn near_tick(&mut self, out: &mut Vec<Action>, zones: &[Zone], depths: &[[f32; 2]], now: i64) -> bool {
+        self.nearby.now = now;
+        if zones.iter().zip(depths).any(|(z, d)| z.kind == ZoneKind::Socket && d[1] > DEEP) {
+            self.nearby.deep_at = Some(now);
+        }
+        let has = |start: &str, writable: bool| {
+            self.avatar.as_ref().is_some_and(|a| (0..8).all(|i| a.params.get(&format!("{start}{i}")).is_some_and(|p| p.kind == ParamKind::Bool && (!writable || p.access.writable()))))
+        };
+        let cfg = self.near_cfg().cloned();
+        let ready = cfg.is_some() && has(OUT, true) && has(IN, false);
+        let held = self.nearby.live.held && self.vore.book.me.is_some();
+        self.nearby.live = NearbyLive { ready, open: self.near_on(OPEN), held };
+        if !ready || self.safe_mode || self.safety != 0 {
+            self.nearby.voice.hush();
+        }
+        let mut changed = false;
+        if let Some(cfg) = cfg.filter(|_| ready) {
+            if self.near_on(AT_MOUTH) {
+                self.nearby.mouth_at = Some(now);
+            }
+            self.near_prey(&cfg);
+            let byte = (0..8).filter(|i| self.near_on(&format!("{IN}{i}"))).fold(0_u8, |b, i| b | 1 << i);
+            if let Some(signal) = self.nearby.ear.hear(byte, now) {
+                changed = self.near_heard(out, &cfg, signal);
+            }
+        }
+        self.meet_tick(out, now);
+        if let Some(byte) = self.nearby.voice.tick(now) {
+            self.near_show(out, byte);
+        }
+        changed
+    }
+
+    fn near_show(&mut self, out: &mut Vec<Action>, byte: u8) {
+        let Some(a) = self.avatar.as_mut() else { return };
+        for i in 0..8 {
+            let (name, value) = (format!("{OUT}{i}"), Value::Bool(byte >> i & 1 == 1));
+            if a.params.contains_key(&name) && a.values.get(&name) != Some(&value) {
+                a.values.insert(name.clone(), value);
+                out.push(Action::Osc(OscOut::Param { name, value }));
+            }
+        }
+    }
+
+    /// Tell whoever is inside how it goes.
+    fn near_prey(&mut self, cfg: &NearbySettings) {
+        let Some((id, told)) = self.nearby.prey else { return };
+        let book = &self.vore.book;
+        let now = self.nearby.now;
+        if let Some(p) = book.inside.iter().find(|p| p.id == id) {
+            let (stage, far) = p.stage(&self.integ.settings.adult.vore, now);
+            let pct = if stage == VoreStage::Digest { ((far * 100.0) as u8).max(1) } else { 0 };
+            let Some(next) = TELL_AT.into_iter().rev().find(|t| pct >= *t && *t > told) else { return };
+            self.nearby.prey = Some((id, next));
+            if cfg.vore {
+                self.near_say(Signal::Digest(pct));
+            }
+            return;
+        }
+        let gone = book.past.back().is_some_and(|p| p.end == End::Digested && now - p.until < 2_000);
+        self.nearby.prey = None;
+        if cfg.vore {
+            self.near_say(if gone { Signal::Gone } else { Signal::Out });
+        }
+    }
+
+    /// True when the book of vore changed.
+    fn near_heard(&mut self, out: &mut Vec<Action>, cfg: &NearbySettings, signal: Signal) -> bool {
+        let now = self.nearby.now;
+        // Getting out works in Safety mode too.
+        if (self.safe_mode || self.safety != 0) && !matches!(signal, Signal::Out | Signal::Gone) {
+            return false;
+        }
+        let vore = cfg.vore && self.integ.settings.adult.vore.enabled;
+        let held = vore && self.nearby.live.held;
+        match signal {
+            Signal::Eat { kind, .. } => {
+                let close = if kind == VoreKind::Cock { self.nearby.deep_at } else { self.nearby.mouth_at }.is_some_and(|t| now - t <= AT_MOUTH_FOR);
+                if !vore || !self.integ.settings.adult.vore.eaten.on || !self.nearby.live.open || !close || self.vore.book.me.is_some() {
+                    return false;
+                }
+                self.nearby.live.held = true;
+                let name = self.near_who();
+                self.vore.book.go_in(&name, false, now);
+                self.vr(out, Topic::Vore, 5, "You got eaten", "You are inside someone.");
+                self.near_name();
+                true
+            }
+            Signal::Out | Signal::Gone if held => {
+                let gone = signal == Signal::Gone && cfg.digest && self.vore.book.me.as_ref().is_some_and(|m| m.digest > 0);
+                self.nearby.live.held = false;
+                self.vore.book.go_out(if gone { End::Digested } else { End::Out }, now);
+                self.vr(out, Topic::Vore, 5, if gone { "You were digested" } else { "You got out" }, "");
+                true
+            }
+            Signal::Digest(p) if held && cfg.digest => {
+                let Some(me) = self.vore.book.me.as_mut().filter(|m| p > m.digest) else { return false };
+                let first = std::mem::replace(&mut me.digest, p.min(99)) == 0;
+                if first {
+                    self.vr(out, Topic::Vore, 5, "You are being digested", "");
+                }
+                true
+            }
+            Signal::Struggle if vore && now - self.nearby.shaken_at >= STRUGGLE_GAP => {
+                let Some((id, _)) = self.nearby.prey else { return false };
+                self.nearby.shaken_at = now;
+                self.vore_shake_one(id)
+            }
+            Signal::Finish(ml) if cfg.finish => {
+                let who = self.near_who();
+                self.preg_told(out, f64::from(ml), who);
+                false
+            }
+            Signal::Name(n) => {
+                // Only someone who is known to be here, and only when it can't be anyone else.
+                let mut fits: Vec<String> = self.company().into_iter().filter(|p| code(p) == n).collect();
+                let Some(name) = fits.pop().filter(|_| fits.is_empty()) else { return false };
+                self.nearby.named = Some((name.clone(), now));
+                let me = self.vore.book.me.as_mut().filter(|m| held && m.name.is_empty()).map(|m| &mut m.name);
+                let prey = self.nearby.prey.filter(|_| vore).map(|p| p.0);
+                let inside = self.vore.book.inside.iter_mut().find(|p| Some(p.id) == prey && p.name.is_empty()).map(|p| &mut p.name);
+                let Some(empty) = me.or(inside) else { return false };
+                *empty = crate::vore::clean_name(&name);
+                true
+            }
+            Signal::Share(n) => {
+                self.meet_heard(out, LinkKind::Panel, n);
+                false
+            }
+            Signal::Partner(n) => {
+                self.meet_heard(out, LinkKind::Partner, n);
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// The name that was said lately, empty for none.
+    fn near_who(&self) -> String {
+        self.nearby.named.as_ref().filter(|(_, t)| self.nearby.now - t <= NAME_FOR).map(|n| n.0.clone()).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+
+    use super::super::tests::{desc_with, ready};
+    use super::super::{PregCmd, Vrc, VoreCmd};
+    use super::*;
+    use crate::integrations::IntegrationSettings;
+    use crate::pregnancy::Chance;
+    use crate::vrclog::LogEvent;
+    use nyamote_protocol::bridge::BridgeMsg;
+    use ParamKind::{Bool, Float};
+
+    const T0: i64 = 1_790_000_000_000;
+    const PLUG: &str = "OGB/Pen/P/PenOthers";
+    const SOCKET: &str = "OGB/Orf/Pussy/PenOthers";
+
+    struct One {
+        e: Engine,
+        /// What the other's avatar shows, and when it gets here.
+        air: VecDeque<(i64, String, Value)>,
+        out: Vec<Action>,
+    }
+
+    fn all_on() -> NearbySettings {
+        NearbySettings { enabled: true, vore: true, digest: true, finish: true, name: true, belly: true, hug: true, meet: false }
+    }
+
+    fn one(name: &str, others: &[&str], change: &dyn Fn(&mut IntegrationSettings)) -> One {
+        let mut params: Vec<(String, ParamKind)> = (0..8).flat_map(|i| [(format!("{OUT}{i}"), Bool), (format!("{IN}{i}"), Bool)]).collect();
+        params.extend([AT_MOUTH, OPEN, BELLY, HUG, "Nyamote/Vore/Oral/In", "Pregnancy/AppHeartbeat"].map(|n| (n.to_owned(), Bool)));
+        params.extend(["Nyamote/Vore/Oral/Size", "Pregnancy/Stage", PLUG, SOCKET].map(|n| (n.to_owned(), Float)));
+        let params: Vec<(&str, ParamKind)> = params.iter().map(|(n, k)| (n.as_str(), *k)).collect();
+        let mut e = ready();
+        let mut s = IntegrationSettings::default();
+        s.nearby = all_on();
+        let v = &mut s.adult.vore;
+        (v.enabled, v.oral.on, v.eaten.on, v.struggle, v.digest, v.hold_min, v.digest_min) = (true, true, true, false, true, 0, 1);
+        (s.adult.sps.enabled, s.adult.sps.cock) = (true, true);
+        s.adult.pregnancy.enabled = true;
+        let p = &mut s.adult.pregnancy.plan;
+        (p.run, p.sps, p.people, p.chance) = (true, true, true, Chance::Always);
+        change(&mut s);
+        e.set_vrchat(Vrc::Files);
+        e.set_integrations(s);
+        e.preg_tick(T0);
+        e.on_avatar(desc_with(&params));
+        e.on_people(LogEvent::Me(name.into()));
+        for n in others.iter().chain([&name]) {
+            e.on_people(LogEvent::Player { name: (*n).into(), id: None, here: true });
+        }
+        One { e, air: VecDeque::new(), out: Vec::new() }
+    }
+
+    struct Two {
+        a: One,
+        b: One,
+        now: i64,
+    }
+
+    impl Two {
+        fn new(a: &dyn Fn(&mut IntegrationSettings), b: &dyn Fn(&mut IntegrationSettings)) -> Self {
+            let mut t = Self { a: one("Ash", &["Bo", "Cy"], a), b: one("Bo", &["Ash", "Cy"], b), now: T0 };
+            t.run(12);
+            t
+        }
+
+        fn run(&mut self, secs: i64) {
+            (self.a.out, self.b.out) = (Vec::new(), Vec::new());
+            for n in 0..secs * 20 {
+                self.now += 50;
+                for turn in [true, false] {
+                    let (from, to) = if turn { (&mut self.a, &mut self.b) } else { (&mut self.b, &mut self.a) };
+                    let mut out = from.e.sps_tick(self.now).0;
+                    if n % 10 == 0 {
+                        out.extend(from.e.preg_tick(self.now));
+                    }
+                    for act in &out {
+                        if let Action::Osc(OscOut::Param { name, value }) = act {
+                            if let Some(i) = name.strip_prefix(OUT) {
+                                to.air.push_back((self.now + 200, format!("{IN}{i}"), *value));
+                            }
+                        }
+                    }
+                    from.out.extend(out);
+                    while to.air.front().is_some_and(|x| x.0 <= self.now) {
+                        let (_, name, value) = to.air.pop_front().unwrap();
+                        to.e.on_param(&name, value);
+                    }
+                }
+            }
+        }
+
+        /// Bo goes to Ash's mouth and in.
+        fn eat(&mut self) {
+            self.b.e.on_param(AT_MOUTH, Value::Bool(true));
+            self.a.e.on_param("Nyamote/Vore/Oral/In", Value::Bool(true));
+            self.run(10);
+            self.b.e.on_param(AT_MOUTH, Value::Bool(false));
+            self.a.e.on_param("Nyamote/Vore/Oral/In", Value::Bool(false));
+        }
+
+        fn me(&self) -> Option<(String, u8)> {
+            self.b.e.vore.book.me.as_ref().map(|m| (m.name.clone(), m.digest))
+        }
+    }
+
+    fn open(t: &mut Two) {
+        t.b.e.on_param(OPEN, Value::Bool(true));
+    }
+
+    #[test]
+    fn someone_is_eaten_struggles_and_is_digested_on_both_sides() {
+        let mut t = Two::new(&|_| (), &|_| ());
+        open(&mut t);
+        t.eat();
+        assert_eq!(t.me(), Some(("Ash".into(), 0)), "by name: both let it be told");
+        assert_eq!(t.a.e.vore.book.inside[0].name, "Bo");
+        t.b.e.vore_command(VoreCmd::Squirm);
+        t.b.e.vore_command(VoreCmd::Squirm);
+        t.run(6);
+        assert_eq!(t.a.e.vore.book.inside[0].struggles, 1, "once, and not again at once");
+        t.run(30);
+        assert!(t.me().unwrap().1 >= 25, "{:?}", t.me());
+        t.run(50);
+        assert_eq!(t.me(), None);
+        assert_eq!((t.b.e.vore.book.me_sum.digested, t.a.e.vore.book.total().digested), (1, 1));
+        assert!(!t.b.out.iter().chain(&t.a.out).any(|a| matches!(a, Action::Toy { .. } | Action::Shock { .. })));
+    }
+
+    #[test]
+    fn letting_out_is_told_too() {
+        let mut t = Two::new(&|s| s.adult.vore.digest = false, &|_| ());
+        open(&mut t);
+        t.eat();
+        assert!(t.me().is_some());
+        t.a.e.vore_command(VoreCmd::OutAll);
+        t.run(8);
+        assert_eq!((t.me(), t.b.e.vore.book.me_sum.out), (None, 1));
+    }
+
+    #[test]
+    fn nobody_is_eaten_or_digested_who_did_not_allow_it() {
+        // Not allowed in the menu.
+        let mut t = Two::new(&|_| (), &|_| ());
+        t.eat();
+        assert_eq!(t.me(), None);
+        // Not at the mouth: somebody else was eaten.
+        let mut t = Two::new(&|_| (), &|_| ());
+        open(&mut t);
+        t.a.e.on_param("Nyamote/Vore/Oral/In", Value::Bool(true));
+        t.run(10);
+        assert_eq!((t.me(), t.a.e.vore.book.inside.len()), (None, 1));
+        // Each switch on its own.
+        for off in [|s: &mut IntegrationSettings| s.nearby.enabled = false, |s: &mut IntegrationSettings| s.nearby.vore = false, |s: &mut IntegrationSettings| s.adult.vore.eaten.on = false] {
+            for theirs in [false, true] {
+                if theirs && one("x", &[], &off).e.integrations().nearby == all_on() {
+                    continue;
+                }
+                let mut t = if theirs { Two::new(&off, &|_| ()) } else { Two::new(&|_| (), &off) };
+                open(&mut t);
+                t.eat();
+                assert_eq!(t.me(), None);
+            }
+        }
+        // Digestion has a switch of its own: then they only get out at the end.
+        let mut t = Two::new(&|_| (), &|s| s.nearby.digest = false);
+        open(&mut t);
+        t.eat();
+        t.run(50);
+        assert_eq!(t.me().unwrap().1, 0);
+        t.run(40);
+        assert_eq!((t.me(), t.b.e.vore.book.me_sum.digested, t.b.e.vore.book.me_sum.out), (None, 0, 1));
+    }
+
+    #[test]
+    fn names_only_go_out_when_they_may_and_only_match_someone_here() {
+        let mut t = Two::new(&|s| s.nearby.name = false, &|_| ());
+        open(&mut t);
+        t.eat();
+        t.run(8);
+        assert_eq!(t.me().unwrap().0, "", "Ash didn't say it");
+        assert_eq!(t.a.e.vore.book.inside[0].name, "Bo");
+        // Bo doesn't keep who is here, so the code means nothing.
+        let mut t = Two::new(&|_| (), &|s| s.adult.pregnancy.plan.people = false);
+        open(&mut t);
+        t.eat();
+        assert_eq!(t.me().unwrap().0, "");
+    }
+
+    fn finish(t: &mut Two) {
+        t.b.e.on_param(SOCKET, Value::Float(0.8));
+        t.a.e.on_param(PLUG, Value::Float(0.8));
+        t.run(2);
+        let mut out = Vec::new();
+        t.a.e.sps_said(&mut out, t.now);
+        t.run(14);
+    }
+
+    #[test]
+    fn finishing_inside_brings_the_amount_and_the_name() {
+        let mut t = Two::new(&|_| (), &|_| ());
+        finish(&mut t);
+        let w = t.b.e.slot().unwrap().wait.clone().expect("it may have taken");
+        let ml = t.a.e.sps.book.now.as_ref().unwrap().sum.ml;
+        assert_eq!((w.times, w.ml), (1, ml.round()));
+        assert_eq!(w.tries, [["Ash".to_owned()]]);
+        // Off on either side, or nobody in them.
+        for (a, b, socket) in [(false, true, 0.8), (true, false, 0.8), (true, true, 0.0)] {
+            let mut t = Two::new(&|s| s.nearby.finish = a, &|s| s.nearby.finish = b);
+            t.b.e.on_param(SOCKET, Value::Float(socket));
+            t.a.e.on_param(PLUG, Value::Float(0.8));
+            t.run(2);
+            t.a.e.sps_said(&mut Vec::new(), t.now);
+            t.run(14);
+            assert!(t.b.e.slot().is_none_or(|s| s.wait.is_none()), "{a} {b} {socket}");
+        }
+    }
+
+    #[test]
+    fn a_hand_on_the_belly_gets_a_kick_and_moves_nothing_else() {
+        let mut t = Two::new(&|_| (), &|_| ());
+        let touch = |t: &mut Two| {
+            t.b.e.on_param(BELLY, Value::Bool(true));
+            t.run(1);
+            t.b.e.on_param(BELLY, Value::Bool(false));
+            let patted = t.b.e.preg.moves.patted();
+            t.run(8);
+            patted
+        };
+        assert!(!touch(&mut t), "not pregnant");
+        t.b.e.preg_command(PregCmd::Start { week: 8.0 });
+        assert!(!touch(&mut t), "too early to feel");
+        t.b.e.preg_command(PregCmd::Stop);
+        t.b.e.preg_command(PregCmd::Start { week: 25.0 });
+        assert!(touch(&mut t));
+        let mut s = t.b.e.integrations().clone();
+        s.nearby.belly = false;
+        t.b.e.set_integrations(s);
+        assert!(!touch(&mut t));
+    }
+
+    #[test]
+    fn a_safety_trigger_silences_it_and_the_server_hears_nothing_of_it() {
+        let mut t = Two::new(&|_| (), &|_| ());
+        t.a.e.safety = 1;
+        finish(&mut t);
+        assert!(t.b.e.slot().is_none_or(|s| s.wait.is_none()));
+        t.a.e.safety = 0;
+        t.a.e.near_say(Signal::Struggle);
+        t.run(1);
+        assert!((0..8).any(|i| t.a.e.near_on(&format!("{OUT}{i}"))));
+        for x in [&mut t.a, &mut t.b] {
+            if let Some(Action::Server(BridgeMsg::Params { changes })) = x.e.flush() {
+                assert!(!changes.keys().any(|n| n.starts_with("Nyamote/Near/")), "{changes:?}");
+            }
+        }
+        // The contacts go off when it is switched off half way.
+        let mut s = t.a.e.integrations().clone();
+        s.nearby.enabled = false;
+        t.a.e.set_integrations(s);
+        t.run(2);
+        assert!(!(0..8).any(|i| t.a.e.near_on(&format!("{OUT}{i}"))));
+    }
+}

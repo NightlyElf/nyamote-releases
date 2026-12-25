@@ -44,6 +44,8 @@ pub struct IntegrationSettings {
     pub xsoverlay: XsOverlaySettings,
     pub counters: CounterSettings,
     pub vest: VestSettings,
+    /// What avatars close together tell each other.
+    pub nearby: crate::nearby::NearbySettings,
     pub adult: AdultSettings,
     pub stream: StreamMode,
 }
@@ -244,6 +246,10 @@ impl VoiceSettings {
 #[serde(default)]
 pub struct ChatboxSettings {
     pub enabled: bool,
+    /// What the wearer says, as text. Needs speech recognition.
+    pub captions: bool,
+    /// While they are muted in VRChat too.
+    pub captions_muted: bool,
 }
 
 /// The avatar's height, changed by saying "Bigger" or "Smaller" or with the window's buttons.
@@ -369,13 +375,17 @@ pub struct SpsSettings {
     pub rhythm: bool,
     /// The wearer has a cock: count when they finish with the avatar's plug, and how much.
     pub cock: bool,
+    /// Each finish is less than the one before, until they rested.
+    pub recover: bool,
+    /// Minutes from empty to full, 5–600.
+    pub recover_min: u16,
     /// The avatar's cum effect.
     pub effect: crate::engine::CumEffect,
 }
 
 impl Default for SpsSettings {
     fn default() -> Self {
-        Self { enabled: false, idle_min: 5, show: SpsShow::default(), chatbox: false, chat_text: "♡ {thrusts} thrusts in {time}".into(), partners: false, partner_s: 30, rhythm: false, cock: false, effect: Default::default() }
+        Self { enabled: false, idle_min: 5, show: SpsShow::default(), chatbox: false, chat_text: "♡ {thrusts} thrusts in {time}".into(), partners: false, partner_s: 30, rhythm: false, cock: false, recover: true, recover_min: 30, effect: Default::default() }
     }
 }
 

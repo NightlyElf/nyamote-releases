@@ -31,6 +31,9 @@ mod record;
 mod sps;
 mod vest;
 mod cum;
+mod caption;
+mod nearby;
+pub mod meet;
 mod vore;
 
 pub use record::{RecordPhase, RecordView};
@@ -82,6 +85,8 @@ pub enum Action {
     Speech { settings: Option<crate::speech::SpeechSettings>, near: bool },
     /// The voice control of the height: whom to listen to (`None`: off).
     SizeVoice(Option<crate::speech::size::Want>),
+    /// Live captions in this language, and whether the microphone is open; `None` is off.
+    Caption(Option<(crate::speech::Lang, bool)>),
     /// Write the file with the time viewers added.
     SaveLocks(Vec<crate::integrations::locks::Added>),
     /// Write the pregnancy file.
@@ -116,6 +121,10 @@ pub enum UiEvent {
     Came,
     /// A viewer asks to be eaten, into this part.
     VoreAsk { name: String, part: &'static str },
+    /// Someone (or an avatar close by, without a name) wants to share a panel or partner up.
+    Meet { name: Option<String>, about: nyamote_protocol::bridge::LinkKind },
+    /// Open a panel that someone let the wearer on: the link part, and the pass for this browser.
+    OpenPanel { slug: String, pass: String },
     /// Only for XSOverlay: news of an integration the wearer wants there. `quiet`: without a sound.
     Vr { quiet: bool, title: String, body: String },
 }
@@ -300,8 +309,11 @@ pub struct Engine {
     found: body::Found,
     felt: vest::Felt,
     vore: vore::Vore,
+    nearby: nearby::Nearby,
+    meet: meet::Meet,
     cum: cum::Cum,
     size: height::Size,
+    caption: caption::Caption,
     status: Status,
 }
 
@@ -333,8 +345,11 @@ impl Engine {
             found: body::Found::default(),
             felt: vest::Felt::default(),
             vore: vore::Vore::default(),
+            nearby: Default::default(),
+            meet: Default::default(),
             cum: cum::Cum::default(),
             size: height::Size::default(),
+            caption: Default::default(),
             status: Status { sharing: true, safe_mode, ..Status::default() },
         }
     }
@@ -351,6 +366,8 @@ impl Engine {
         s.integrations.body = self.body_view();
         s.integrations.sps = self.sps.live.clone();
         s.integrations.vore = self.vore.live.clone();
+        s.integrations.nearby = self.nearby.live.clone();
+        s.integrations.meet = self.meet.live.clone();
         s.integrations.height = self.height_view();
         s.safety = (1..=self.safety_count())
             .map(|n| {
@@ -697,6 +714,7 @@ impl Engine {
         self.count_param(name, before, value, Instant::now());
         self.vore_param(name, before, value);
         self.cum_param(name, value);
+        self.near_param(name, before, value, &mut out);
         if !is_blocked(name, &self.extra_blocklist) && !self.suppressed.contains(name) {
             self.pending.insert(name.to_owned(), value);
         }
@@ -797,6 +815,10 @@ impl Engine {
             ServerMsg::Ping { n } => out.push(Action::Server(BridgeMsg::Pong { n })),
             ServerMsg::Looks { list } => self.status.looks = list,
             ServerMsg::Cycle { start, length, fertile } => self.on_cycle(start, length, fertile),
+            ServerMsg::LinkCode { kind, code } => self.on_link_code(kind, code),
+            ServerMsg::LinkAsk { id, kind, name } => self.on_link_ask(&mut out, id, kind, &name),
+            ServerMsg::LinkDone { kind, yes, name, panel, pass } => self.on_link_done(&mut out, kind, yes, &name, panel, pass),
+            ServerMsg::Partners { names } => self.meet.live.partners = names.iter().map(|n| crate::vore::clean_name(n)).filter(|n| !n.is_empty()).take(50).collect(),
         }
         out
     }

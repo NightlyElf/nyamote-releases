@@ -29,6 +29,7 @@ mod preg;
 mod pregmore;
 mod record;
 mod sps;
+mod vest;
 
 pub use record::{RecordPhase, RecordView};
 pub use counters::CounterLive;
@@ -69,6 +70,8 @@ pub enum Action {
     PressShockButton,
     /// A command for the Coyote e-stim box, already checked and capped.
     Estim(crate::integrations::coyote::EstimCmd),
+    /// Something for the haptic vest, already checked. The vest's own task keeps it under the wearer's max.
+    Vest(crate::integrations::vest::VestCmd),
     /// Change a lock's timer, already checked and capped.
     Lock(crate::integrations::locks::LockCmd),
     /// The speech test: its settings (`None`: off), and whether someone is in.
@@ -287,6 +290,7 @@ pub struct Engine {
     preg: preg::Preg,
     sps: sps::Sps,
     found: body::Found,
+    felt: vest::Felt,
     size: height::Size,
     status: Status,
 }
@@ -317,6 +321,7 @@ impl Engine {
             preg: preg::Preg::default(),
             sps: sps::Sps::default(),
             found: body::Found::default(),
+            felt: vest::Felt::default(),
             size: height::Size::default(),
             status: Status { sharing: true, safe_mode, ..Status::default() },
         }
@@ -767,6 +772,7 @@ impl Engine {
             ServerMsg::EstimStrength { channel, strength } => out.extend(self.on_estim_strength(channel, strength)),
             ServerMsg::EstimWave { channel, wave } => out.extend(self.on_estim_wave(channel, wave)),
             ServerMsg::EstimStop { channel } => out.extend(self.on_estim_stop(channel)),
+            ServerMsg::VestTouch { spots, level } => out.extend(self.on_vest_touch(spots, level)),
             ServerMsg::Notice { level, title, body } => self.notice(&mut out, level, title, body),
             ServerMsg::Ping { n } => out.push(Action::Server(BridgeMsg::Pong { n })),
             ServerMsg::Looks { list } => self.status.looks = list,

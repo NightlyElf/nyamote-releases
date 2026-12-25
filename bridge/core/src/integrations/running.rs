@@ -9,6 +9,7 @@ use super::coyote::EstimCmd;
 use super::locks::{self, LockCmd, LockService};
 use super::openshock::ShockCmd;
 use super::toys::ToyCmd;
+use super::vest::{self, VestCmd, VestKind, VestLink};
 use super::{apps, coyote, heart_rate, lovense, music, openshock, oyasumi, pishock, procs, pulsoid, toys, xsoverlay, Event, HrSource, IntegrationSettings, ToySource, XsOverlaySettings};
 use crate::engine::UiEvent;
 use crate::speech::size::{SizeListener, Want as SizeWant};
@@ -43,6 +44,7 @@ pub struct Running {
     intiface: Option<Feed<ToyCmd, String>>,
     lovense: Option<Feed<ToyCmd, String>>,
     coyote: Option<Feed<EstimCmd, ()>>,
+    vest: Option<Feed<VestCmd, (VestKind, String)>>,
     chaster: Option<Feed<LockCmd, String>>,
     emlalock: Option<Feed<LockCmd, (String, String)>>,
     xs: Option<xsoverlay::Notifier>,
@@ -72,7 +74,7 @@ impl Running {
                 }
             }
         });
-        Self { speech_dir, speech: None, speech_near: false, size: None, langs: Vec::new(), size_missing: Vec::new(), speech_tx, download: None, events, apps: None, sleep: None, music: None, heart: None, shock: None, pishock: None, intiface: None, lovense: None, coyote: None, chaster: None, emlalock: None, xs: None, xs_settings: XsOverlaySettings::default() }
+        Self { speech_dir, speech: None, speech_near: false, size: None, langs: Vec::new(), size_missing: Vec::new(), speech_tx, download: None, events, apps: None, sleep: None, music: None, heart: None, shock: None, pishock: None, intiface: None, lovense: None, coyote: None, vest: None, chaster: None, emlalock: None, xs: None, xs_settings: XsOverlaySettings::default() }
     }
 
     /// Start what was turned on, stop what was turned off, restart what changed.
@@ -205,6 +207,20 @@ impl Running {
         if let Some(f) = &self.coyote {
             let _ = f.tx.send(EstimCmd::Limits(s.adult.coyote.max));
         }
+
+        let v = &s.vest;
+        let want = v.enabled.then(|| (v.kind, if v.kind == VestKind::Owo { v.owo_address.trim().to_owned() } else { String::new() }));
+        if self.vest.as_ref().map(|f| &f.key) != want.as_ref() {
+            if self.vest.take().is_some() {
+                let _ = self.events.send(Event::Vest(VestLink::NoApp));
+            }
+            self.vest = want.map(|key| {
+                let (tx, rx) = mpsc::unbounded_channel();
+                tokio::spawn(vest::run(key.0, key.1.clone(), rx, self.events.clone()));
+                Feed { key, tx }
+            });
+        }
+        self.vest(VestCmd::Max(v.max_level));
 
         let langs: Vec<Lang> = if s.speech.enabled { [Some(s.speech.lang), s.speech.second()].into_iter().flatten().collect() } else { Vec::new() };
         if self.langs != langs {
@@ -369,6 +385,12 @@ impl Running {
 
     pub fn estim(&self, cmd: EstimCmd) {
         if let Some(f) = &self.coyote {
+            let _ = f.tx.send(cmd);
+        }
+    }
+
+    pub fn vest(&self, cmd: VestCmd) {
+        if let Some(f) = &self.vest {
             let _ = f.tx.send(cmd);
         }
     }

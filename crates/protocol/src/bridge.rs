@@ -131,6 +131,9 @@ pub struct IntegrationState {
     /// A connected e-stim box (DG-LAB Coyote) the wearer lets viewers drive. Older bridges leave it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estim: Option<Estim>,
+    /// A haptic vest viewers may touch. Older bridges leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vest: Option<Vest>,
     /// Counters running on the bridge (the wearer switched them on). Older bridges leave it out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub counters: Vec<CounterKind>,
@@ -240,6 +243,18 @@ pub struct TimeLock {
 pub const MIN_LOCK_S: u32 = 60;
 /// The most one press can add or take off (a day), whatever the wearer set.
 pub const MAX_LOCK_S: u32 = 86_400;
+
+/// Spots on a vest: 0–19 the front, 20–39 the back, each four across and five down, seen from outside.
+pub const VEST_SPOTS: usize = 40;
+/// Most spots in one touch.
+pub const MAX_VEST_TOUCH: usize = 8;
+
+/// A haptic vest the wearer has on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Vest {
+    /// "bHaptics vest" or "OWO vest".
+    pub name: String,
+}
 
 /// One time slice of an e-stim waveform lasts this long.
 pub const ESTIM_STEP_MS: u16 = 25;
@@ -533,6 +548,9 @@ pub enum ServerMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         channel: Option<u8>,
     },
+    /// A viewer touches the vest: up to 8 of its 40 spots, at 1–100 % of the wearer's max. It lasts a quarter
+    /// of a second and is sent again while they keep touching. Older bridges ignore it.
+    VestTouch { spots: Vec<u8>, level: u8 },
     /// Add time to a lock, or below zero take some off. Only sent for locks the bridge listed.
     LockTime { lock: String, seconds: i32 },
     /// A viewer joins in with the pregnancy. `who` is the same for one person on all visits, made up by the

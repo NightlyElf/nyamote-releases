@@ -12,7 +12,7 @@ const pregBook = (() => {
   const MOODS = { usual: '', quiet: 'It\'s quiet in there', busy: 'A busy spell', awake: 'Wide awake' };
   const HOUR = 3600e3;
 
-  let view = 'now', book = null, rev = null, busy = false, drawn = '', month = null, day = null, card = null;
+  let view = 'now', book = null, rev = null, busy = false, drawn = '', month = null, day = null, card = null, lists = 0;
 
   /** Someone's name, or not, while the wearer streams. */
   const streaming = () => !!status?.integrations?.streaming;
@@ -50,10 +50,11 @@ const pregBook = (() => {
       rows.push(el('div', { class: 'row flat' }, select, use, !name && button('I don\'t know', forget)));
     }
     if (!name) {
-      const text = el('input', { type: 'text', maxlength: '32', spellcheck: 'false', placeholder: people.length ? 'Someone else' : 'Name', 'aria-label': 'Name of the other parent',
+      const before = (book.persons ?? []).map((p) => p.name).filter((n) => !people.includes(n)), list = `names-${++lists}`;
+      const text = el('input', { type: 'text', list, maxlength: '32', spellcheck: 'false', placeholder: people.length ? 'Someone else' : 'Name', 'aria-label': 'Name of the other parent',
         onkeydown: (e) => { if (e.key === 'Enter') save(); } });
       const save = () => text.value.trim() && send(text.value.trim());
-      rows.push(el('div', { class: 'row flat' }, text, button('Save', save)));
+      rows.push(el('div', { class: 'row flat' }, text, el('datalist', { id: list }, ...before.map((n) => el('option', { value: n }))), button('Save', save)));
     }
     return rows;
   }
@@ -284,22 +285,25 @@ const pregBook = (() => {
 
   // --- others -----------------------------------------------------------------
   function others() {
-    const on = !!integ?.adult.pregnancy.plan?.sire, now = Date.now();
+    const plan = integ?.adult.pregnancy.plan, on = !!plan?.sire, now = Date.now();
     const head = ['Carrying yours', on && button('I finished inside someone', async () => {
-      if (await ask('Nyamote rolls the dice and tells you when the wait is over.', { title: 'Did you finish inside someone?', ok: 'Yes' })) preg({ do: 'sired' });
+      if (await ask(`There is a ${plan.sire_chance} % chance that it takes. You find out when the wait is over.`, { title: 'Did you finish inside someone?', ok: 'Yes' })) preg({ do: 'sired' });
     })];
     const intro = el('p', { class: 'hint' }, on ? 'When your plug finishes in someone, they can get pregnant from you. Only you see it.'
       : 'Turn on "I can get others pregnant" in the Pregnancy settings to use this.');
     return [section(head, intro, ...(book.others.length ? book.others.map((o) => {
       const wait = !o.known, left = (ms) => pregPage.long(ms / 1000);
       const kids = o.babies ? count(o.babies, 'baby', 'babies') : 'how many is a surprise until week 12';
+      if (o.missed) return el('div', { class: 'other' }, el('div', { class: 'row flat' }, el('span', {}, el('b', {}, 'It didn\'t take'),
+        el('span', { class: 'hint' }, `${date(o.id)}, ${count(o.times, 'time', 'times')}. Nobody got pregnant.${on ? ` Your chance is set to ${plan.sire_chance} % each time.` : ''}`)),
+      el('span', { class: 'acts' }, button('Close', () => preg({ do: 'other_drop', id: o.id })))));
       return el('div', { class: 'other' },
         el('div', { class: 'row flat' }, el('span', {}, el('b', {}, wait ? 'Will it take?' : o.name ? who(o.name) : 'Someone'),
           el('span', { class: 'hint' }, wait ? `${date(o.id)}, ${count(o.times, 'time', 'times')}. The answer is ${o.until > now ? `in ${left(o.until - now)}` : 'coming'}.`
             : o.born ? `Born ${date(o.born)}: ${kids}` : `Week ${weekOf(o.week10)}, ${kids}. Due in ${left(o.due - now)} (${date(o.due)})`)),
         el('span', { class: 'acts' }, wait && button('Find out now', () => preg({ do: 'other_find_out', id: o.id })),
           button('Delete', async () => { if (await ask('It is deleted from this PC.', { title: 'Delete this one?', ok: 'Delete', danger: true })) preg({ do: 'other_drop', id: o.id }); }, 'small danger'))),
-        !wait && el('div', { class: 'who' }, ...picker({ name: o.name, people: o.people, guessed: o.guessed }, (name) => preg({ do: 'other_name', id: o.id, name }), () => preg({ do: 'forget', id: o.id }))));
+        el('div', { class: 'who' }, ...picker({ name: o.name, people: o.people, guessed: o.guessed }, (name) => preg({ do: 'other_name', id: o.id, name }), () => preg({ do: 'forget', id: o.id }))));
     }) : [nothing('Nobody yet.')]))];
   }
 
@@ -352,7 +356,8 @@ const pregBook = (() => {
   const awards = () => {
     const got = book.awards.filter((a) => a.at).length;
     return [section(['Achievements', el('span', { class: 'hint' }, `${got} of ${book.awards.length}`)], el('div', { class: 'awards' }, ...[...book.awards].sort((a, b) => !!b.at - !!a.at).map((a) =>
-      el('div', { class: a.at ? 'got' : '' }, el('b', {}, a.name), el('span', { class: 'hint' }, a.how), el('span', { class: 'hint' }, a.at ? date(a.at) : 'Not yet')))))];
+      el('div', { class: a.at ? 'got' : '' }, el('img', { src: `awards/${a.id}.webp`, width: '64', height: '64', alt: '', loading: 'lazy' }),
+        el('div', {}, el('b', {}, a.name), el('span', { class: 'hint' }, a.how), el('span', { class: 'hint' }, a.at ? date(a.at) : 'Not yet'))))))];
   };
 
   /** A picture to share. It never has a name on it. */

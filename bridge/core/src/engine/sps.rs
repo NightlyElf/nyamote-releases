@@ -181,8 +181,10 @@ impl Engine {
             Some(a) => zones.iter_mut().map(|z| z.read(|n| a.values.get(n).map(|v| v.as_f32()))).collect(),
             None => Vec::new(),
         };
-        self.count_depth(depths.iter().flatten().copied().fold(0.0, f32::max), Instant::now());
+        let deepest = depths.iter().flatten().copied().fold(0.0, f32::max);
+        self.count_depth(deepest, Instant::now());
         self.preg_watch(&mut out, &zones, &depths, now);
+        self.vest_tick(&mut out, deepest);
         self.speech_watch(&mut out, &zones, &depths, now);
         self.size_watch(&mut out);
         self.count_news(&mut out);

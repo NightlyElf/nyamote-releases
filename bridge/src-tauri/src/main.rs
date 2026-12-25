@@ -484,6 +484,11 @@ fn reset_counter(state: State<'_, App>, kind: nyamote_bridge::CounterKind) {
     state.bridge.send(Command::ResetCounter(kind));
 }
 
+#[tauri::command]
+fn vest_test(state: State<'_, App>) {
+    state.bridge.send(Command::VestTest);
+}
+
 /// The SPS stats for the Stats page. Nothing is asked of the server.
 #[tauri::command]
 async fn sps_stats(state: State<'_, App>) -> CmdResult<nyamote_bridge::spstats::View> {
@@ -718,6 +723,7 @@ fn main() {
             record_stop,
             record_discard,
             reset_counter,
+            vest_test,
             preg_book,
             preg_check,
             save_card,

@@ -119,6 +119,8 @@ pub enum Command {
     RecordDiscard,
     /// Set a counter back to zero, here and on the server.
     ResetCounter(nyamote_protocol::prefabs::CounterKind),
+    /// The wearer tries the vest.
+    VestTest,
     /// Everything the Stats page shows.
     SpsView(oneshot::Sender<crate::spstats::View>),
     /// Throw the SPS stats away.
@@ -513,6 +515,7 @@ impl Runtime {
                 }
                 Action::PressShockButton => self.press_shock_button(),
                 Action::Estim(cmd) => self.running.estim(cmd),
+                Action::Vest(cmd) => self.running.vest(cmd),
                 Action::Lock(cmd) => self.running.lock(cmd),
                 Action::Speech { settings, near } => self.running.speech(settings, near),
                 Action::SizeVoice(want) => self.running.size(want),
@@ -575,6 +578,7 @@ impl Runtime {
             Command::RecordStop => self.engine.stop_recording(unix_ms()),
             Command::RecordDiscard => self.engine.discard_recording(),
             Command::ResetCounter(kind) => self.engine.reset_counter(kind),
+            Command::VestTest => self.engine.vest_test(),
             Command::SpsView(tx) => {
                 let _ = tx.send(self.engine.sps_view(unix_ms() as i64));
                 Vec::new()

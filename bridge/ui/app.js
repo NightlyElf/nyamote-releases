@@ -699,6 +699,7 @@ const XS_TOPICS = [
   { id: 'shocks', name: 'Shocks', hint: 'What a viewer sent to your shocker', when: (i) => i.adult.openshock.enabled || i.adult.pishock.enabled || i.adult.shock_button.enabled },
   { id: 'toys', name: 'Toys', hint: 'Connected, disconnected, viewers start using them', when: (i) => i.adult.toys.enabled || i.adult.lovense.enabled },
   { id: 'estim', name: 'E-stim', hint: 'Connected, disconnected, low battery, viewers start using it', when: (i) => i.adult.coyote.enabled },
+  { id: 'vest', name: 'Haptic vest', hint: 'Connected, disconnected, viewers start touching it', when: (i) => i.vest.enabled },
   { id: 'locks', name: 'Locks', hint: 'Viewers changed the time on your lock', when: (i) => i.adult.chaster.enabled || i.adult.emlalock.enabled },
   { id: 'heart_rate', name: 'Heart rate', hint: 'Monitor connected or lost', when: (i) => i.heart_rate.enabled },
   { id: 'music', name: 'Music', hint: 'Every new song', quiet: true, when: (i) => i.music.enabled },
@@ -706,6 +707,34 @@ const XS_TOPICS = [
   { id: 'leash', name: 'Leash', hint: 'Someone pulls your leash', quiet: true, when: (i) => i.leash.enabled },
   { id: 'counters', name: 'Counters', hint: 'Headpats, boops and thrusts at 10, 25, 50, 100 and every 100', when: (i) => i.counters.headpat.enabled || i.counters.boop.enabled || i.adult.thrust.enabled },
 ];
+
+/** What is missing before the vest works. */
+function vestText(v, live) {
+  if (live.vest === 'ready') return 'Connected';
+  if (v.kind === 'owo') return 'Looking for the OWO app';
+  return live.vest === 'no_vest' ? 'No vest in bHaptics Player' : 'bHaptics Player is not running';
+}
+
+function vestCards(i, live) {
+  const v = i.vest, set = (key) => (n, x) => { n.vest[key] = x; };
+  const main = card(
+    toggle('Haptic vest', 'Viewers can touch it on panels with the Haptic vest switch on.', v.enabled, set('enabled')),
+    v.enabled && selectRow('Vest', v.kind, [['bhaptics', 'bHaptics (TactSuit)'], ['owo', 'OWO Skin']], set('kind')),
+    v.enabled && v.kind === 'owo' && textRow('Address', v.owo_address, set('owo_address'), { placeholder: 'Found by itself' }),
+    v.enabled && numberRow('Max strength', v.max_level, 0, 100, set('max_level'), '%'),
+    v.enabled && v.kind === 'owo' && el('p', { class: 'hint warn foot-note' }, 'This vest uses electric pulses. Calibrate it in the OWO app first, and start with a low max.'),
+    v.enabled && liveRow('Status', 'live-vest'),
+    v.enabled && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'A short touch on your chest'),
+      el('button', { class: 'small', ...(live.vest === 'ready' ? {} : { disabled: '' }), onclick: () => invoke('vest_test').catch(showIntegError) }, 'Try it')));
+  if (!v.enabled) return [main];
+  const needs = (on, what) => on ? '' : ` Needs ${what}.`;
+  return [main, card(el('div', { class: 'row head' }, 'Also feel'),
+    toggle('Kicks and contractions', `In your belly.${needs(i.adult.pregnancy.enabled, 'Pregnancy')}`, v.kicks, set('kicks')),
+    toggle('My heartbeat', `On your chest.${needs(i.heart_rate.enabled, 'Heart Rate')}`, v.heart, set('heart')),
+    toggle('Headpats and boops', `On your shoulders and chest.${needs(i.counters.headpat.enabled || i.counters.boop.enabled, 'a headpat or boop counter')}`, v.touches, set('touches')),
+    toggle('SPS depth', `Low in your belly.${needs(i.adult.sps.enabled || i.adult.thrust.enabled, 'SPS stats')}`, v.deep, set('deep')),
+    v.kind === 'bhaptics' && el('p', { class: 'hint foot-note' }, 'Touches from other players on avatars with bHaptics already come from bHaptics Player.'))];
+}
 
 const INTEGS = [
   { id: 'music', name: 'Media Detection', group: 'info',
@@ -811,6 +840,10 @@ const INTEGS = [
     state: (i, live) => counterState(i.counters.boop, live, 'boop'),
     cards: (i) => [counterCard('boop', 'Boop counter', 'Counts boops from a boop sensor on your avatar.',
       i.counters.boop, (n) => n.counters.boop)] },
+  { id: 'vest', name: 'Haptic vest', group: 'avatar',
+    on: (i) => i.vest.enabled,
+    state: (i, live) => !i.vest.enabled ? ['off', 'Off'] : live.vest === 'ready' ? ['ok', 'Connected'] : ['warn', vestText(i.vest, live)],
+    cards: vestCards },
 
   // NSFW
   { id: 'openshock', name: 'OpenShock', adult: true,
@@ -1042,7 +1075,7 @@ function lockCards(service, i, live) {
 
 /** What the settings pane is built from besides the settings. */
 function integShape(live) {
-  return JSON.stringify([live.shockers_found ?? [], (live.toys ?? []).map((t) => t.id), live.locks ?? [], integSel === 'pregnancy' && [pregShape(live), speechShape(live)],
+  return JSON.stringify([live.vest, live.shockers_found ?? [], (live.toys ?? []).map((t) => t.id), live.locks ?? [], integSel === 'pregnancy' && [pregShape(live), speechShape(live)],
     integSel === 'speech' && speechShape(live), integSel === 'height' && status?.experiment, integSel === 'sps' && [status?.experiment, status?.avatar_id, live.body?.suggest, live.body?.balls?.[0]]]);
 }
 
@@ -1816,6 +1849,7 @@ function renderLive() {
   set('live-shot', shotText(live.sps ?? {}));
   set('live-leash', live.apps?.oscleash ? 'OSCLeash app is running, it walks you' : live.leashed ? 'Pulling' : 'Slack');
   set('live-shock-button', live.apps?.shock_button ? 'Running' : 'Not running');
+  if (integ) set('live-vest', vestText(integ.vest, live));
   const e = live.estim;
   set('live-coyote', e ? `Connected, A ${e.strength[0] ?? 0} · B ${e.strength[1] ?? 0}${e.battery != null ? `, battery ${e.battery}%` : ''}` : 'Looking for the box (turn it on)');
   for (const c of live.counters ?? []) {

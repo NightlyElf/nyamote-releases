@@ -207,6 +207,8 @@ impl Engine {
         }
         let before = c.session[idx(kind)];
         c.session[idx(kind)] += n;
+        self.vest_count(kind);
+        let c = &mut self.counters;
         if milestone(before, c.session[idx(kind)]) {
             c.reached = Some(kind);
         }

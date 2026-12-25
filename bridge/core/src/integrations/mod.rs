@@ -26,6 +26,7 @@ pub mod pulsoid;
 pub mod running;
 pub mod steamvr;
 pub mod toys;
+pub mod vest;
 pub mod xsoverlay;
 
 /// Everything the wearer can switch on. Stored in `bridge.json` as `integrations`.
@@ -42,6 +43,7 @@ pub struct IntegrationSettings {
     pub chatbox: ChatboxSettings,
     pub xsoverlay: XsOverlaySettings,
     pub counters: CounterSettings,
+    pub vest: VestSettings,
     pub adult: AdultSettings,
     pub stream: StreamMode,
 }
@@ -293,6 +295,32 @@ pub struct XsOverlaySettings {
 impl XsOverlaySettings {
     pub fn shows(&self, t: xsoverlay::Topic) -> bool {
         self.topics.get(&t).copied().unwrap_or_else(|| t.usual())
+    }
+}
+
+/// A haptic vest: viewers may touch it, and the wearer picks what else they feel on it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VestSettings {
+    pub enabled: bool,
+    pub kind: vest::VestKind,
+    /// Where the OWO app is; empty looks for it on the network.
+    pub owo_address: String,
+    /// Nothing is ever felt stronger than this, 0–100.
+    pub max_level: u8,
+    /// The baby's kicks and contractions, in the belly.
+    pub kicks: bool,
+    /// The wearer's own heartbeat, from the heart rate monitor.
+    pub heart: bool,
+    /// Headpats and boops the counters see.
+    pub touches: bool,
+    /// How deep SPS says something is.
+    pub deep: bool,
+}
+
+impl Default for VestSettings {
+    fn default() -> Self {
+        Self { enabled: false, kind: Default::default(), owo_address: String::new(), max_level: 40, kicks: true, heart: false, touches: false, deep: false }
     }
 }
 
@@ -723,6 +751,8 @@ pub enum Event {
     ShockersFound(Vec<(String, String)>),
     /// The e-stim box now; `None` when it is not connected.
     Estim(Option<nyamote_protocol::bridge::EstimLive>),
+    /// The vest and its app, when that changes.
+    Vest(vest::VestLink),
     /// The active locks on one service now.
     Locks { service: locks::LockService, locks: Vec<locks::LockFound> },
     /// The service did not take a change of the timer.

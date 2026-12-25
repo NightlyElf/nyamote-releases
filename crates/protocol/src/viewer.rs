@@ -61,6 +61,9 @@ pub enum ViewerMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         channel: Option<u8>,
     },
+    /// Touch the wearer's vest: up to 8 of its 40 spots (0–19 front, 20–39 back), at 1–100 % of the
+    /// wearer's max. It fades by itself; send it again to keep touching. Needs the panel's Vest widget.
+    VestTouch { spots: Vec<u8>, level: u8 },
     /// Add time to one of the wearer's locks, or below zero take some off. The server keeps it inside
     /// the wearer's limits. Needs the panel's Locks widget.
     LockTime { lock: String, seconds: i32 },
@@ -179,6 +182,9 @@ pub struct PanelView {
     /// An e-stim box viewers may drive (18+ panels only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estim: Option<crate::bridge::Estim>,
+    /// A haptic vest viewers may touch (panels with the Vest widget).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vest: Option<crate::bridge::Vest>,
     /// Timed locks viewers may see (panels with the Locks widget).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub locks: Vec<crate::bridge::TimeLock>,
@@ -438,6 +444,7 @@ mod tests {
             toys: vec![],
             shock_button: false,
             estim: None,
+            vest: None,
             locks: vec![],
             pregnancy: false,
             preg_stages: true,

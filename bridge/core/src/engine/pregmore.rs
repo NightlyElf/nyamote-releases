@@ -86,13 +86,15 @@ pub struct NowBook {
     pub guesses: Vec<Guess>,
 }
 
-/// Someone else with the wearer's baby. Before the wait is over, only that there is a wait.
+/// Someone else with the wearer's baby. Before the wait is over, only that there is a wait and who it was with.
 #[derive(Debug, Clone, PartialEq, Default, Serialize)]
 pub struct OtherView {
     pub id: i64,
     pub until: i64,
     pub times: u8,
     pub known: bool,
+    /// It didn't take.
+    pub missed: bool,
     pub babies: u8,
     pub week10: u16,
     pub due: i64,
@@ -513,6 +515,7 @@ impl Engine {
 
     /// The same movement in the SteamVR controllers and in OscGoesBrrr.
     pub(super) fn preg_feel_more(&mut self, out: &mut Vec<Action>, raw: f64) {
+        self.felt.kick = raw;
         let now = self.preg.now;
         let share = |p: u8| (raw * f64::from(p.min(100)) / 100.0 * 100.0).round() / 100.0;
         let (vr, ogb) = (share(self.plan().feel_vr), share(self.plan().feel_ogb));
@@ -613,9 +616,11 @@ impl Engine {
                     book.orphan(*born, true);
                 }
                 PregCmd::OtherName { id, name } => {
-                    if let Some(o) = book.others.iter_mut().find(|o| o.at == *id && o.known) {
+                    if let Some(o) = book.others.iter_mut().find(|o| o.at == *id && !o.missed()) {
                         o.name = clean(name);
                         o.guessed = false;
+                        // Not guessed or asked again.
+                        o.asked = true;
                         if o.name.is_some() {
                             o.people.clear();
                         }
@@ -697,19 +702,25 @@ impl Engine {
                 .iter()
                 .rev()
                 .map(|o| {
-                    let wait = OtherView { id: o.at, until: o.until, times: o.times, ..OtherView::default() };
-                    if !o.known {
+                    let wait = OtherView {
+                        id: o.at,
+                        until: o.until,
+                        times: o.times,
+                        known: o.known,
+                        missed: o.missed(),
+                        name: o.name.clone(),
+                        guessed: o.guessed,
+                        people: o.people.clone(),
+                        ..OtherView::default()
+                    };
+                    if !o.known || o.missed() {
                         return wait;
                     }
                     OtherView {
-                        known: true,
                         babies: if o.born.is_some() || o.week(now) >= super::preg::COUNT_FROM { o.babies } else { 0 },
                         week10: (o.week(now) * 10.0) as u16,
                         due: o.at + o.length,
                         born: o.born,
-                        name: o.name.clone(),
-                        guessed: o.guessed,
-                        people: o.people.clone(),
                         ..wait
                     }
                 })

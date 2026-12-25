@@ -2046,7 +2046,8 @@ mod tests {
         r.e.on_param("OGB/Pen/Dick/PenOthers", Value::Float(0.0));
         r.run(3);
         let o = r.e.preg_book().others[0].clone();
-        assert!(!o.known && o.people.is_empty() && o.babies == 0 && o.name.is_none(), "still a secret");
+        assert!(!o.known && !o.missed && o.babies == 0, "whether it took is still a secret");
+        assert_eq!((o.name.as_deref(), o.guessed), (Some("Luna"), true), "who it was is not");
         assert_eq!(r.e.preg_view().others, 0);
         r.run(70);
         let o = r.e.preg_book().others[0].clone();
@@ -2059,6 +2060,18 @@ mod tests {
         assert!(r.e.preg_book().others.is_empty());
         r.e.preg_command(PregCmd::Sired);
         assert_eq!(r.e.preg_book().others.len(), 1, "or they say so themself");
+
+        // Finding out about one that didn't take: it says so, until the wearer closes it.
+        r.e.preg.book.others.clear();
+        change(&mut r, |p| p.sire_chance = 0);
+        r.e.preg_command(PregCmd::Sired);
+        let id = r.e.preg_book().others[0].id;
+        r.e.preg_command(PregCmd::OtherFindOut { id });
+        let o = r.e.preg_book().others[0].clone();
+        assert!(o.known && o.missed && o.babies == 0 && o.name.is_none() && o.people.is_empty(), "{o:?}");
+        assert_eq!(r.e.preg_view().others, 0);
+        r.e.preg_command(PregCmd::OtherDrop { id });
+        assert!(r.e.preg_book().others.is_empty());
     }
 
     #[test]

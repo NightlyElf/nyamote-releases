@@ -359,7 +359,7 @@ impl Book {
                 });
             }
         }
-        for o in self.others.iter().filter(|o| o.known) {
+        for o in self.others.iter().filter(|o| o.known && !o.missed()) {
             add(&o.name, o.guessed, o.at, &|v| {
                 let babies = if o.born.is_some() { o.babies } else { 0 };
                 v.history.push(Shared { at: o.born.unwrap_or(o.at), mine: false, born: o.born.is_some(), babies, eggs: false });

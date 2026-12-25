@@ -21,6 +21,7 @@ pub enum Topic {
     Shocks,
     Toys,
     Estim,
+    Vest,
     Locks,
     HeartRate,
     Music,

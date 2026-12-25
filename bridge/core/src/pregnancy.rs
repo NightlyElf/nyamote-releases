@@ -39,6 +39,8 @@ const OVERDUE_WEEKS: f64 = 6.0;
 const MAX_PAST: usize = 50;
 /// Others the wearer got pregnant, kept at most.
 const MAX_OTHERS: usize = 60;
+/// How long one that didn't take stays listed.
+const SHOW_MISS: i64 = 24 * 3_600_000;
 /// People saved with one try. No instance holds more.
 const MAX_PEOPLE: usize = 100;
 /// Tries kept in one wait.
@@ -446,6 +448,11 @@ impl Other {
         self.known && self.babies > 0 && self.born.is_none()
     }
 
+    /// The wait is over and it didn't take.
+    pub fn missed(&self) -> bool {
+        self.known && self.babies == 0
+    }
+
     pub fn week(&self, now: i64) -> f64 {
         ((self.born.unwrap_or(now) - self.at) as f64 / self.length.max(1) as f64 * WEEKS).max(0.0)
     }
@@ -551,7 +558,7 @@ impl Book {
             return Some(one.clone());
         }
         let before = |n: &String| {
-            self.slots.values().any(|s| s.past.iter().any(|p| !p.guessed && p.partner.as_ref() == Some(n))) || self.others.iter().any(|o| !o.guessed && o.name.as_ref() == Some(n))
+            self.slots.values().any(|s| s.past.iter().any(|p| !p.guessed && p.partner.as_ref() == Some(n))) || self.others.iter().any(|o| o.known && !o.guessed && o.name.as_ref() == Some(n))
         };
         let mut known = people.iter().filter(|n| before(n));
         known.next().filter(|_| known.next().is_none()).cloned()
@@ -560,19 +567,31 @@ impl Book {
     /// The wearer finished in someone else.
     pub fn sire(&mut self, plan: &Plan, own: Option<Species>, people: Vec<String>, now: i64, rng: &mut impl Rng) {
         let hit = rng.gen_range(0..100) < plan.sire_chance.min(100);
+        let guess = self.guess(&people);
         // The same company again while the wait goes on: most likely the same one.
-        let same = |o: &&mut Other| !o.known && (o.people == people || o.people.iter().any(|p| people.contains(p)));
+        let same = |o: &&mut Other| {
+            !o.known
+                && match &o.name {
+                    Some(n) if !o.guessed => people.contains(n),
+                    _ => o.people == people || o.people.iter().any(|p| people.contains(p)),
+                }
+        };
         if let Some(o) = self.others.iter_mut().rev().find(same) {
             o.times = o.times.saturating_add(1);
             if hit && o.babies == 0 {
                 o.babies = Slot::roll_babies(&Plan::default(), rng);
-                o.people = people;
+                // Once the wearer said who it is or isn't, nothing is guessed over it.
+                if !o.asked {
+                    o.people = people;
+                    o.guessed = guess.is_some();
+                    o.name = guess;
+                }
             }
             return;
         }
         if self.others.len() >= MAX_OTHERS {
             // Room for a new one: the oldest that is over.
-            match self.others.iter().position(|o| o.born.is_some()) {
+            match self.others.iter().position(|o| o.born.is_some() || o.missed()) {
                 Some(i) => _ = self.others.remove(i),
                 None => return,
             }
@@ -582,15 +601,19 @@ impl Book {
         while self.others.iter().any(|o| o.at == at) {
             at += 1;
         }
-        self.others.push(Other { at, until: now + plan.wait_ms(), length: plan.length_ms(), babies, times: 1, known: false, people, name: None, guessed: false, asked: false, born: None, own, raised: false });
+        self.others.push(Other { at, until: now + plan.wait_ms(), length: plan.length_ms(), babies, times: 1, known: false, people, guessed: guess.is_some(), name: guess, asked: false, born: None, own, raised: false });
     }
 
-    /// Waits that are over, and births.
+    /// Waits that are over, and births. One that didn't take stays a day without its names, so the wearer sees it.
     pub fn step_others(&mut self, now: i64) -> Vec<Happened> {
         let mut out = Vec::new();
         self.others.retain_mut(|o| {
             if !o.known && o.until <= now {
                 o.known = true;
+                if o.missed() {
+                    o.people.clear();
+                    (o.name, o.guessed) = (None, false);
+                }
                 out.push(if o.babies > 0 { Happened::TheyConceived } else { Happened::TheyDidNot });
             }
             if o.pregnant() && now >= o.at + o.length {
@@ -600,7 +623,7 @@ impl Book {
                 }
                 out.push(Happened::TheyHad { babies: o.babies });
             }
-            !o.known || o.babies > 0
+            !o.missed() || now < o.until + SHOW_MISS
         });
         out
     }
@@ -1293,9 +1316,27 @@ mod tests {
         b.sire(&sure, None, who("Luna"), MIN, &mut r);
         b.sire(&Plan { sire_chance: 0, ..plan() }, None, who("Mo"), MIN, &mut r);
         assert_eq!(b.others.iter().map(|o| o.times).collect::<Vec<_>>(), [2, 1]);
+        assert_eq!((b.others[1].name.as_deref(), b.others[1].guessed), (Some("Mo"), true), "suggested during the wait");
         assert!(b.step_others(HOUR).is_empty() && !b.others[0].pregnant());
         assert_eq!(b.step_others(3 * HOUR), [Happened::TheyConceived, Happened::TheyDidNot]);
-        assert_eq!(b.others.len(), 1, "the one that didn't take is gone");
+        assert!(b.others[1].missed() && !serde_json::to_string(&b.others).unwrap().contains("Mo"), "listed, but without its names");
+        assert!(b.people().is_empty());
+        assert!(b.step_others(4 * HOUR).is_empty() && b.others.len() == 2, "told once");
+        let mut later = b.clone();
+        later.step_others(30 * HOUR);
+        assert_eq!(later.others.len(), 1, "gone after a day");
+        // Who the wearer picked during a wait stays, and the same one again counts there.
+        let mut c = Book::default();
+        c.sire(&Plan { sire_chance: 0, ..plan() }, None, vec!["Luna".into(), "Mo".into()], 0, &mut r);
+        assert_eq!(c.others[0].name, None);
+        (c.others[0].name, c.others[0].asked) = (Some("Mo".into()), true);
+        c.others[0].people.clear();
+        c.sire(&sure, None, vec!["Ash".into(), "Mo".into()], MIN, &mut r);
+        assert_eq!((c.others.len(), c.others[0].times, c.others[0].name.as_deref()), (1, 2, Some("Mo")));
+        assert!(c.others[0].people.is_empty());
+        c.sire(&sure, None, who("Ash"), MIN, &mut r);
+        assert_eq!(c.others.len(), 2);
+        b.others.truncate(1);
         assert_eq!(b.others[0].week(20 * HOUR), 20.0);
         (b.others[0].name, b.others[0].guessed) = (Some("Luna".into()), true);
         assert_eq!(b.guess(&who("Luna")).as_deref(), Some("Luna"));

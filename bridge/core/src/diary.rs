@@ -374,6 +374,14 @@ mod tests {
     }
 
     #[test]
+    fn every_achievement_has_a_picture() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui/awards");
+        for (id, ..) in AWARDS {
+            assert!(dir.join(format!("{id}.webp")).is_file(), "{id}");
+        }
+    }
+
+    #[test]
     fn notes_have_their_own_time_and_the_wearers_stay_longest() {
         let mut d = Diary::default();
         d.write(NoteKind::Mine, "  hi\u{7} there\nyou ", 3.25, 10);

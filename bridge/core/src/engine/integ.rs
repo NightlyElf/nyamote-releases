@@ -41,6 +41,7 @@ pub struct LiveIntegrations {
     pub height: super::HeightLive,
     /// The Coyote e-stim box, while connected.
     pub estim: Option<EstimLive>,
+    pub vest: crate::integrations::vest::VestLink,
     /// Switched-on counters (headpats, boops, thrusts).
     pub counters: Vec<super::CounterLive>,
     /// Active locks at Chaster and Emlalock.
@@ -112,6 +113,9 @@ impl Engine {
                 self.server(&mut out, BridgeMsg::EstimStatus { status: None });
             }
         }
+        if !s.vest.enabled {
+            self.status.integrations.vest = Default::default();
+        }
         // The server keeps the last value it heard, so a card that turns off is cleared there too.
         let (hr_off, music_off) = (!s.heart_rate.enabled, !s.music.enabled);
         if hr_off && self.status.integrations.heart_rate.take().is_some() {
@@ -148,6 +152,7 @@ impl Engine {
             asleep: (s.sleep.enabled && s.sleep.show_on_panel && self.status.integrations.oyasumi)
                 .then_some(self.status.integrations.asleep),
             estim: self.estim_listed(),
+            vest: self.vest_listed(),
             counters: self.counters_listed(),
             locks: self.locks_listed(),
             sps: s.adult.sps.enabled && s.adult.sps.show.any(),
@@ -278,6 +283,7 @@ impl Engine {
                     self.push_integrations(&mut out);
                 }
             }
+            Event::Vest(link) => self.vest_link(&mut out, link),
             Event::Estim(status) => {
                 if !self.integ.settings.coyote_on() || self.status.integrations.estim == status {
                     return out;
@@ -563,6 +569,7 @@ impl Engine {
         if std::mem::take(&mut self.integ.estim_active) && self.integ.settings.coyote_on() {
             out.push(Action::Estim(EstimCmd::Stop(None)));
         }
+        self.vest_quiet(&mut out);
         out
     }
 

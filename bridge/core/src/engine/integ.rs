@@ -575,12 +575,12 @@ impl Engine {
         out
     }
 
-    /// Devices obey viewers only while sharing, with the panel lock and safety mode off.
+    /// Devices obey viewers only while sharing, with the panel lock, Safety mode and every safety trigger off.
     pub(super) fn devices_allowed(&self) -> bool {
-        self.connected && self.sharing && !self.panel_lock && !self.safe_mode
+        self.connected && self.sharing && !self.panel_lock && !self.safe_mode && self.safety == 0
     }
 
-    /// Every toy back to zero (sharing stopped, safety mode, panel lock, disconnect, closing).
+    /// Every toy back to zero (sharing stopped, safety mode, a safety trigger, panel lock, disconnect, closing).
     pub fn stop_toys(&mut self) -> Vec<Action> {
         let mut out: Vec<Action> = std::mem::take(&mut self.integ.toy_levels)
             .into_keys()
@@ -1093,6 +1093,27 @@ mod tests {
         assert!(e.set_safe_mode(true).contains(&Action::Estim(EstimCmd::Stop(None))));
         e.set_safe_mode(false);
         assert!(!e.set_safe_mode(true).contains(&Action::Estim(EstimCmd::Stop(None))), "nothing ran since");
+    }
+
+    #[test]
+    fn a_safety_trigger_stops_what_viewers_run_without_the_server() {
+        let stop = Action::Estim(EstimCmd::Stop(None));
+        let go = ServerMsg::EstimStrength { channel: 0, strength: 10 };
+        let on = Value::Bool(true);
+        let ways: [fn(&mut Engine, Value) -> Vec<Action>; 3] = [
+            |e, v| e.on_param("Nyamote/Safety/2", v),
+            |e, v| e.set_safety(2, v == Value::Bool(true)),
+            |e, v| e.on_server(ServerMsg::Set { name: "Nyamote/Safety/2".into(), value: v }, Instant::now()),
+        ];
+        for way in ways {
+            let mut e = coyote_engine();
+            e.on_integration(Event::Estim(Some(EstimLive::default())), Instant::now());
+            assert_eq!(e.on_server(go.clone(), Instant::now()).len(), 1);
+            assert!(way(&mut e, on).contains(&stop), "it stops at once");
+            assert!(e.on_server(go.clone(), Instant::now()).is_empty(), "nothing starts while it is on");
+            way(&mut e, Value::Bool(false));
+            assert_eq!(e.on_server(go.clone(), Instant::now()).len(), 1, "off again");
+        }
     }
 
     #[test]

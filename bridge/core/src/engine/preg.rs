@@ -618,8 +618,9 @@ impl Engine {
             self.preg_save(&mut out);
             if std::mem::replace(&mut self.preg.running, false) {
                 self.preg_release(&mut out);
-                self.preg_feel(&mut out);
             }
+            // Also when the avatar went away in the middle of a kick, and nothing runs any more.
+            self.preg_feel(&mut out);
             self.push_apps(&mut out);
             return out;
         }
@@ -1986,6 +1987,42 @@ mod tests {
         r.e.preg.moves.play(3, r.now);
         r.e.on_server(nyamote_protocol::bridge::ServerMsg::Set { name: "Nyamote/Safety/1".into(), value: Value::Bool(true) }, Instant::now());
         assert_eq!(level(&r.run(1)), Some(0.0), "nor with a safety trigger on");
+    }
+
+    #[test]
+    fn a_kick_ends_when_the_avatar_goes_away_in_the_middle() {
+        // The last one is a usual change: the next avatar is there before the next tick.
+        let ways: [fn(&mut Rig) -> Vec<Action>; 3] = [
+            |r| r.e.on_avatar_unloaded(),
+            |r| r.e.on_avatar(desc_with(&[])),
+            |r| {
+                let mut out = r.e.on_avatar_unloaded();
+                out.extend(r.e.on_avatar(desc_with(&[])));
+                out
+            },
+        ];
+        for (i, leave) in ways.into_iter().enumerate() {
+            let mut r = Rig::new(true, FULL);
+            let mut s = settings(true);
+            s.adult.pregnancy.plan.feel = 50;
+            s.adult.pregnancy.plan.feel_vr = 50;
+            s.adult.pregnancy.plan.feel_ogb = 50;
+            s.adult.toys.enabled = true;
+            s.adult.toys.max_level = 40;
+            r.e.set_integrations(s);
+            r.e.on_integration(Event::Toys { source: ToySource::Intiface, toys: vec![crate::engine::integ::vibe("bp:1")] }, Instant::now());
+            r.e.preg_command(PregCmd::Start { week: 10.0 });
+            r.e.preg.moves.play(3, r.now);
+            let out = r.run(1);
+            assert!(out.iter().any(|a| matches!(a, Action::Toy { level, .. } if *level > 0.0)), "{i}: {out:?}");
+            r.e.preg.moves.play(3, r.now);
+            let mut out = leave(&mut r);
+            r.e.status.vrchat = Vrc::Files;
+            out.extend(r.run(1));
+            assert!(out.iter().any(|a| matches!(a, Action::Toy { level: 0.0, .. })), "{i}: the toy stops: {out:?}");
+            assert!(out.contains(&Action::Haptic(0.0)) && out.contains(&Action::Ogb(0.0)), "{i}: {out:?}");
+            assert_eq!(r.e.felt.kick, 0.0, "{i}: the vest too");
+        }
     }
 
     #[test]

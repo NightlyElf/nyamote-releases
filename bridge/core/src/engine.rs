@@ -448,6 +448,9 @@ impl Engine {
             return out;
         }
         self.set_safety_bit(n, on);
+        if on {
+            out.extend(self.stop_toys());
+        }
         let (name, value) = (safety_param(n), Value::Bool(on));
         if let Some(a) = self.avatar.as_mut() {
             // VRChat's echo is then not a change.
@@ -629,8 +632,10 @@ impl Engine {
         self.preg_loaded();
         self.refresh_counters();
         let mut out = Vec::new();
-        if self.panel_lock {
+        if self.panel_lock || self.safety != 0 {
             out.extend(self.stop_toys());
+        }
+        if self.panel_lock {
             out.extend(self.release_movement());
         }
         self.server(&mut out, self.snapshot());
@@ -703,7 +708,11 @@ impl Engine {
             self.size.reported(value.as_f32());
         }
         if let Some(n) = safety_index(name) {
-            self.set_safety_bit(n, value.as_f32() != 0.0);
+            let on = value.as_f32() != 0.0;
+            self.set_safety_bit(n, on);
+            if on {
+                out.extend(self.stop_toys());
+            }
         }
         out.extend(self.on_leash_param(name, value));
         let Some(a) = self.avatar.as_mut() else { return out };
@@ -845,6 +854,9 @@ impl Engine {
         if let Some(n) = safety_index(&name) {
             let on = value.as_f32() != 0.0;
             self.set_safety_bit(n, on);
+            if on {
+                out.extend(self.stop_toys());
+            }
             if let Some(a) = self.avatar.as_mut() {
                 a.values.insert(name.clone(), Value::Bool(on));
             }

@@ -461,6 +461,8 @@ impl Fuzz {
                     out.extend(self.e.sps_tick(self.now).0);
                     if i % 10 == 0 {
                         out.extend(self.e.preg_tick(self.now));
+                        // A kick on a toy ends with the first tick after a stop.
+                        assert!(!self.e.body_quiet() || self.e.preg.felt == 0.0, "a kick is still felt");
                         out.extend(self.e.on_clock(self.now / 1000));
                     }
                 }
@@ -474,6 +476,8 @@ impl Fuzz {
     fn check(&mut self, out: &[Action]) {
         let safe = self.e.safe_mode;
         let s = self.e.integrations().clone();
+        // Viewers go by sharing and the locks. What comes by itself also stops for sleep and VRChat's Safe Mode.
+        let may = self.e.devices_allowed() || !self.e.body_quiet();
         for a in out {
             let what = format!("{a:?}");
             let what = what.split(['{', '[']).next().unwrap_or("").chars().take(40).collect::<String>();
@@ -481,22 +485,22 @@ impl Fuzz {
             match a {
                 Action::Shock { intensity, duration_ms, .. } => {
                     let most = s.adult.openshock.shockers["sh1"].max_intensity.clamp(1, 100);
-                    assert!(!safe, "a shock in Safety mode");
+                    assert!(may, "a shock while the body is quiet");
                     assert!(*intensity <= most && *duration_ms <= 30_000, "{a:?} over {most}");
                 }
-                Action::PressShockButton => assert!(!safe),
+                Action::PressShockButton => assert!(self.e.devices_allowed()),
                 Action::Toy { toy, function, level } => {
                     assert!(level.is_finite() && (0.0..=1.0).contains(level), "{a:?}");
                     self.toys.insert((toy.clone(), *function), *level);
                 }
                 Action::Estim(EstimCmd::Strength { channel, strength }) => {
-                    assert!(!safe && *strength <= s.adult.coyote.max[usize::from(*channel)], "{a:?}");
+                    assert!(self.e.devices_allowed() && *strength <= s.adult.coyote.max[usize::from(*channel)], "{a:?}");
                 }
-                Action::Vest(VestCmd::Touch { .. } | VestCmd::Headpat | VestCmd::Boop) => assert!(!safe, "{a:?}"),
+                Action::Vest(VestCmd::Touch { .. } | VestCmd::Headpat | VestCmd::Boop) => assert!(may, "{a:?}"),
                 // One thing happens a step, so what holds now held then.
                 Action::Vest(VestCmd::Belly(1..) | VestCmd::Deep(1..) | VestCmd::Heart(1..)) => assert!(!self.e.body_quiet(), "{a:?}"),
                 Action::Haptic(l) | Action::Ogb(l) => assert!(l.is_finite() && (0.0..=1.0).contains(l), "{a:?}"),
-                Action::Lock(c) => assert!(!safe && c.seconds != 0, "{a:?}"),
+                Action::Lock(c) => assert!(self.e.devices_allowed() && c.seconds != 0, "{a:?}"),
                 Action::Osc(OscOut::Param { name, value }) => {
                     assert!(!name.is_empty());
                     match value {

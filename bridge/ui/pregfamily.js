@@ -51,7 +51,7 @@ const pregFamily = (() => {
       ...k.firsts.filter((f) => f.at <= Date.now()).map((f) => line(f.name, pregBook.date(f.at))),
       next && line('Next', `${next.name}, in ${pregPage.long((next.at - Date.now()) / 1000)}`),
       el('div', { class: 'row flat end' }, pregBook.button('Delete', async () => {
-        if (await ask('Their name, cuddles and firsts are deleted from this PC. This can\'t be undone.', { title: k.name ? `Delete ${k.name}?` : 'Delete this little one?', ok: 'Delete', danger: true })) preg({ do: 'kid_drop', id: k.id });
+        if (await ask('Their name, cuddles and firsts are deleted for good.', { title: k.name ? `Delete ${k.name}?` : 'Delete this little one?', ok: 'Delete', danger: true })) preg({ do: 'kid_drop', id: k.id });
       }, 'small danger'))));
     return card;
   }
@@ -77,8 +77,8 @@ const pregFamily = (() => {
   function nursery(book) {
     const kids = book.kids, nest = nests(book);
     const head = ['Nursery', kids.length > 0 && el('span', { class: 'hint' }, count(kids.length, 'little one', 'little ones'))];
-    if (!kids.length) return [nest, pregBook.section(head, pregBook.nothing(nest ? 'They move in when they hatch.' : 'Your babies move in when they are born, and grow up here.'))];
-    return [nest, pregBook.section(head, el('p', { class: 'hint' }, 'They grow up as fast as the pregnancy went. Kept on this PC.'),
+    if (!kids.length) return [nest, pregBook.section(head, pregBook.nothing(nest ? 'They move in when they hatch.' : 'Your babies move in once they are born.'))];
+    return [nest, pregBook.section(head, el('p', { class: 'hint' }, 'They grow up as fast as the pregnancy went.'),
       el('div', { class: 'kids' }, ...kids.slice(0, shown).map(kid)),
       kids.length > shown && el('div', { class: 'row flat end' }, pregBook.button('Show more', () => { shown += PAGE; redraw(); }))), tree(book)];
   }
@@ -99,7 +99,7 @@ const pregFamily = (() => {
       el('div', { class: 'row flat' }, el('span', { class: 'dim' }, 'Species'), pick),
       p.history.length > 0 && el('details', {}, el('summary', {}, 'History'), ...p.history.map((h) => line(pregBook.date(h.at), said(h)))),
       !hidden && el('div', { class: 'row flat end' }, pregBook.button('Rename', () => rename(p)), pregBook.button('Forget them', async () => {
-        if (await ask('Their name is deleted everywhere on this PC. Your pregnancies and little ones stay.', { title: `Forget ${p.name}?`, ok: 'Forget', danger: true })) preg({ do: 'person_name', name: p.name, to: '' });
+        if (await ask('Their name is deleted. Your pregnancies and little ones stay.', { title: `Forget ${p.name}?`, ok: 'Forget', danger: true })) preg({ do: 'person_name', name: p.name, to: '' });
       }, 'small danger')));
   }
 
@@ -110,19 +110,19 @@ const pregFamily = (() => {
       const text = el('input', { type: 'text', maxlength: '32', spellcheck: 'false', 'aria-label': `New name of ${renaming}` });
       text.value = renaming;
       const old = renaming, done = () => { renaming = null; redraw(); };
-      return pregBook.section(`Rename ${old}`, el('p', { class: 'hint' }, 'If you already have someone with the new name, the two become one.'), el('div', { class: 'row flat' }, text,
+      return pregBook.section(`Rename ${old}`, el('p', { class: 'hint' }, 'If that name exists already, the two become one.'), el('div', { class: 'row flat' }, text,
         pregBook.button('Save', () => { const to = text.value.trim(); if (to && to !== old) preg({ do: 'person_name', name: old, to }); done(); }, 'small primary'), pregBook.button('Cancel', done)));
     })();
     return [box, pregBook.section(['Partners', book.persons.length > 0 && el('span', { class: 'hint' }, count(book.persons.length, 'person', 'people'))],
-      el('p', { class: 'hint' }, 'Everyone you confirmed as the other parent. Only on this PC.'),
-      book.persons.length ? el('div', { class: 'persons' }, ...book.persons.map(person)) : pregBook.nothing('Pick the other parent of a pregnancy, and they show up here.'))];
+      el('p', { class: 'hint' }, 'Everyone you had little ones with. Only on this PC.'),
+      book.persons.length ? el('div', { class: 'persons' }, ...book.persons.map(person)) : pregBook.nothing('Pick another parent, and they show up here.'))];
   }
 
   // --- viewers ----------------------------------------------------------------
   function joinIn(n) {
     const join = integ?.adult.pregnancy.plan?.join ?? {}, save = (names) => preg({ do: 'names', names });
     if (!join.pat && !join.guess && !join.vote) {
-      return pregBook.section(['Viewers join in', pregBook.button('Set it up', () => { goTo('pregnancy'); })], el('p', { class: 'hint' }, 'Let viewers pat your belly, guess how many and when, or vote on names. It is off.'));
+      return pregBook.section(['Viewers join in', pregBook.button('Set it up', () => { goTo('pregnancy'); })], el('p', { class: 'hint' }, 'Viewers can pat your belly, guess or vote on names. It is off.'));
     }
     const parts = [];
     if (join.vote) {
@@ -161,7 +161,7 @@ const pregFamily = (() => {
     const test = v.running && pregBook.button(v.trying ? 'Watch your belly' : v.can_try ? 'Test the belly' : 'Try a kick', () => preg({ do: v.can_try ? 'trial' : 'kick' }), 'small primary');
     if (test && v.trying) test.disabled = true;
     return [pregBook.section([sum, test], el('ul', { class: 'checks' }, ...(list ?? []).map((c) => el('li', { class: c.state }, el('span', { class: 'state' }, c.id === 'contact' && c.state === 'off' ? 'Not tested' : STATE[c.state]), el('span', {}, el('b', {}, c.title), el('span', { class: 'hint' }, c.text))))),
-      v.running && el('p', { class: 'hint' }, v.can_try || v.trying ? 'Grows your belly for 8 seconds, with a kick. Look in a mirror.' : 'You\'re pregnant, so the test is only a kick.'))];
+      v.running && el('p', { class: 'hint' }, v.can_try || v.trying ? 'Grows your belly for 8 seconds. Look in a mirror.' : 'You\'re pregnant, so the test is only a kick.'))];
   }
 
   return { nursery, partners, joinIn, check };

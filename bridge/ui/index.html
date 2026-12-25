@@ -78,7 +78,7 @@
         </section>
 
         <div id="rejected" class="banner error" hidden>
-          The server no longer knows this PC. It was probably removed on the dashboard.
+          This PC was probably removed on the dashboard.
           <button id="pair-again" class="link">Pair again</button>
         </div>
 
@@ -122,7 +122,7 @@
 
           <section class="card pad">
             <div class="ch"><span>Presets</span><span id="looks-for" class="hint"></span></div>
-            <p id="looks-empty" class="empty-s">No presets for this avatar. Make them in the dashboard's editor.</p>
+            <p id="looks-empty" class="empty-s">No presets for this avatar. Make them on the dashboard.</p>
             <div id="looks" class="presets"></div>
           </section>
         </div>
@@ -137,7 +137,7 @@
       <section id="tab-viewers" class="view" hidden>
         <header class="page-h">
           <h1>Viewers</h1>
-          <p>People on your panels right now. Kick sends them out; Block keeps them out.</p>
+          <p>Kick sends them out. Block keeps them out.</p>
         </header>
         <section class="card pad">
           <div class="ch"><span>On your panels <span id="viewers-n" class="dim normal"></span></span></div>
@@ -150,7 +150,7 @@
       <section id="tab-record" class="view" hidden>
         <header class="page-h">
           <h1>Record</h1>
-          <p>Use your Expression Menu in VRChat and Nyamote turns what you touch into panel controls.</p>
+          <p>Turns what you use in VRChat into panel controls.</p>
         </header>
 
         <section class="card rec-target" aria-label="Where the controls go">
@@ -173,12 +173,12 @@
           <div class="rec-title">Ready to record</div>
           <ol>
             <li>Press <b>Start recording</b>.</li>
-            <li>In VRChat, open your Expression Menu and use each toggle, radial and puppet you want people to control.</li>
+            <li>In VRChat, use everything in your Expression Menu that you want people to control.</li>
             <li>Press <b>Stop</b>, check the list and add them to your panel.</li>
           </ol>
           <button id="rec-start" class="primary rec-go"><span class="rec-btn-dot"></span>Start recording</button>
           <p id="rec-need-avatar" class="hint" hidden>Put on an avatar in VRChat first.</p>
-          <p class="hint">Nothing is sent to your avatar, and sharing pauses until you stop.</p>
+          <p class="hint">Sharing pauses until you stop.</p>
         </section>
 
         <section id="rec-status" class="card rec-status" aria-live="polite" hidden>
@@ -186,7 +186,7 @@
             <span class="rec-pulse"></span>
             <div class="grow">
               <div class="rec-st-t">Recording <span id="rec-time" class="mono dim">00:00</span></div>
-              <div class="hint">Use your Expression Menu now. Each parameter you change shows up below.</div>
+              <div class="hint">Use your Expression Menu now. It shows up below.</div>
             </div>
             <button id="rec-stop" class="rec-stop"><span class="rec-stop-sq"></span>Stop</button>
           </div>
@@ -194,7 +194,7 @@
             <svg class="rec-check" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="none" stroke="var(--ok)" stroke-width="1.8"></circle><path d="M5.5 9.2l2.3 2.3 4.7-4.8" fill="none" stroke="var(--ok)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg>
             <div class="grow">
               <div id="rec-took" class="rec-st-t">Recorded</div>
-              <div class="hint">Check the names and types, untick anything you don't want, then add them.</div>
+              <div class="hint">Untick what you don't want, then add them.</div>
             </div>
             <button id="rec-more">Record more</button>
             <button id="rec-discard" class="link dim">Discard</button>
@@ -203,7 +203,7 @@
             <svg class="rec-check" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="none" stroke="var(--ok)" stroke-width="1.8"></circle><path d="M5.5 9.2l2.3 2.3 4.7-4.8" fill="none" stroke="var(--ok)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg>
             <div class="grow">
               <div id="rec-added-t" class="rec-st-t">Added</div>
-              <div class="hint">They're live for your viewers now. Edit them on the dashboard.</div>
+              <div class="hint">They're live now. Edit them on the dashboard.</div>
               <ul id="rec-skipped" class="hint rec-skipped" hidden></ul>
             </div>
             <button id="rec-open" class="link">Open in dashboard</button>
@@ -238,7 +238,7 @@
       <section id="tab-integrations" class="view wide" hidden>
         <header class="page-h">
           <h1>Integrations</h1>
-          <p>Everything here is off until you turn it on. Pick one to set it up.</p>
+          <p>Everything is off until you turn it on.</p>
         </header>
         <div id="integ-filters" class="filters" role="group" aria-label="Show"></div>
         <p id="integ-error" class="error" hidden></p>
@@ -256,7 +256,7 @@
       <section id="tab-stats" class="view wide" hidden>
         <header class="page-h">
           <h1>SPS stats</h1>
-          <p>Kept on this PC. Panels only get what you pick in Integrations.</p>
+          <p>Kept on this PC. You pick what panels show.</p>
         </header>
         <p id="stats-error" class="error" hidden></p>
         <section class="card pad">
@@ -283,7 +283,7 @@
         <section class="card pad"><div class="ch">Zones</div><div id="stats-zones" class="stat-table"></div></section>
         <section class="card pad"><div class="ch">Past sessions</div><div id="stats-sessions" class="stat-table"></div></section>
         <div class="row foot">
-          <span class="hint">Depth is a share of the plug's length. A short brush isn't kept as a session.</span>
+          <span class="hint">Depth is a share of the plug's length.</span>
           <button id="stats-reset" class="small danger">Reset stats</button>
         </div>
       </section>
@@ -291,7 +291,7 @@
       <section id="tab-preg" class="view wide" hidden>
         <header class="page-h">
           <h1>Pregnancy</h1>
-          <p>Panels only show it with the Womb card on, and always in the anime style.</p>
+          <p>Panels show it with the Womb card on.</p>
         </header>
         <div id="preg-views" class="filters" role="group" aria-label="Show"></div>
         <div id="preg-now" class="stack-page">
@@ -303,7 +303,7 @@
             <ol id="preg-steps" class="preg-steps" hidden></ol>
             <span id="preg-sub" class="hint"></span>
             <span id="preg-mood" class="hint"></span>
-            <span id="preg-away" class="hint" hidden>It goes on, but this avatar doesn't have the pregnancy system, or VRChat isn't running.</span>
+            <span id="preg-away" class="hint" hidden>It goes on. This avatar has no pregnancy system, or VRChat is closed.</span>
           </section>
           <section class="card pad">
             <label class="row switch"><span>Anime Style<span class="hint">Off: the womb cut open, like in a medical book.</span></span><input type="checkbox" id="preg-anime"><span class="knob"></span></label>
@@ -324,7 +324,7 @@
       <section id="tab-help" class="view wide" hidden>
         <header class="page-h">
           <h1>Help</h1>
-          <p>Report a problem, read the console, or see which parameters aren't shared.</p>
+          <p>Report a problem, or see what isn't shared.</p>
         </header>
 
         <div class="grid2 top">
@@ -338,7 +338,7 @@
                 <label>What happened
                   <textarea id="report-body" rows="5" maxlength="5000" placeholder="What you did, what you expected and what happened instead." required></textarea>
                 </label>
-                <p class="hint">Sent with it: your username, this PC's name, the bridge version and your system. Never paste sensitive info.</p>
+                <p class="hint">Also sends your username, PC name, bridge version and system. Never paste sensitive info.</p>
                 <p id="report-error" class="error" hidden></p>
                 <button id="report-send" class="primary" type="submit">Send report</button>
               </div>
@@ -371,7 +371,7 @@
                 <button id="reply-send" class="primary" type="submit">Send reply</button>
               </div>
             </form>
-            <p id="rv-closed" class="hint" hidden>This report is closed. If the problem comes back, file a new one.</p>
+            <p id="rv-closed" class="hint" hidden>Closed. If it comes back, file a new one.</p>
           </div>
 
           <div class="card console-card">
@@ -379,13 +379,13 @@
               <span class="num"><label class="check"><input id="console-follow" type="checkbox" checked> Follow</label><button id="console-clear" class="link">Clear</button></span></div>
             <p id="console-empty" class="empty">Nothing yet.</p>
             <ol id="console" class="console mono"></ol>
-            <p class="hint console-note">The last 500 messages between this PC and the server, newest at the bottom.</p>
+            <p class="hint console-note">The last 500 messages, newest at the bottom.</p>
           </div>
         </div>
 
         <section id="blocked-card" class="card pad">
           <div class="ch"><span>Blocked parameters <span id="blocked-n" class="dim normal"></span></span><button id="blocked-reload" class="link">Refresh</button></div>
-          <p class="hint">Parameters on this avatar that are never sent to the server, and why. Blocked by mistake? Ask the team to review it.</p>
+          <p class="hint">Never sent to the server. Blocked by mistake? Ask for a review.</p>
           <p id="blocked-empty" class="empty-s">Nothing on this avatar is blocked.</p>
           <p id="blocked-error" class="error" hidden></p>
           <div id="blocked"></div>

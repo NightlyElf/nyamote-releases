@@ -57,7 +57,7 @@ struct Shot {
 
 #[derive(Debug, Default)]
 pub(super) struct Sps {
-    book: Book,
+    pub(super) book: Book,
     /// The avatar's zones, when something here wants them: the stats, the thrust counter or a pregnancy.
     pub zones: Vec<Zone>,
     tracker: Tracker,
@@ -311,6 +311,11 @@ impl Engine {
         self.sps.tracker.clear();
         self.sps.live.rev += 1;
         out.push(Action::SaveSps(Box::new(self.sps.book.clone())));
+        // Some achievements come from the stats.
+        if self.integ.settings.pregnancy_on() {
+            self.preg.dirty = true;
+            self.preg_save(out);
+        }
     }
 
     /// The bridge is closing: keep the session and take the line out of the chatbox.

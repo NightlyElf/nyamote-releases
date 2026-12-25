@@ -74,7 +74,7 @@ const pregBook = (() => {
   }
 
   function parent(n) {
-    const hint = n.people.length ? 'The names are saved on this PC only, and erased once you answer.' : '';
+    const hint = n.people.length ? 'Names stay on this PC, and are erased once you answer.' : '';
     return section('Other parent', ...picker({ name: n.partner, people: n.people, guessed: n.guessed },
       (name) => preg({ do: 'partner', name }), () => preg({ do: 'forget' })), hint && el('p', { class: 'hint' }, hint), ...looks(n));
   }
@@ -128,7 +128,7 @@ const pregBook = (() => {
   function journal() {
     const out = [];
     if (book.now) out.push(section('Your journal', ...writer(null), ...notes(book.now.notes, null)));
-    else out.push(section('Your journal', nothing('A journal starts with your next pregnancy that Nyamote runs.')));
+    else out.push(section('Your journal', nothing('It starts with your next pregnancy.')));
     out.push(section(['Past pregnancies', el('span', { class: 'hint' }, 'Kept on this PC')], ...(book.past.length ? book.past.map((p) => {
       const kids = count(p.babies, p.eggs ? 'egg' : 'baby', p.eggs ? 'eggs' : 'babies'), open = opened === p.born;
       const head = el('button', { class: 'past', 'aria-expanded': String(open), onclick: () => { opened = open ? null : p.born; render(true); } },
@@ -139,7 +139,7 @@ const pregBook = (() => {
         p.diary.scans.length > 0 && el('div', { class: 'sub-h' }, 'Scans'), p.diary.scans.length > 0 && el('div', { class: 'scans' }, ...[...p.diary.scans].reverse().map(scanCard)),
         el('div', { class: 'sub-h' }, 'Journal'), ...writer(p.born), ...notes(p.diary.notes, p.born),
         el('div', { class: 'row flat end' }, button('Delete this pregnancy', async () => {
-          if (await ask('Its journal, scans and names are deleted from this PC. This can\'t be undone.', { title: `Delete the one from ${date(p.born)}?`, ok: 'Delete', danger: true })) preg({ do: 'drop_past', born: p.born });
+          if (await ask('Its journal, scans and names are deleted for good.', { title: `Delete the one from ${date(p.born)}?`, ok: 'Delete', danger: true })) preg({ do: 'drop_past', born: p.born });
         }, 'small danger')));
     }) : [nothing('Births that Nyamote runs show up here.')])));
     return out;
@@ -278,24 +278,24 @@ const pregBook = (() => {
     const n = book.now, early = n && n.week10 < 60;
     const take = n && button('Take a scan', () => preg({ do: 'scan' }), 'small primary');
     if (take && early) take.disabled = true;
-    return [section(['Scans', take], el('p', { class: 'hint' }, 'Made up to fit the week. It shows how many there are, so it can spoil the surprise.'),
+    return [section(['Scans', take], el('p', { class: 'hint' }, 'Made up to fit the week. Shows how many there are.'),
       n?.scans.length ? el('div', { class: 'scans' }, ...[...n.scans].reverse().map(scanCard))
-        : nothing(!n ? 'Scans need a pregnancy that Nyamote runs. Those of past ones are in the journal.' : early ? 'There is something to see from week 6.' : 'No scans yet.'))];
+        : nothing(!n ? 'You can scan while pregnant. Old scans are in the journal.' : early ? 'There is something to see from week 6.' : 'No scans yet.'))];
   }
 
   // --- others -----------------------------------------------------------------
   function others() {
     const plan = integ?.adult.pregnancy.plan, on = !!plan?.sire, now = Date.now();
     const head = ['Carrying yours', on && button('I finished inside someone', async () => {
-      if (await ask(`There is a ${plan.sire_chance} % chance that it takes. You find out when the wait is over.`, { title: 'Did you finish inside someone?', ok: 'Yes' })) preg({ do: 'sired' });
+      if (await ask(`${plan.sire_chance} % chance. You find out when the wait is over.`, { title: 'Did you finish inside someone?', ok: 'Yes' })) preg({ do: 'sired' });
     })];
-    const intro = el('p', { class: 'hint' }, on ? 'When your plug finishes in someone, they can get pregnant from you. Only you see it.'
-      : 'Turn on "I can get others pregnant" in the Pregnancy settings to use this.');
+    const intro = el('p', { class: 'hint' }, on ? 'People you got pregnant. Only you see this.'
+      : 'Turn on "I can get others pregnant" in Pregnancy first.');
     return [section(head, intro, ...(book.others.length ? book.others.map((o) => {
       const wait = !o.known, left = (ms) => pregPage.long(ms / 1000);
       const kids = o.babies ? count(o.babies, 'baby', 'babies') : 'how many is a surprise until week 12';
       if (o.missed) return el('div', { class: 'other' }, el('div', { class: 'row flat' }, el('span', {}, el('b', {}, 'It didn\'t take'),
-        el('span', { class: 'hint' }, `${date(o.id)}, ${count(o.times, 'time', 'times')}. Nobody got pregnant.${on ? ` Your chance is set to ${plan.sire_chance} % each time.` : ''}`)),
+        el('span', { class: 'hint' }, `${date(o.id)}, ${count(o.times, 'time', 'times')}. Your chance is ${plan.sire_chance} %.`)),
       el('span', { class: 'acts' }, button('Close', () => preg({ do: 'other_drop', id: o.id })))));
       return el('div', { class: 'other' },
         el('div', { class: 'row flat' }, el('span', {}, el('b', {}, wait ? 'Will it take?' : o.name ? who(o.name) : 'Someone'),
@@ -354,10 +354,11 @@ const pregBook = (() => {
 
   // --- achievements and the card ------------------------------------------------
   const awards = () => {
-    const got = book.awards.filter((a) => a.at).length;
-    return [section(['Achievements', el('span', { class: 'hint' }, `${got} of ${book.awards.length}`)], el('div', { class: 'awards' }, ...[...book.awards].sort((a, b) => !!b.at - !!a.at).map((a) =>
+    const part = (title, list, hint) => section([title, el('span', { class: 'hint' }, `${list.filter((a) => a.at).length} of ${list.length}`)], hint && el('p', { class: 'hint' }, hint), el('div', { class: 'awards' }, ...[...list].sort((a, b) => !!b.at - !!a.at).map((a) =>
       el('div', { class: a.at ? 'got' : '' }, el('img', { src: `awards/${a.id}.webp`, width: '64', height: '64', alt: '', loading: 'lazy' }),
-        el('div', {}, el('b', {}, a.name), el('span', { class: 'hint' }, a.how), el('span', { class: 'hint' }, a.at ? date(a.at) : 'Not yet'))))))];
+        el('div', {}, el('b', {}, a.name), el('span', { class: 'hint' }, a.how), el('span', { class: 'hint' }, a.at ? date(a.at) : 'Not yet'))))));
+    return [part('Achievements', book.awards.filter((a) => !a.dark)),
+      part('After dark', book.awards.filter((a) => a.dark), integ?.adult.sps.enabled ? '' : 'Most of these need the SPS stats integration.')];
   };
 
   /** A picture to share. It never has a name on it. */
@@ -414,7 +415,7 @@ const pregBook = (() => {
           try { say.textContent = `Saved as ${await invoke('save_card', { png: card.toDataURL('image/png').split(',')[1] })}`; }
           catch (err) { say.textContent = String(err); }
         }, 'small primary'))))
-        : el('p', { class: 'hint' }, 'A picture to save or copy. No names, and nothing is posted.'));
+        : el('p', { class: 'hint' }, 'A picture to save or copy, without names.'));
   }
 
   // --- the page ---------------------------------------------------------------

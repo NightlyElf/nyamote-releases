@@ -3,11 +3,13 @@
 
 use std::collections::BTreeMap;
 
+use chrono::{DateTime, Local, Timelike};
 use rand::seq::SliceRandom;
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
 
 use crate::pregnancy::{Book, Pregnancy};
+use crate::spstats::Book as Stats;
 
 /// Notes kept for one pregnancy, and how long one can be.
 const MAX_NOTES: usize = 300;
@@ -309,8 +311,57 @@ pub const AWARDS: &[(&str, &str, &str)] = &[
     ("grown", "They grow up so fast", "Have a little one that is all grown up"),
 ];
 
+/// The ones listed under "After dark". Most come from the SPS stats.
+pub const AFTER_DARK: &[(&str, &str, &str)] = &[
+    ("spark", "First spark", "Have your first session"),
+    ("slow_burn", "Slow burn", "Make one session last 30 minutes"),
+    ("all_night", "All night long", "Make one session last 2 hours"),
+    ("thrusts_1000", "Can't get enough", "1,000 thrusts in one session"),
+    ("fast", "Weak in the knees", "Reach 150 thrusts a minute"),
+    ("deep", "Every last inch", "All the way in, at least once"),
+    ("finish", "Over the edge", "Finish for the first time"),
+    ("finish_50", "Insatiable", "Finish 50 times"),
+    ("mess", "What a mess", "Finish with 10 liters in all"),
+    ("partners_10", "Heartbreaker", "Have 10 partners"),
+    ("three", "Room for one more", "3 partners in one session"),
+    ("solo", "A little me time", "500 thrusts all by yourself"),
+    ("hours_24", "Lost in you", "24 hours of contact in all"),
+    ("midnight", "After midnight", "Start a session between midnight and 4"),
+    ("encore", "Once more, with feeling", "5 times before finding out if it took"),
+    ("flame", "Old flame", "Have little ones with the same partner 3 times"),
+];
+
+/// Its name, from either list.
+pub fn award_name(id: &str) -> &'static str {
+    AWARDS.iter().chain(AFTER_DARK).find(|a| a.0 == id).map_or("", |a| a.1)
+}
+
+/// Which of [`AFTER_DARK`] are earned. A session counts once it is over.
+fn after_dark(book: &Book, sps: &Stats, id: &str) -> bool {
+    let (t, r) = (&sps.total, &sps.records);
+    match id {
+        "spark" => t.sessions >= 1,
+        "slow_burn" => r.longest_ms >= 30 * 60_000,
+        "all_night" => r.longest_ms >= 120 * 60_000,
+        "thrusts_1000" => r.most_thrusts >= 1000,
+        "fast" => r.fastest >= 150,
+        "deep" => t.deepest >= 0.98,
+        "finish" => t.came >= 1,
+        "finish_50" => t.came >= 50,
+        "mess" => t.ml >= 10_000.0,
+        "partners_10" => t.partners >= 10,
+        "three" => sps.sessions.iter().any(|s| s.sum.partners >= 3),
+        "solo" => t.solo >= 500,
+        "hours_24" => t.ms >= 24 * 3_600_000,
+        "midnight" => sps.sessions.iter().any(|s| DateTime::from_timestamp_millis(s.start).is_some_and(|d| d.with_timezone(&Local).hour() < 4)),
+        "encore" => book.slots.values().any(|s| s.wait.as_ref().is_some_and(|w| w.times >= 5) || s.now.as_ref().is_some_and(|p| p.times >= 5)) || book.others.iter().any(|o| o.times >= 5),
+        "flame" => book.people().iter().any(|p| p.carried + p.gave >= 3),
+        _ => false,
+    }
+}
+
 /// Give what is earned now and was not before; the new ones.
-pub fn award(book: &mut Book, now: i64) -> Vec<&'static str> {
+pub fn award(book: &mut Book, sps: &Stats, now: i64) -> Vec<&'static str> {
     let all: Vec<_> = book.slots.values().collect();
     let past: Vec<_> = all.iter().flat_map(|s| &s.past).collect();
     let live: Vec<_> = all.iter().filter_map(|s| s.now.as_ref()).collect();
@@ -345,7 +396,9 @@ pub fn award(book: &mut Book, now: i64) -> Vec<&'static str> {
         "both" => carried && !live.is_empty(),
         _ => false,
     };
-    let new: Vec<&'static str> = AWARDS.iter().map(|a| a.0).filter(|id| !book.awards.contains_key(*id) && earned(id)).collect();
+    let had = |id: &&str| !book.awards.contains_key(*id);
+    let mut new: Vec<&'static str> = AWARDS.iter().map(|a| a.0).filter(|id| had(id) && earned(id)).collect();
+    new.extend(AFTER_DARK.iter().map(|a| a.0).filter(|id| had(id) && after_dark(book, sps, id)));
     for id in &new {
         book.awards.insert((*id).to_owned(), now);
     }
@@ -359,10 +412,13 @@ pub struct Award {
     pub name: &'static str,
     pub how: &'static str,
     pub at: Option<i64>,
+    /// One of [`AFTER_DARK`].
+    pub dark: bool,
 }
 
 pub fn awards(got: &BTreeMap<String, i64>) -> Vec<Award> {
-    AWARDS.iter().map(|(id, name, how)| Award { id, name, how, at: got.get(*id).copied() }).collect()
+    let list = |all: &'static [(&'static str, &'static str, &'static str)], dark| all.iter().map(move |(id, name, how)| (id, name, how, dark));
+    list(AWARDS, false).chain(list(AFTER_DARK, true)).map(|(id, name, how, dark)| Award { id, name, how, at: got.get(*id).copied(), dark }).collect()
 }
 
 #[cfg(test)]
@@ -376,9 +432,38 @@ mod tests {
     #[test]
     fn every_achievement_has_a_picture() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui/awards");
-        for (id, ..) in AWARDS {
+        let ids: std::collections::BTreeSet<_> = AWARDS.iter().chain(AFTER_DARK).map(|a| a.0).collect();
+        assert_eq!(ids.len(), AWARDS.len() + AFTER_DARK.len(), "each id once");
+        for id in ids {
             assert!(dir.join(format!("{id}.webp")).is_file(), "{id}");
         }
+    }
+
+    #[test]
+    fn after_dark_comes_from_the_stats() {
+        use crate::spstats::{Session, Sum};
+        use chrono::TimeZone;
+        let mut b = Book::default();
+        assert!(award(&mut b, &Stats::default(), 1).is_empty(), "nothing for nothing");
+        let night = Local.with_ymd_and_hms(2026, 6, 10, 1, 0, 0).unwrap().timestamp_millis();
+        let day = Local.with_ymd_and_hms(2026, 6, 10, 15, 0, 0).unwrap().timestamp_millis();
+        let mut s = Stats::default();
+        let mut session = |start: i64, minutes: i64, fastest: u16, sum: Sum| {
+            s.now = Some(Session { start, end: start + minutes * 60_000, fastest, sum, ..Session::default() });
+            let going = award(&mut b, &s, 2);
+            assert!(s.finish());
+            (going, award(&mut b, &s, 2))
+        };
+        let (going, done) = session(day, 29, 149, Sum { thrusts: 999, solo: 499, deepest: 0.9, partners: 2, ..Sum::default() });
+        assert!(going.is_empty(), "only once it is over");
+        assert_eq!(done, ["spark"]);
+        assert_eq!(session(night, 30, 150, Sum { thrusts: 1000, solo: 1, deepest: 1.0, partners: 3, came: 1, ml: 125.0, ..Sum::default() }).1,
+            ["slow_burn", "thrusts_1000", "fast", "deep", "finish", "three", "solo", "midnight"]);
+        assert_eq!(session(day, 120, 10, Sum { ms: 24 * 3_600_000, partners: 5, came: 49, ml: 9_875.0, ..Sum::default() }).1,
+            ["all_night", "finish_50", "mess", "partners_10", "hours_24"]);
+        // Resetting the stats takes nothing away.
+        assert!(award(&mut b, &Stats::default(), 3).is_empty() && b.awards.len() == 14);
+        assert!(awards(&b.awards).iter().filter(|a| a.at.is_some()).all(|a| a.dark));
     }
 
     #[test]

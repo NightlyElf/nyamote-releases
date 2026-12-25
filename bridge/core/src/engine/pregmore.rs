@@ -332,7 +332,7 @@ impl Engine {
         let ask = !p.guessed;
         self.preg.dirty = true;
         if ask {
-            self.ask_parent(out, "Pick the other parent on the Pregnancy page. The names stay on this PC until you do.");
+            self.ask_parent(out, "Pick the other parent on the Pregnancy page.");
         }
     }
 
@@ -353,7 +353,7 @@ impl Engine {
         }
         self.preg.dirty = true;
         if ask {
-            self.ask_parent(out, "Pick who carries your baby on the Pregnancy page. The names stay on this PC until you do.");
+            self.ask_parent(out, "Pick who carries your baby on the Pregnancy page.");
         }
     }
 
@@ -662,8 +662,8 @@ impl Engine {
 
     /// New achievements, with the change that earned them.
     pub(super) fn preg_awards(&mut self, out: &mut Vec<Action>) {
-        let new = diary::award(&mut self.preg.book, self.preg.now);
-        let name = |id: &str| diary::AWARDS.iter().find(|a| a.0 == id).map_or("", |a| a.1);
+        let new = diary::award(&mut self.preg.book, &self.sps.book, self.preg.now);
+        let name = diary::award_name;
         let body = match new[..] {
             [] => return,
             [one] => name(one).to_owned(),

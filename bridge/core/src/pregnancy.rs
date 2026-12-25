@@ -1350,14 +1350,14 @@ mod tests {
     #[test]
     fn achievements_come_once() {
         let (mut b, mut r) = (Book::default(), rng());
-        assert!(crate::diary::award(&mut b, 1).is_empty());
+        assert!(crate::diary::award(&mut b, &Default::default(), 1).is_empty());
         let s = b.slots.entry(String::new()).or_default();
         s.start(&Plan { eggs: true, ..plan() }, 41.0, Some(6), 0, &mut r);
         s.give_birth(&plan(), &mut Moves::default(), 5);
-        assert_eq!(crate::diary::award(&mut b, 6), ["begun", "clutch"]);
-        assert!(crate::diary::award(&mut b, 7).is_empty());
+        assert_eq!(crate::diary::award(&mut b, &Default::default(), 6), ["begun", "clutch"]);
+        assert!(crate::diary::award(&mut b, &Default::default(), 7).is_empty());
         b.slots.get_mut("").unwrap().hatch(8, true);
-        assert_eq!(crate::diary::award(&mut b, 9), ["hatched"]);
+        assert_eq!(crate::diary::award(&mut b, &Default::default(), 9), ["hatched"]);
         assert_eq!(b.awards["begun"], 6);
     }
 

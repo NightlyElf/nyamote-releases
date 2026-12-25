@@ -49,26 +49,26 @@ impl Engine {
         let mut add = |id, state, title, text: &str| out.push(Check { id, state, title, text: text.to_owned() });
         let plan = self.plan();
         if self.status.vrchat == Vrc::NotFound {
-            add("vrchat", Bad, "VRChat", "Not found. Start VRChat and turn on OSC in the Action Menu: Options, OSC, Enabled.");
+            add("vrchat", Bad, "VRChat", "Not found. Start it and turn on OSC: Action Menu, Options, OSC, Enabled.");
             return out;
         }
         add("vrchat", Ok, "VRChat", "Connected.");
         let Some(avatar) = &self.avatar else {
-            add("avatar", Bad, "Avatar", "VRChat hasn't said which avatar you wear. Switch to another avatar and back.");
+            add("avatar", Bad, "Avatar", "Not known yet. Switch to another avatar and back.");
             return out;
         };
         if avatar.params.is_empty() {
-            add("avatar", Bad, "Avatar", "It has no parameters that OSC can reach. In the Action Menu, choose Options, OSC, Reset Config.");
+            add("avatar", Bad, "Avatar", "OSC can't reach it. In the Action Menu: Options, OSC, Reset Config.");
             return out;
         }
         let Some(stage) = self.stage_param() else {
-            add("belly", Bad, "Belly", "This avatar has no pregnancy system. Put one on in Unity. If you just did, choose Options, OSC, Reset Config in the Action Menu.");
+            add("belly", Bad, "Belly", "None on this avatar. Add one in Unity. Just did? Action Menu: Options, OSC, Reset Config.");
             return out;
         };
         if avatar.params.get(stage).is_some_and(|p| p.access.writable()) {
             add("belly", Ok, "Belly", "The avatar has a pregnancy system.");
         } else {
-            add("belly", Bad, "Belly", "The avatar has a pregnancy system, but VRChat doesn't let apps change it. Upload it again.");
+            add("belly", Bad, "Belly", "VRChat doesn't let apps change it. Upload the avatar again.");
         }
 
         if self.companion() {
@@ -90,7 +90,7 @@ impl Engine {
 
         let hidden = self.avatar_value(PREG_HIDE).is_some_and(|v| v.as_f32() != 0.0);
         if self.hide_here() && self.running() {
-            add("shown", Warn, "Belly in sight", "Hidden, because this is a public instance. You can show it here on the Pregnancy page.");
+            add("shown", Warn, "Belly in sight", "Hidden in this public instance. You can show it on the Pregnancy page.");
         } else if hidden {
             add("shown", Warn, "Belly in sight", "Hide Belly is on in your avatar's menu, so nobody sees it.");
         } else {
@@ -105,7 +105,7 @@ impl Engine {
             add("sockets", Off, "Sockets", "Someone finishing inside doesn't count. You turned that off.");
         } else if counts == 0 && !depth {
             let text = if sockets.is_empty() {
-                "The avatar has no SPS sockets, so nobody can finish inside. You can still start a pregnancy yourself."
+                "No SPS sockets on this avatar. You can still start one yourself."
             } else {
                 "None of the avatar's sockets count. Pick which ones do in the settings."
             };
@@ -115,7 +115,7 @@ impl Engine {
             add("sockets", Ok, "Sockets", &format!("{n} {} on this avatar.", if n == 1 { "socket counts" } else { "sockets count" }));
             match self.preg.touched {
                 Some(t) => add("contact", Ok, "Contact", &format!("Someone was in {}.", ago(self.preg.now - t))),
-                None => add("contact", Off, "Contact", "Nobody has been in since Nyamote started, so this isn't tested yet. They need contacts allowed, and you too."),
+                None => add("contact", Off, "Contact", "Not tested yet: nobody has been in. You both need contacts allowed."),
             }
             if plan.chance == Chance::Never {
                 add("chance", Warn, "Chance", "It is set to never, so finishing inside does nothing.");
@@ -134,7 +134,7 @@ impl Engine {
             match self.preg.instance {
                 Some(Instance::Public) => add("instance", Ok, "Instance", "This one is public."),
                 Some(Instance::Private) => add("instance", Ok, "Instance", "This one is not public."),
-                None => add("instance", Warn, "Instance", "Nyamote can't tell if this one is public until you join another, so the belly isn't hidden for it. VRChat's logging must be on."),
+                None => add("instance", Warn, "Instance", "Not known until you join another, so the belly isn't hidden. VRChat's logging must be on."),
             }
         }
         if self.safe_mode {

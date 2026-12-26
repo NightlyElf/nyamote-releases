@@ -22,6 +22,7 @@ pub struct VoreSettings {
     pub oral: Way,
     pub cock: Way,
     pub breast: Way,
+    pub anal: Way,
     /// Seconds to go down, 3–600.
     pub swallow_s: u16,
     /// Whoever is held long enough gets digested. Off: they stay until the wearer lets them out.
@@ -38,6 +39,8 @@ pub struct VoreSettings {
     pub viewers_struggle: bool,
     /// Viewers may ask to be eaten; the wearer answers each time.
     pub viewers_ask: bool,
+    /// A yes to them opens a seat in the wearer's own vore system, and closes it again.
+    pub open_seat: bool,
     /// Struggles are felt on the haptic vest.
     pub vest: bool,
     /// Write `chat_text` in the VRChat chatbox while someone is inside.
@@ -56,13 +59,15 @@ pub struct EatenSettings {
     pub sensor: String,
     /// Panels with the card show it, never who.
     pub show: bool,
+    /// What Avatar Comms says about digestion goes on to PreyThing.
+    pub prey_thing: bool,
     /// The chatbox line while the wearer is inside someone. May hold {time} and {stage}.
     pub chat_text: String,
 }
 
 impl Default for EatenSettings {
     fn default() -> Self {
-        Self { on: true, sensor: String::new(), show: true, chat_text: "♡ Inside someone for {time}".into() }
+        Self { on: true, sensor: String::new(), show: true, prey_thing: false, chat_text: "♡ Inside someone for {time}".into() }
     }
 }
 
@@ -73,6 +78,7 @@ impl Default for VoreSettings {
             oral: Way { on: true, ..Way::default() },
             cock: Way::default(),
             breast: Way::default(),
+            anal: Way::default(),
             swallow_s: 20,
             digest: false,
             hold_min: 5,
@@ -81,6 +87,7 @@ impl Default for VoreSettings {
             struggle: true,
             viewers_struggle: true,
             viewers_ask: true,
+            open_seat: false,
             vest: false,
             chatbox: false,
             chat_text: "♡ {inside} inside for {time}".into(),
@@ -121,6 +128,7 @@ impl VoreSettings {
             VoreKind::Oral => &self.oral,
             VoreKind::Cock => &self.cock,
             VoreKind::Breast => &self.breast,
+            VoreKind::Anal => &self.anal,
         }
     }
 
@@ -137,7 +145,7 @@ impl VoreSettings {
     }
 }
 
-/// Our own parameters, for any avatar that wants to talk to us: `Nyamote/Vore/<Oral|Cock|Breast>/<what>`.
+/// Our own parameters, for any avatar that wants to talk to us: `Nyamote/Vore/<Oral|Cock|Breast|Anal>/<what>`.
 /// To us: `In` and `Out` (someone goes in, the last one gets out), `Struggle`. From us: `Size` (0 to 1) and
 /// `Count`. They work without picking them.
 pub fn own(kind: VoreKind, what: &str) -> String {
@@ -145,6 +153,7 @@ pub fn own(kind: VoreKind, what: &str) -> String {
         VoreKind::Oral => "Oral",
         VoreKind::Cock => "Cock",
         VoreKind::Breast => "Breast",
+        VoreKind::Anal => "Anal",
     };
     format!("Nyamote/Vore/{kind}/{what}")
 }
@@ -466,18 +475,18 @@ fn kinds_eaten(b: &Book) -> usize {
 }
 
 pub const AWARDS: &[Award] = &[
-    Award { id: "first", name: "First bite", hint: "Eat someone.", got: |b, _| b.total().eaten > 0 },
-    Award { id: "ten", name: "Regular meals", hint: "Eat 10 people.", got: |b, _| b.total().eaten >= 10 },
-    Award { id: "hundred", name: "Bottomless", hint: "Eat 100 people.", got: |b, _| b.total().eaten >= 100 },
-    Award { id: "three", name: "Full house", hint: "Have 3 people inside at once.", got: |b, _| b.most >= 3 },
-    Award { id: "ways", name: "Three ways in", hint: "Do all three kinds.", got: |b, _| kinds_eaten(b) == VoreKind::ALL.len() },
-    Award { id: "hour", name: "Sleepover", hint: "Hold someone for an hour.", got: |b, now| b.total().longest_ms >= HOUR || b.inside.iter().any(|p| now - p.at >= HOUR) },
-    Award { id: "struggle", name: "Lively one", hint: "Someone struggles 25 times.", got: |b, _| b.inside.iter().any(|p| p.struggles >= 25) || b.past.iter().any(|p| p.struggles >= 25) },
-    Award { id: "gone", name: "Nothing left", hint: "Digest someone.", got: |b, _| b.total().digested > 0 },
-    Award { id: "mercy", name: "Kind heart", hint: "Let 10 people out.", got: |b, _| b.total().out >= 10 },
-    Award { id: "me", name: "Down the hatch", hint: "Get eaten.", got: |b, _| b.me_sum.eaten > 0 },
-    Award { id: "me_hour", name: "Cozy in here", hint: "Stay inside someone for an hour.", got: |b, now| b.me_sum.longest_ms >= HOUR || b.me.as_ref().is_some_and(|t| now - t.at >= HOUR) },
-    Award { id: "me_gone", name: "Part of them now", hint: "Get digested.", got: |b, _| b.me_sum.digested > 0 },
+    Award { id: "first", name: "Swallow, don't spit", hint: "Eat someone.", got: |b, _| b.total().eaten > 0 },
+    Award { id: "ten", name: "Always hungry for more", hint: "Eat 10 people.", got: |b, _| b.total().eaten >= 10 },
+    Award { id: "hundred", name: "Take them all", hint: "Eat 100 people.", got: |b, _| b.total().eaten >= 100 },
+    Award { id: "three", name: "Stuffed full", hint: "Have 3 people inside at once.", got: |b, _| b.most >= 3 },
+    Award { id: "ways", name: "Any hole will do", hint: "Do three kinds.", got: |b, _| kinds_eaten(b) >= 3 },
+    Award { id: "hour", name: "Held deep inside", hint: "Hold someone for an hour.", got: |b, now| b.total().longest_ms >= HOUR || b.inside.iter().any(|p| now - p.at >= HOUR) },
+    Award { id: "struggle", name: "Squirm for me", hint: "Someone struggles 25 times.", got: |b, _| b.inside.iter().any(|p| p.struggles >= 25) || b.past.iter().any(|p| p.struggles >= 25) },
+    Award { id: "gone", name: "Melted into me", hint: "Digest someone.", got: |b, _| b.total().digested > 0 },
+    Award { id: "mercy", name: "Pull-out game", hint: "Let 10 people out.", got: |b, _| b.total().out >= 10 },
+    Award { id: "me", name: "Swallow me whole", hint: "Get eaten.", got: |b, _| b.me_sum.eaten > 0 },
+    Award { id: "me_hour", name: "Warm, wet and tight", hint: "Stay inside someone for an hour.", got: |b, now| b.me_sum.longest_ms >= HOUR || b.me.as_ref().is_some_and(|t| now - t.at >= HOUR) },
+    Award { id: "me_gone", name: "All yours now", hint: "Get digested.", got: |b, _| b.me_sum.digested > 0 },
 ];
 
 /// How far a struggle pushes the slider, `ms` after it began: to and fro, and it fades.
@@ -497,7 +506,7 @@ const OTHER: &[&str] = &[
 
 fn slider_words(kind: VoreKind) -> &'static [&'static str] {
     match kind {
-        VoreKind::Oral => &["belly", "stomach", "tummy", "vore"],
+        VoreKind::Oral | VoreKind::Anal => &["belly", "stomach", "tummy", "vore"],
         VoreKind::Cock => &["balls", "testicle", "testicles", "testes", "scrotum", "nutsack", "ballsack"],
         VoreKind::Breast => &["breast", "breasts", "boob", "boobs", "tits", "bust"],
     }
@@ -612,10 +621,18 @@ mod tests {
     }
 
     #[test]
+    fn every_achievement_has_a_picture() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui/awards");
+        for a in AWARDS {
+            assert!(dir.join(format!("vore_{}.webp", a.id)).is_file(), "{}", a.id);
+        }
+    }
+
+    #[test]
     fn awards_come_once() {
         let mut b = Book::default();
         assert!(b.earn(T0).is_empty());
-        for k in VoreKind::ALL {
+        for k in [VoreKind::Oral, VoreKind::Cock, VoreKind::Breast] {
             b.eat(k, "", None, T0);
         }
         let ids: Vec<_> = b.earn(T0).iter().map(|a| a.id).collect();

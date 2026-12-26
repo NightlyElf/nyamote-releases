@@ -7,7 +7,7 @@
 
 use std::collections::VecDeque;
 
-use nyamote_protocol::bridge::VoreKind;
+use nyamote_protocol::bridge::{LinkWho, VoreKind};
 use serde::{Deserialize, Serialize};
 
 /// The avatar's own contacts, synced so that others see them.
@@ -24,6 +24,8 @@ pub const HUG: &str = "Nyamote/Touch/Hug";
 pub const SHARE: &str = "Nyamote/Near/Share";
 pub const PARTNER: &str = "Nyamote/Near/Partner";
 pub const YES: &str = "Nyamote/Near/Yes";
+/// The switch in the menu: share and accept by itself.
+pub const AUTO: &str = "Nyamote/Near/Auto";
 
 /// VRChat sends parameters a few times a second at best.
 const STEP_MS: i64 = 400;
@@ -38,7 +40,7 @@ const TIMES: usize = 2;
 const MAX_WAITING: usize = 12;
 
 /// What the wearer tells and hears. All off until they turn it on.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NearbySettings {
     pub enabled: bool,
@@ -55,6 +57,33 @@ pub struct NearbySettings {
     pub hug: bool,
     /// Share the panel and partner up in game.
     pub meet: bool,
+    /// What "Auto share" in the avatar's menu does by itself while it is on, and for whom.
+    #[serde(default = "yes")]
+    pub auto_panel: bool,
+    pub auto_partner: bool,
+    pub auto_who: LinkWho,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for NearbySettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            vore: false,
+            digest: false,
+            finish: false,
+            name: false,
+            belly: false,
+            hug: false,
+            meet: false,
+            auto_panel: true,
+            auto_partner: false,
+            auto_who: LinkWho::Friends,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +103,9 @@ pub enum Signal {
     /// The server's number for the sender's panel, and for becoming partners.
     Share(u16),
     Partner(u16),
+    /// The same two from "Auto share". Only an avatar that has it on too listens.
+    AutoShare(u16),
+    AutoPartner(u16),
 }
 
 impl Signal {
@@ -88,6 +120,8 @@ impl Signal {
             Self::Name(n) => (7, n),
             Self::Share(n) => (8, n),
             Self::Partner(n) => (9, n),
+            Self::AutoShare(n) => (10, n),
+            Self::AutoPartner(n) => (11, n),
         }
     }
 
@@ -103,6 +137,8 @@ impl Signal {
             7 => Self::Name(value),
             8 => Self::Share(value),
             9 => Self::Partner(value),
+            10 => Self::AutoShare(value),
+            11 => Self::AutoPartner(value),
             _ => return None,
         })
     }
@@ -345,7 +381,7 @@ mod tests {
     #[test]
     fn what_a_newer_version_says_is_left_out() {
         assert_eq!(Signal::of(20, 1), None);
-        assert_eq!(Signal::of(2, 3), None);
+        assert_eq!(Signal::of(2, 3), Some(Signal::Eat { kind: VoreKind::Anal, digests: false }));
         assert_eq!(Signal::of(4, 900), Some(Signal::Digest(100)));
         assert_ne!(code("Luna"), code("luna"));
         assert_eq!(code(" Luna "), code("Luna"));

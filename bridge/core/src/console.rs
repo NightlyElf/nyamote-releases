@@ -320,7 +320,7 @@ pub fn describe_out(msg: &BridgeMsg) -> Option<Entry> {
         BridgeMsg::CounterReset { kind } => entry(Stats, "Counter reset", format!("{kind:?}").to_lowercase()),
         BridgeMsg::SpsStats { stats } => entry(Stats, "SPS stats", stats.as_ref().map_or_else(|| "nothing to show".into(), sps)),
         BridgeMsg::Vore { status } => entry(Stats, "Vore", status.as_ref().map_or_else(|| "nothing to show".into(), vore)),
-        BridgeMsg::LinkOffer { kind } => entry(Viewers, "Meeting in game", match kind { Some(k) => format!("showing a number, {k:?}").to_lowercase(), None => "stopped".into() }),
+        BridgeMsg::LinkOffer { kind, .. } => entry(Viewers, "Meeting in game", match kind { Some(k) => format!("showing a number, {k:?}").to_lowercase(), None => "stopped".into() }),
         BridgeMsg::LinkHeard { kind, .. } => entry(Viewers, "Meeting in game", format!("yes to someone close, {kind:?}").to_lowercase()),
         BridgeMsg::LinkAnswer { yes, .. } => entry(Viewers, "Meeting in game", if *yes { "you said yes" } else { "you said no" }),
         BridgeMsg::VoreAnswer { yes, .. } => entry(Viewers, if *yes { "Eaten: yes" } else { "Eaten: no" }, "to a viewer who asked"),

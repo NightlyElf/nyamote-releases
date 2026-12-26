@@ -3,9 +3,11 @@
 'use strict';
 
 const vorePage = (() => {
-  const KINDS = ['oral', 'cock', 'breast'];
-  const NAME = { oral: 'Vore', cock: 'Cock vore', breast: 'Breast vore' };
-  const WHERE = { oral: 'belly', cock: 'balls', breast: 'breasts' };
+  const KINDS = ['oral', 'cock', 'breast', 'anal'];
+  const NAME = { oral: 'Vore', cock: 'Cock vore', breast: 'Breast vore', anal: 'Anal vore' };
+  const WHERE = { oral: 'belly', cock: 'balls', breast: 'breasts', anal: 'butt' };
+  /** What grows with them. */
+  const GROWS = { ...WHERE, anal: 'belly' };
   const STAGE = { swallow: 'Going down', held: 'Held', digest: 'Digesting' };
   const EATEN_LINE = '♡ Inside someone for {time}';
   const LINE = '♡ {inside} inside for {time}';
@@ -33,7 +35,7 @@ const vorePage = (() => {
     if (!on.length) return ['warn', 'Pick a kind'];
     if (!status?.avatar_id) return ['warn', 'Waiting for VRChat'];
     const none = (l.vore?.ways ?? []).find((w) => !w.slider);
-    if (none) return ['warn', `No slider for your ${WHERE[none.kind]}`];
+    if (none) return ['warn', `No slider for your ${GROWS[none.kind]}`];
     const n = l.vore?.inside?.length ?? 0;
     return ['ok', n ? `${n} inside` : 'Nobody inside'];
   }
@@ -47,11 +49,11 @@ const vorePage = (() => {
     const note = status?.avatar_id && ['slider', 'sensor', 'tell'].some((f) => w[f] && !own[f]) ? 'Not on the avatar you wear.' : '';
     return card(toggle(NAME[kind], `They end up in your ${WHERE[kind]}.`, w.on, set('on')),
       w.on && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Size slider'),
-        pickButton(w.slider, found ? `Automatic: ${found}` : 'Automatic: none found', { title: `Slider for your ${WHERE[kind]}`, auto: 'Find it on the avatar', fits: (p) => p.kind === 'float' && p.writable }, pick('slider'))),
+        pickButton(w.slider, found ? `Automatic: ${found}` : 'Automatic: none found', { title: `Slider for your ${GROWS[kind]}`, auto: 'Find it on the avatar', fits: (p) => p.kind === 'float' && p.writable }, pick('slider'))),
       w.on && numberRow('Biggest', w.max, 10, 100, set('max'), '%'),
       w.on && el('div', { class: 'row' }, el('span', {}, 'Eats by itself', el('span', { class: 'hint' }, 'When this sensor or toggle goes on.')),
-        pickButton(w.sensor, auto(own.sensor), { title: 'Sensor that eats someone', auto: 'None', fits: (p) => p.kind !== 'int' }, pick('sensor'))),
-      w.on && (w.sensor || own.sensor) && toggle('Let out when it goes off', 'For a toggle that stays on while someone is inside.', w.follow, set('follow')),
+        pickButton(w.sensor, auto(own.system ?? own.sensor), { title: 'Sensor that eats someone', auto: 'None', fits: (p) => p.kind !== 'int' }, pick('sensor'))),
+      w.on && !own.system && (w.sensor || own.sensor) && toggle('Let out when it goes off', 'For a toggle that stays on while someone is inside.', w.follow, set('follow')),
       w.on && el('div', { class: 'row' }, el('span', {}, 'Tell another system', el('span', { class: 'hint' }, 'Set while someone is inside.')),
         pickButton(w.tell, auto(own.tell), { title: 'Parameter to set', auto: 'None', fits: (p) => p.writable && p.name !== found }, pick('tell'))),
       w.on && kind === 'cock' && toggle('Eats from SPS', 'Whoever is all the way on your plug for 3 seconds.', w.sps, set('sps')),
@@ -76,12 +78,14 @@ const vorePage = (() => {
       card(el('div', { class: 'row head' }, 'What viewers can do'),
         toggle('Make them struggle', '', v.viewers_struggle, set('viewers_struggle')),
         toggle('Ask to be eaten', 'You answer each time.', v.viewers_ask, set('viewers_ask')),
+        v.viewers_ask && (l.vore?.opens || v.open_seat) && toggle('Open a seat for them', 'Your vore system goes on when you say yes, and off again after.', v.open_seat, set('open_seat')),
         el('p', { class: 'hint foot-note' }, 'Only on panels with the Vore widget on. They never see names.')),
       card(toggle('I can get eaten', 'Notices it from PreyThing, or another sensor.', v.eaten.on, eset('on')),
         v.eaten.on && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Sensor'),
           pickButton(v.eaten.sensor, l.vore?.me_sensor ? `Automatic: ${l.vore.me_sensor}` : 'Automatic: none found', { title: 'Sensor that feels you got eaten', auto: 'Find it on the avatar', fits: (p) => p.kind !== 'int' },
             (x) => saveInteg((n) => { n.adult.vore.eaten.sensor = x.slice(0, 128); }))),
-        v.eaten.on && toggle('Show it on panels', 'Never who.', v.eaten.show, eset('show'))),
+        v.eaten.on && toggle('Show it on panels', 'Never who.', v.eaten.show, eset('show')),
+        v.eaten.on && (l.vore?.shows || v.eaten.prey_thing) && toggle('Show digestion on PreyThing', 'When Avatar Comms tells how far you are.', v.eaten.prey_thing, eset('prey_thing'))),
       chatboxLink('How many are inside, and for how long.')];
   }
 
@@ -97,11 +101,14 @@ const vorePage = (() => {
 
   // --- home ---
 
-  /** Viewers who ask to be eaten. */
-  const asks = () => (live().asks ?? []).map((a) => el('div', { class: 'card join' },
+  /** Viewers who ask to be eaten, and those whose seat is open. */
+  const asks = () => [...(live().asks ?? []).map((a) => el('div', { class: 'card join' },
     el('span', { class: 'grow' }, el('b', {}, who(a.name)), ` wants to be in your ${WHERE[a.kind]}`),
     btn('Eat', () => send({ do: 'answer', who: a.who, yes: true }), 'primary'),
-    btn('No', () => send({ do: 'answer', who: a.who, yes: false }))));
+    btn('No', () => send({ do: 'answer', who: a.who, yes: false })))),
+  ...(live().waits ?? []).map((w) => el('div', { class: 'card join' },
+    el('span', { class: 'grow' }, `A seat in your ${WHERE[w.kind]} is open for `, el('b', {}, who(w.name))),
+    btn('Close it', () => send({ do: 'close', who: w.who }))))];
 
   // --- the page ---
 
@@ -217,7 +224,8 @@ const vorePage = (() => {
       rows.map(([at, kind, struggles, p, got]) => [when(at / 1000), who(p.name), kind, span(p.until - p.at), struggles, p.end === 'digested' ? 'Digested' : got]), 'Nobody yet.');
     $('vore-got').textContent = `${book.awards.filter((a) => a.at).length} of ${book.awards.length}`;
     $('vore-awards').replaceChildren(...[...book.awards].sort((a, b) => !!b.at - !!a.at).map((a) => el('div', { class: a.at ? 'got' : '' },
-      el('div', {}, el('b', {}, a.name), el('span', { class: 'hint' }, a.at ? when(a.at / 1000) : a.hint)))));
+      el('img', { src: `awards/vore_${a.id}.webp`, width: '64', height: '64', alt: '', loading: 'lazy' }),
+      el('div', {}, el('b', {}, a.name), el('span', { class: 'hint' }, a.hint), el('span', { class: 'hint' }, a.at ? when(a.at / 1000) : 'Not yet')))));
   }
 
   /** The page was opened. */

@@ -9,11 +9,13 @@ use super::{Action, Engine, OscOut};
 use crate::depth::{Zone, ZoneKind};
 use crate::integrations::vest::VestCmd;
 use crate::integrations::xsoverlay::Topic;
-use crate::nearby::{code, Ear, NearbySettings, Signal, Voice, AT_MOUTH, BELLY, HUG, IN, OPEN, OUT};
+use crate::nearby::{code, Ear, NearbySettings, Signal, Voice, AT_MOUTH, AUTO, BELLY, HUG, IN, OPEN, OUT};
 use crate::vore::End;
 
-/// They were at the mouth this long ago at most when they got eaten.
+/// They were at the mouth, or between the breasts, this long ago at most when they got eaten.
 const AT_MOUTH_FOR: i64 = 15_000;
+/// VRChat's own: the wearer sits in a seat, as in most vore systems.
+const SEATED: &str = "InStation";
 /// Someone's plug this deep in the wearer is one that could eat them.
 const DEEP: f32 = 0.5;
 /// The plug was in someone this long ago at most, for a finish to be in them.
@@ -115,6 +117,9 @@ impl Engine {
         if super::meet::pressed(name, before, value) {
             return self.meet_param(name, out);
         }
+        if name == AUTO && value.as_f32() > 0.5 && before.is_some_and(|b| b.as_f32() <= 0.5) {
+            return self.auto_pressed(out);
+        }
         if (name != BELLY && name != HUG) || value.as_f32() <= 0.5 || before.is_none_or(|b| b.as_f32() > 0.5) || self.safe_mode || self.safety != 0 {
             return;
         }
@@ -205,7 +210,7 @@ impl Engine {
         let held = vore && self.nearby.live.held;
         match signal {
             Signal::Eat { kind, .. } => {
-                let close = if kind == VoreKind::Cock { self.nearby.deep_at } else { self.nearby.mouth_at }.is_some_and(|t| now - t <= AT_MOUTH_FOR);
+                let close = if kind == VoreKind::Cock { self.nearby.deep_at } else { self.nearby.mouth_at }.is_some_and(|t| now - t <= AT_MOUTH_FOR) || self.near_on(SEATED);
                 if !vore || !self.integ.settings.adult.vore.eaten.on || !self.nearby.live.open || !close || self.vore.book.me.is_some() {
                     return false;
                 }
@@ -253,12 +258,12 @@ impl Engine {
                 *empty = crate::vore::clean_name(&name);
                 true
             }
-            Signal::Share(n) => {
-                self.meet_heard(out, LinkKind::Panel, n);
+            Signal::Share(n) | Signal::AutoShare(n) => {
+                self.meet_heard(out, LinkKind::Panel, n, matches!(signal, Signal::Share(_)));
                 false
             }
-            Signal::Partner(n) => {
-                self.meet_heard(out, LinkKind::Partner, n);
+            Signal::Partner(n) | Signal::AutoPartner(n) => {
+                self.meet_heard(out, LinkKind::Partner, n, matches!(signal, Signal::Partner(_)));
                 false
             }
             _ => false,
@@ -288,6 +293,9 @@ mod tests {
     const PLUG: &str = "OGB/Pen/P/PenOthers";
     const SOCKET: &str = "OGB/Orf/Pussy/PenOthers";
 
+    /// PreyThing, on the avatar too.
+    const PREY: [&str; 7] = ["GetVored", "StartDigestion", "MidDigestion", "LateDigestion", "Digested", "AllowDigestion", "AllowFatal"];
+
     struct One {
         e: Engine,
         /// What the other's avatar shows, and when it gets here.
@@ -296,12 +304,13 @@ mod tests {
     }
 
     fn all_on() -> NearbySettings {
-        NearbySettings { enabled: true, vore: true, digest: true, finish: true, name: true, belly: true, hug: true, meet: false }
+        NearbySettings { enabled: true, vore: true, digest: true, finish: true, name: true, belly: true, hug: true, ..Default::default() }
     }
 
     fn one(name: &str, others: &[&str], change: &dyn Fn(&mut IntegrationSettings)) -> One {
         let mut params: Vec<(String, ParamKind)> = (0..8).flat_map(|i| [(format!("{OUT}{i}"), Bool), (format!("{IN}{i}"), Bool)]).collect();
-        params.extend([AT_MOUTH, OPEN, BELLY, HUG, "Nyamote/Vore/Oral/In", "Pregnancy/AppHeartbeat"].map(|n| (n.to_owned(), Bool)));
+        params.extend([AT_MOUTH, OPEN, BELLY, HUG, "Nyamote/Vore/Oral/In", "Nyamote/Vore/Breast/In", "Pregnancy/AppHeartbeat"].map(|n| (n.to_owned(), Bool)));
+        params.extend(PREY.map(|n| (n.to_owned(), Bool)));
         params.extend(["Nyamote/Vore/Oral/Size", "Pregnancy/Stage", PLUG, SOCKET].map(|n| (n.to_owned(), Float)));
         let params: Vec<(&str, ParamKind)> = params.iter().map(|(n, k)| (n.as_str(), *k)).collect();
         let mut e = ready();
@@ -399,6 +408,98 @@ mod tests {
         assert_eq!(t.me(), None);
         assert_eq!((t.b.e.vore.book.me_sum.digested, t.a.e.vore.book.total().digested), (1, 1));
         assert!(!t.b.out.iter().chain(&t.a.out).any(|a| matches!(a, Action::Toy { .. } | Action::Shock { .. })));
+    }
+
+    #[test]
+    fn breast_vore_is_told_to_who_was_there() {
+        for there in [true, false] {
+            let mut t = Two::new(&|s| s.adult.vore.breast.on = true, &|_| ());
+            open(&mut t);
+            t.b.e.on_param(AT_MOUTH, Value::Bool(there));
+            t.a.e.on_param("Nyamote/Vore/Breast/In", Value::Bool(true));
+            t.run(10);
+            assert_eq!(t.a.e.vore.book.inside[0].kind, VoreKind::Breast);
+            assert_eq!(t.me().is_some(), there);
+        }
+    }
+
+    #[test]
+    fn whoever_sits_in_their_seat_is_told() {
+        for seated in [true, false] {
+            let mut t = Two::new(&|s| s.adult.vore.anal.on = true, &|_| ());
+            open(&mut t);
+            t.b.e.on_param(SEATED, Value::Bool(seated));
+            t.a.e.vore_command(VoreCmd::Eat { kind: VoreKind::Anal, name: String::new() });
+            t.a.e.near_ate(VoreKind::Anal);
+            t.run(10);
+            assert_eq!(t.me().is_some(), seated);
+        }
+    }
+
+    /// What was written to PreyThing, in order.
+    fn prey(t: &Two) -> Vec<(&str, bool)> {
+        t.b.out.iter().filter_map(|a| if let Action::Osc(OscOut::Param { name, value }) = a { PREY.contains(&name.as_str()).then(|| (name.as_str(), value.as_f32() > 0.5)) } else { None }).collect()
+    }
+
+    fn eaten_with(on: bool, allow: &[&str]) -> Two {
+        let mut t = Two::new(&|_| (), &|s| s.adult.vore.eaten.prey_thing = on);
+        open(&mut t);
+        for n in allow {
+            t.b.e.on_param(n, Value::Bool(true));
+        }
+        t.eat();
+        t
+    }
+
+    #[test]
+    fn digestion_goes_on_to_preything() {
+        const STAGES: [(&str, bool); 6] = [("StartDigestion", true), ("StartDigestion", false), ("MidDigestion", true), ("MidDigestion", false), ("LateDigestion", true), ("LateDigestion", false)];
+        let mut t = eaten_with(true, &["AllowDigestion", "AllowFatal"]);
+        let mut told: Vec<(String, bool)> = prey(&t).iter().map(|p| (p.0.to_owned(), p.1)).collect();
+        t.run(85);
+        told.extend(prey(&t).iter().map(|p| (p.0.to_owned(), p.1)));
+        let told: Vec<(&str, bool)> = told.iter().map(|p| (p.0.as_str(), p.1)).collect();
+        assert_eq!(told[..6], STAGES);
+        assert_eq!(told[6..], [("Digested", true), ("Digested", false)], "for a moment");
+        assert_eq!((t.me(), t.b.e.vore.book.me_sum.digested, t.b.e.vore.book.me_sum.eaten), (None, 1, 1));
+        // No end without the yes to it.
+        let mut t = eaten_with(true, &["AllowDigestion"]);
+        t.run(85);
+        assert!(prey(&t).contains(&("LateDigestion", false)) && !prey(&t).iter().any(|p| p.0 == "Digested"));
+        // Its own numbers aren't ours: half way is not 60 %.
+        let mut t = eaten_with(true, &["AllowDigestion"]);
+        t.run(46);
+        assert!(prey(&t).contains(&("MidDigestion", true)) && (50..60).contains(&t.me().unwrap().1), "{:?}", t.me());
+    }
+
+    #[test]
+    fn preything_is_left_alone_without_a_yes_and_goes_back_when_it_ends() {
+        for (on, allow) in [(false, vec!["AllowDigestion", "AllowFatal"]), (true, vec!["AllowFatal"]), (true, vec!["AllowDigestion", "GetVored"])] {
+            let mut t = eaten_with(on, &allow);
+            t.run(85);
+            assert_eq!(prey(&t), [], "{on} {allow:?}");
+        }
+        for stop in 0..5 {
+            let mut t = eaten_with(true, &["AllowDigestion", "AllowFatal"]);
+            t.run(25);
+            assert_eq!(prey(&t).last().map(|p| p.1).or(Some(true)), Some(true));
+            let extra = match stop {
+                0 => t.b.e.set_safe_mode(true),
+                1 => t.b.e.set_safety(1, true),
+                2 => t.b.e.vore_command(VoreCmd::Left),
+                3 => t.b.e.vore_end(),
+                _ => {
+                    t.b.e.on_param("AllowDigestion", Value::Bool(false));
+                    vec![]
+                }
+            };
+            if stop != 3 {
+                t.run(1);
+            }
+            t.b.out.extend(extra);
+            assert!(prey(&t).contains(&("StartDigestion", false)), "{stop}: {:?}", prey(&t));
+            assert!(!prey(&t).iter().any(|p| p.0 == "Digested"));
+        }
     }
 
     #[test]

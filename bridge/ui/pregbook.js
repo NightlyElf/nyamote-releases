@@ -354,11 +354,12 @@ const pregBook = (() => {
 
   // --- achievements and the card ------------------------------------------------
   const awards = () => {
-    const part = (title, list, hint) => section([title, el('span', { class: 'hint' }, `${list.filter((a) => a.at).length} of ${list.length}`)], hint && el('p', { class: 'hint' }, hint), el('div', { class: 'awards' }, ...[...list].sort((a, b) => !!b.at - !!a.at).map((a) =>
-      el('div', { class: a.at ? 'got' : '' }, el('img', { src: `awards/${a.id}.webp`, width: '64', height: '64', alt: '', loading: 'lazy' }),
-        el('div', {}, el('b', {}, a.name), el('span', { class: 'hint' }, a.how), el('span', { class: 'hint' }, a.at ? date(a.at) : 'Not yet'))))));
-    return [part('Achievements', book.awards.filter((a) => !a.dark)),
-      part('After dark', book.awards.filter((a) => a.dark), integ?.adult.sps.enabled ? '' : 'Most of these need the SPS stats integration.')];
+    const list = book.awards;
+    return [section(['Achievements', el('span', { class: 'hint' }, `${list.filter((a) => a.at).length} of ${list.length}`)],
+      !integ?.adult.sps.enabled && el('p', { class: 'hint' }, 'Some of these need the SPS stats integration.'),
+      el('div', { class: 'awards' }, ...[...list].sort((a, b) => !!b.at - !!a.at).map((a) => el('div', { class: a.at ? 'got' : '' },
+        el('img', { src: `awards/${a.id}.webp`, width: '64', height: '64', alt: '', loading: 'lazy' }),
+        el('div', {}, el('b', {}, a.name), el('span', { class: 'hint' }, a.how), el('span', { class: 'hint' }, a.at ? date(a.at) : 'Not yet'))))))];
   };
 
   /** A picture to share. It never has a name on it. */

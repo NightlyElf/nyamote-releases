@@ -1,10 +1,11 @@
 //! The other way around: the wearer is inside someone. Told by a sensor on their own avatar (the prey
-//! attachment of Killer Kobold's Vore System, our own name, or one they picked), or by the wearer.
+//! attachment of Killer Kobold's Vore System, our own name, or one they picked), or by the wearer. When only
+//! Avatar Comms says how digestion goes, the wearer can have it shown on that attachment too.
 
 use nyamote_protocol::bridge::{VoreEaten, VoreStage};
 use nyamote_protocol::value::ParamKind;
 
-use super::{plain, time, Action, Engine};
+use super::{plain, time, Action, Engine, LOAD_GRACE};
 use crate::integrations::xsoverlay::Topic;
 use crate::vore::{own_eaten, End};
 
@@ -12,6 +13,9 @@ use crate::vore::{own_eaten, End};
 const IN_AFTER: i64 = 2_000;
 /// The sensor can lose them for a moment, or the avatar loads again.
 const OUT_AFTER: i64 = 5_000;
+/// What Avatar Comms tells, as the stages of the attachment.
+const SHOW_AT: [u8; 3] = [1, 50, 75];
+const END_FOR: i64 = 10_000;
 /// What the prey attachment feels while its wearer is digested, and how far that is.
 const DIGEST: [(&str, u8); 3] = [("StartDigestion", 30), ("MidDigestion", 60), ("LateDigestion", 90)];
 
@@ -27,15 +31,42 @@ pub(super) struct Eaten {
     off_since: Option<i64>,
     /// It is over, but the sensor is still on.
     done: bool,
+    /// The attachment itself, whatever the sensor is.
+    prey: Option<PreyThing>,
+    /// The end shows since then.
+    end_at: Option<i64>,
+    /// What we turned on, by avatar.
+    ours: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone)]
+struct PreyThing {
+    sensor: String,
+    stages: [String; 3],
+    /// With the wearer's yes to it.
+    allow: String,
+    end: Option<(String, String)>,
+}
+
+impl Eaten {
+    pub fn shows(&self) -> bool {
+        self.prey.is_some()
+    }
 }
 
 impl Engine {
     pub(super) fn refresh_eaten(&mut self) {
         let cfg = &self.vore_cfg().eaten;
-        let mut e = Eaten { on_since: self.vore.eaten.on_since, off_since: self.vore.eaten.off_since, done: self.vore.eaten.done, ..Eaten::default() };
+        let mut e = Eaten { on_since: self.vore.eaten.on_since, off_since: self.vore.eaten.off_since, done: self.vore.eaten.done, end_at: self.vore.eaten.end_at, ours: self.vore.eaten.ours.clone(), ..Eaten::default() };
         if let Some(a) = self.avatar.as_ref().filter(|_| self.vore_cfg().enabled && cfg.on) {
             let named = |n: &str| a.params.get(n).or_else(|| a.params.values().find(|p| plain(&p.name) == plain(n)));
             let toggle = |n: &str| named(n).filter(|p| p.kind == ParamKind::Bool).map(|p| p.name.clone());
+            let ours = |n: &str| toggle(n).filter(|n| named(n).is_some_and(|p| p.access.writable()));
+            let prey = || {
+                let end = ours("Digested").zip(toggle("AllowFatal"));
+                Some(PreyThing { sensor: toggle("GetVored")?, stages: [ours(DIGEST[0].0)?, ours(DIGEST[1].0)?, ours(DIGEST[2].0)?], allow: toggle("AllowDigestion")?, end })
+            };
+            e.prey = prey();
             e.sensor = match cfg.sensor.trim() {
                 "" => toggle(&own_eaten()).or_else(|| toggle("GetVored")),
                 picked => named(picked).map(|p| p.name.clone()),
@@ -53,10 +84,12 @@ impl Engine {
         let on = |n: &Option<String>| n.as_ref().and_then(|n| self.avatar_value(n)).is_some_and(|v| v.as_f32() > 0.5);
         let e = &self.vore.eaten;
         let felt = on(&e.sensor);
+        // What we show there ourselves says nothing.
+        let told = e.ours.is_empty();
         // Nothing is said about it: then it is allowed.
         let may = |n: &Option<String>| n.is_none() || on(n);
-        let digest = if may(&e.allow) { DIGEST.iter().zip(&e.digest).filter(|(_, n)| on(n)).map(|(d, _)| d.1).max().unwrap_or(0) } else { 0 };
-        let gone = may(&e.allow) && may(&e.allow_end) && on(&e.digested);
+        let digest = if told && may(&e.allow) { DIGEST.iter().zip(&e.digest).filter(|(_, n)| on(n)).map(|(d, _)| d.1).max().unwrap_or(0) } else { 0 };
+        let gone = told && may(&e.allow) && may(&e.allow_end) && on(&e.digested);
 
         let e = &mut self.vore.eaten;
         if felt {
@@ -106,6 +139,48 @@ impl Engine {
             return true;
         }
         changed
+    }
+
+    /// Digestion as Avatar Comms tells it, on PreyThing: one stage at a time, and the end for a moment. Each only
+    /// with the wearer's yes in PreyThing's own menu, and not while its own sensor feels a system that does it.
+    pub(super) fn eaten_show(&mut self, out: &mut Vec<Action>, stop: bool) {
+        let now = self.vore.now;
+        let Some(avatar) = self.avatar.as_ref().map(|a| a.id.clone()) else { return };
+        let on = |n: &String| self.avatar_value(n).is_some_and(|v| v.as_f32() > 0.5);
+        let e = &self.vore.eaten;
+        let ready = self.vore.loaded_at.is_some_and(|t| now - t >= LOAD_GRACE);
+        let open = !stop && ready && self.vore_cfg().eaten.prey_thing && !self.safe_mode && self.safety == 0;
+        let prey = e.prey.as_ref().filter(|p| open && on(&p.allow) && !on(&p.sensor));
+        let me = self.vore.book.me.as_ref();
+        let held = self.nearby.live.held;
+        let showed = e.ours.iter().any(|o| o.0 == avatar);
+        let ended = me.is_none() && showed && self.vore.book.me_past.back().is_some_and(|p| p.end == End::Digested);
+        let end_at = e.end_at.or(ended.then_some(now)).filter(|t| me.is_none() && now - t < END_FOR);
+        let want = prey.and_then(|p| match me {
+            Some(me) if held => SHOW_AT.iter().rposition(|at| me.digest >= *at).map(|i| p.stages[i].clone()),
+            None if end_at.is_some() => p.end.as_ref().filter(|(_, allow)| on(allow)).map(|(end, _)| end.clone()),
+            _ => None,
+        });
+        if want.is_none() && !showed {
+            self.vore.eaten.end_at = None;
+            return;
+        }
+        self.vore.eaten.end_at = end_at.filter(|_| want.is_some());
+        // What was left on when the avatar changed waits until it is worn again.
+        if !ready && !stop {
+            return;
+        }
+        let (mine, mut ours): (Vec<_>, Vec<_>) = std::mem::take(&mut self.vore.eaten.ours).into_iter().partition(|o| o.0 == avatar && Some(&o.1) != want.as_ref());
+        for (_, name) in mine {
+            self.vore_set(out, &name, false);
+        }
+        if let Some(name) = want {
+            if !ours.iter().any(|o| o.0 == avatar) {
+                self.vore_set(out, &name, true);
+                ours.push((avatar, name));
+            }
+        }
+        self.vore.eaten.ours = ours;
     }
 
     /// The wearer says that it is over. The sensor may still be on.

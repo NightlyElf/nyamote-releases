@@ -837,7 +837,7 @@ impl Engine {
             ServerMsg::Looks { list } => self.status.looks = list,
             ServerMsg::Cycle { start, length, fertile } => self.on_cycle(start, length, fertile),
             ServerMsg::LinkCode { kind, code } => self.on_link_code(kind, code),
-            ServerMsg::LinkAsk { id, kind, name } => self.on_link_ask(&mut out, id, kind, &name),
+            ServerMsg::LinkAsk { id, kind, name, friend } => self.on_link_ask(&mut out, id, kind, &name, friend),
             ServerMsg::LinkDone { kind, yes, name, panel, pass } => self.on_link_done(&mut out, kind, yes, &name, panel, pass),
             ServerMsg::Partners { names } => self.meet.live.partners = names.iter().map(|n| crate::vore::clean_name(n)).filter(|n| !n.is_empty()).take(50).collect(),
         }

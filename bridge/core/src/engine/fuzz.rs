@@ -25,8 +25,9 @@ const NAMES: &[&str] = &[
     "Nyamote/PanelLock", "Nyamote/Safety/1", "Nyamote/Safety/2", "Nyamote/Safety/33", "Nyamote/Touch/HeadPat", "Nyamote/Touch/Boop",
     "Nyamote/Touch/Belly", "Nyamote/Touch/Hug", "Nyamote/Vore/Oral/In", "Nyamote/Vore/Oral/Size", "Nyamote/Vore/Oral/Out",
     "Nyamote/Vore/Oral/Struggle", "Nyamote/Vore/Oral/Count", "Nyamote/Vore/Cock/In", "Nyamote/Vore/Cock/Size", "Nyamote/Vore/Breast/In",
-    "Nyamote/Vore/Breast/Size", "Nyamote/Vore/Eaten", "Nyamote/Vore/Open", "Nyamote/Near/Out", "Nyamote/Near/In", "Nyamote/Near/Mouth",
-    "Nyamote/Near/Yes", "Nyamote/Near/Share", "Nyamote/Near/Partner", "Nyamote/Womb/Species", "VF12_Prey", "VF12_Carrier", "VF12_Squirm",
+    "Nyamote/Vore/Breast/Size", "BV_On", "Vore", "Chair2_On", "L_BreastPreyDetected", "Rev CV/Enable", "Rev CV/A/Enable", "Rev CV/B/Enable", "Seat1/Toggle", "VF12_Poseball", "StartDigestion", "MidDigestion", "LateDigestion", "Digested", "AllowDigestion", "AllowFatal", "Rev CV/A/Into Ball.L", "Rev CV/B/Into Ball.R", "Colon/Toggle", "Seat1/Location", "InStation",
+    "Nyamote/Vore/Eaten", "Nyamote/Vore/Open", "Nyamote/Near/Out", "Nyamote/Near/In", "Nyamote/Near/Mouth",
+    "Nyamote/Near/Yes", "Nyamote/Near/Share", "Nyamote/Near/Partner", "Nyamote/Near/Auto", "Nyamote/Womb/Species", "VF12_Prey", "VF12_Carrier", "VF12_Squirm",
     "VF12_Churn", "GetVored", "VF31_Cock_Stream", "VF31_Cock_Shoot", "TWEmergencyStop", "Pregnancy/Stage", "Pregnancy/Active",
     "Pregnancy/AppActive", "Pregnancy/AppHeartbeat", "Pregnancy/BellyExtra", "Pregnancy/BabyCount", "Pregnancy/Labor", "Pregnancy/Fertile",
     "Pregnancy/FertileLevel", "Pregnancy/FetalMovement", "Pregnancy/HideBelly", "Pregnancy/Visibility", "Pregnancy/Waiting",
@@ -198,7 +199,7 @@ impl Fuzz {
                 1 => ParamKind::Float,
                 2 => ParamKind::Bool,
                 _ if float => ParamKind::Float,
-                _ if n.contains("Stage") || n.contains("Out") || n.contains("Count") => ParamKind::Int,
+                _ if n.contains("Stage") || n.contains("Out") || n.contains("Count") || n.contains("Location") => ParamKind::Int,
                 _ => ParamKind::Bool,
             };
             let value = self.r.gen_bool(0.8).then(|| self.value().coerce(kind));
@@ -273,7 +274,7 @@ impl Fuzz {
             21 => ServerMsg::VoreStruggle { who, name: self.person() },
             22 => ServerMsg::Cycle { start: self.r.gen(), length: *[0, -1, 1, 86_400, i64::MAX].choose(&mut self.r).unwrap(), fertile: self.r.gen() },
             23 => ServerMsg::LinkCode { kind: link, code: self.r.gen() },
-            24 => ServerMsg::LinkAsk { id: self.r.gen_range(0..5), kind: link, name: self.person() },
+            24 => ServerMsg::LinkAsk { id: self.r.gen_range(0..5), kind: link, name: self.person(), friend: self.r.gen() },
             _ => ServerMsg::LinkDone { kind: link, yes: self.r.gen(), name: self.person(), panel: Some("p".into()), pass: Some("x".into()) },
         }
     }
@@ -301,7 +302,7 @@ impl Fuzz {
 
     fn vore(&mut self) -> VoreCmd {
         let id = self.r.gen_range(0..8);
-        match self.r.gen_range(0..15) {
+        match self.r.gen_range(0..16) {
             0..=3 => VoreCmd::Eat { kind: *VoreKind::ALL.choose(&mut self.r).unwrap(), name: self.person() },
             4 => VoreCmd::Out { id },
             5 => VoreCmd::OutAll,
@@ -313,6 +314,7 @@ impl Fuzz {
             11 => VoreCmd::Struggle,
             12 => VoreCmd::Squirm,
             13 => VoreCmd::Answer { who: format!("w{}", self.r.gen_range(0..4)), yes: self.r.gen() },
+            14 => VoreCmd::Close { who: format!("w{}", self.r.gen_range(0..4)) },
             _ => VoreCmd::Reset,
         }
     }
@@ -428,11 +430,12 @@ impl Fuzz {
                 vec![]
             }
             82 | 83 => {
-                let c = match self.r.gen_range(0..4) {
+                let c = match self.r.gen_range(0..5) {
                     0 => meet::MeetCmd::Offer { kind: *[None, Some(LinkKind::Panel), Some(LinkKind::Partner)].choose(&mut self.r).unwrap() },
                     1 => meet::MeetCmd::Near { code: self.r.gen(), yes: self.r.gen() },
                     2 => meet::MeetCmd::Answer { id: self.r.gen_range(0..5), yes: self.r.gen() },
-                    _ => meet::MeetCmd::Open,
+                    3 => meet::MeetCmd::Auto { on: self.r.gen() },
+                    _ => meet::MeetCmd::Open { id: self.r.gen_range(0..5) },
                 };
                 self.log.push(format!("meet {c:?}"));
                 self.e.meet_command(c)

@@ -266,7 +266,7 @@ function render() {
     el('span', { class: 'grow' }, el('b', {}, pregBook.who(a.name)), ` wants to join ${a.panel}`),
     el('button', { class: 'small primary', onclick: () => invoke('answer_ask', { viewer: a.viewer, admit: true }) }, 'Let in'),
     el('button', { class: 'small', onclick: () => invoke('answer_ask', { viewer: a.viewer, admit: false }) }, 'No')))],
-  [s.asks, s.integrations?.vore?.asks, s.integrations?.meet?.near, s.integrations?.meet?.asks, crowd]);
+  [s.asks, s.integrations?.vore?.asks, s.integrations?.vore?.waits, s.integrations?.meet?.near, s.integrations?.meet?.asks, crowd]);
 
   // notices, newest first
   const nkeys = s.notices.map((x) => `${x.level}|${x.title}|${x.body}`);
@@ -851,7 +851,7 @@ function vestCards(i, live) {
     others && toggle('Headpats and boops', `On your shoulders and chest.${needs(i.counters.headpat.enabled || i.counters.boop.enabled, 'a headpat or boop counter')}`, v.touches, set('touches')),
     others && toggle('SPS depth', `Low in your belly.${needs(i.adult.sps.enabled || i.adult.thrust.enabled, 'SPS stats')}`, v.deep, set('deep')),
     others && toggle('Vore struggles', `In your belly.${needs(i.adult.vore.enabled, 'Vore')}`, i.adult.vore.vest, (n, x) => { n.adult.vore.vest = x; }),
-    others && toggle('Hugs from avatars nearby', `All around you.${needs(i.nearby.enabled, 'Avatars nearby')}`, i.nearby.hug, (n, x) => { n.nearby.hug = x; }),
+    others && toggle('Hugs from avatars nearby', `All around you.${needs(i.nearby.enabled, 'Avatar Comms')}`, i.nearby.hug, (n, x) => { n.nearby.hug = x; }),
     v.kind === 'bhaptics' && el('p', { class: 'hint foot-note' }, 'Touches in VRChat come from bHaptics Player itself.'))];
 }
 
@@ -964,6 +964,25 @@ const INTEGS = [
     state: (i, live) => !i.vest.enabled ? ['off', 'Off'] : live.vest === 'ready' ? ['ok', 'Connected'] : ['warn', vestText(i.vest, live)],
     cards: vestCards },
 
+  { id: 'nearby', name: 'Avatar Comms', group: 'avatar',
+    on: (i) => i.nearby.enabled,
+    state: (i, live) => !i.nearby.enabled ? ['off', 'Off'] : live.nearby?.ready ? ['ok', 'Ready'] : ['warn', status?.avatar_id ? 'Not on this avatar' : 'Waiting for VRChat'],
+    cards: (i) => {
+      const n = i.nearby, set = (f) => (s, v) => { s.nearby[f] = v; };
+      const main = card(toggle('Avatar Comms', 'Your avatar talks to other Nyamote avatars.', n.enabled, set('enabled')),
+        n.enabled && el('p', { class: 'hint foot-note' }, 'Needs "Talk to other avatars" from our Unity package, on both avatars.'));
+      if (!n.enabled) return [main];
+      return [main,
+        card(toggle('Vore', 'You both know who got eaten, let out or digested.', n.vore, set('vore')),
+          n.vore && toggle('They may digest me', 'Off: you just get out at the end.', n.digest, set('digest')),
+          n.vore && !(i.adult.vore.enabled && i.adult.vore.eaten.on) && openRow('vore', false, 'Vore')),
+        card(toggle('Finishing inside', 'The amount goes to their pregnancy, and theirs to yours.', n.finish, set('finish'))),
+        card(toggle('Tell my name', 'Anyone close with a matching avatar could read it.', n.name, set('name')),
+          el('p', { class: 'hint foot-note' }, 'Only when you eat someone, get eaten or finish inside.'),
+          i.adult.pregnancy.enabled && i.adult.pregnancy.plan.people ? null : el('p', { class: 'hint foot-note' }, 'To know theirs, turn on "Save who was there" in Pregnancy.')),
+        card(toggle('Belly touches', 'A hand on your belly gets a little kick, from week 16.', n.belly, set('belly')),
+          el('p', { class: 'hint foot-note' }, 'Any avatar can fake all of these, but none reaches a shocker or toy.'))].flatMap((c, at) => (at === 0 ? [c, meetCard(i), autoCard(i), i.nearby.meet && panelsCard()].filter(Boolean) : [c]));
+    } },
   // NSFW
   { id: 'openshock', name: 'OpenShock', adult: true,
     on: (i) => i.adult.openshock.enabled,
@@ -1064,25 +1083,6 @@ const INTEGS = [
     on: (i) => i.adult.vore.enabled,
     state: vorePage.state,
     cards: vorePage.cards },
-  { id: 'nearby', name: 'Avatars nearby', adult: true, group: 'avatar',
-    on: (i) => i.nearby.enabled,
-    state: (i, live) => !i.nearby.enabled ? ['off', 'Off'] : live.nearby?.ready ? ['ok', 'Ready'] : ['warn', status?.avatar_id ? 'Not on this avatar' : 'Waiting for VRChat'],
-    cards: (i) => {
-      const n = i.nearby, set = (f) => (s, v) => { s.nearby[f] = v; };
-      const main = card(toggle('Avatars nearby', 'Your avatar talks to other Nyamote avatars.', n.enabled, set('enabled')),
-        n.enabled && el('p', { class: 'hint foot-note' }, 'Needs "Talk to other avatars" from our Unity package, on both avatars.'));
-      if (!n.enabled) return [main];
-      return [main,
-        card(toggle('Vore', 'You both know who got eaten, let out or digested.', n.vore, set('vore')),
-          n.vore && toggle('They may digest me', 'Off: you just get out at the end.', n.digest, set('digest')),
-          n.vore && !(i.adult.vore.enabled && i.adult.vore.eaten.on) && openRow('vore', false, 'Vore')),
-        card(toggle('Finishing inside', 'The amount goes to their pregnancy, and theirs to yours.', n.finish, set('finish'))),
-        card(toggle('Tell my name', 'Anyone close with a matching avatar could read it.', n.name, set('name')),
-          el('p', { class: 'hint foot-note' }, 'Only when you eat someone, get eaten or finish inside.'),
-          i.adult.pregnancy.enabled && i.adult.pregnancy.plan.people ? null : el('p', { class: 'hint foot-note' }, 'To know theirs, turn on "Save who was there" in Pregnancy.')),
-        card(toggle('Belly touches', 'A hand on your belly gets a little kick, from week 16.', n.belly, set('belly')),
-          el('p', { class: 'hint foot-note' }, 'Any avatar can fake all of these, but none reaches a shocker or toy.'))].flatMap((c, at) => (at === 0 ? [c, meetCard(i)] : [c]));
-    } },
 ].filter((x) => !(LINUX && x.windows));
 
 // A group without integrations on this system gets no filter.
@@ -1892,8 +1892,38 @@ function meetCard(i) {
       el('button', { class: 'small', id: 'meet-panel', onclick: () => meet({ do: 'offer', kind: meetKind() === 'panel' ? null : 'panel' }) }, 'Share')),
     on && el('div', { class: 'row' }, el('span', {}, 'Partner up', el('span', { class: 'hint' }, 'You become friends with each other\'s panel.')),
       el('button', { class: 'small', id: 'meet-partner', onclick: () => meet({ do: 'offer', kind: meetKind() === 'partner' ? null : 'partner' }) }, 'Start')),
-    on && liveRow('Last panel you got', 'meet-got'),
     on && el('p', { class: 'hint foot-note' }, 'Your avatar\'s menu has these buttons too. The other one sees your Nyamote name.'));
+}
+
+/** The switch in the avatar's menu, and what it may do. */
+function autoCard(i) {
+  const n = i.nearby, set = (f) => (s, v) => { s.nearby[f] = v; };
+  if (!n.meet) return null;
+  const pick = el('select', { 'aria-label': 'With', onchange: async () => {
+    const to = pick.value;
+    if (to === 'anyone' && !await ask('Strangers next to you get what you share, without asking. Safety mode stops it.', { title: 'Share with anyone?', ok: 'Turn on', danger: true })) return renderInteg();
+    saveInteg((s) => set('auto_who')(s, to));
+  } }, el('option', { value: 'friends' }, 'Friends on Nyamote'), el('option', { value: 'anyone' }, 'Anyone close by'));
+  pick.value = n.auto_who;
+  const who = el('div', { class: 'row' }, el('span', { class: 'dim' }, 'With'), pick);
+  return card(
+    el('label', { class: 'row switch' }, el('span', {}, 'Auto share', el('span', { class: 'hint', id: 'auto-hint' })),
+      el('input', { type: 'checkbox', id: 'auto-on', onchange: (e) => meet({ do: 'auto', on: e.target.checked }) }), el('span', { class: 'knob' })),
+    who,
+    toggle('My panel', 'You use each other\'s panels without asking.', n.auto_panel, set('auto_panel')),
+    n.auto_who === 'anyone' && n.auto_panel && el('p', { class: 'hint warn foot-note' }, 'Strangers next to you can then control all that is on your panel.'),
+    toggle('Partner up', 'You become partners without asking.', n.auto_partner, set('auto_partner')),
+    n.auto_who === 'anyone' && n.auto_partner && el('p', { class: 'hint warn foot-note' }, 'Strangers can then become partners and keep access to your panel.'));
+}
+
+/** The panels others gave the wearer in game. */
+const panelsCard = () => el('div', { class: 'card rows' }, el('div', { class: 'row' }, el('b', {}, 'Panels you got')), el('div', { id: 'meet-panels', class: 'rows' }));
+
+function drawPanels(list) {
+  const box = $('meet-panels');
+  if (box) fill(box, list.length ? list.map((p) => el('div', { class: 'row' }, el('span', {}, pregBook.who(p.name)),
+    el('button', { class: 'small', onclick: () => meet({ do: 'open', id: p.id }) }, 'Open')))
+    : [el('div', { class: 'row' }, el('span', { class: 'dim' }, 'None yet'))], list.map((p) => p.id));
 }
 const meetKind = () => status?.integrations?.meet?.offering ?? null;
 
@@ -2110,8 +2140,13 @@ function renderLive() {
   set('live-speech-pack2', packText(live.speech?.pack2));
   set('meet-panel', meetKind() === 'panel' ? 'Stop' : 'Share');
   set('meet-partner', meetKind() === 'partner' ? 'Stop' : 'Start');
-  const got = live.meet?.got;
-  set('meet-got', got ? pregBook.who(got) : 'None yet');
+  drawPanels(live.meet?.panels ?? []);
+  const auto = $('auto-on'), has = live.meet?.auto;
+  if (auto) {
+    auto.checked = has === true;
+    auto.disabled = has == null;
+    $('auto-hint').textContent = has != null ? 'The same switch is in your avatar\'s menu.' : status.avatar_id ? 'Update your avatar with our newest Unity package.' : 'Waiting for VRChat.';
+  }
   set('live-caption', captionText(live.caption, live.speech));
   set('live-caption-text', live.caption?.text || 'Nothing');
   const h = live.height ?? {};

@@ -10,6 +10,8 @@ use rand::Rng;
 use serde::{Deserialize, Serialize};
 
 mod eaten;
+mod known;
+mod open;
 
 use super::cum::plain;
 use super::sps::chat_line;
@@ -22,8 +24,12 @@ use crate::vore::{self, clean_name, own, Book, Past, PastTrip, Prey, Sum, VoreSe
 const MOVE_EVERY: i64 = 100;
 /// The most a size changes in a second, so letting someone out is seen.
 const SPEED: f64 = 0.5;
+/// A struggle moves another system's own slider this many times as far as a size.
+const SHAKE: f64 = 3.0;
 /// A slider that is this close is there. VRChat syncs in steps of about 0.008.
 const NEAR: f32 = 0.004;
+/// One for each of [`VoreKind::ALL`].
+const KINDS: usize = VoreKind::ALL.len();
 /// Set once more this long after the avatar loaded, for what VRChat missed.
 const RESEND: [i64; 2] = [3_000, 10_000];
 /// What an avatar reports this soon after it loaded is not someone going in.
@@ -68,6 +74,8 @@ pub enum VoreCmd {
     Squirm,
     /// To a viewer who asked.
     Answer { who: String, yes: bool },
+    /// Don't wait for them any more.
+    Close { who: String },
     /// Forget everything that is over.
     Reset,
 }
@@ -81,6 +89,8 @@ pub struct VoreWay {
     pub size: u8,
     /// What eats someone, and what is told that someone is inside: picked, or our own on this avatar.
     pub sensor: Option<String>,
+    /// The system whose seats eat someone, instead of a sensor.
+    pub system: Option<&'static str>,
     pub tell: Option<String>,
 }
 
@@ -106,6 +116,14 @@ pub struct VoreAsk {
     at: i64,
 }
 
+/// Someone whose seat is open.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct VoreWait {
+    pub who: String,
+    pub name: String,
+    pub kind: VoreKind,
+}
+
 /// What the window shows live.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct VoreLive {
@@ -113,6 +131,11 @@ pub struct VoreLive {
     pub ways: Vec<VoreWay>,
     pub inside: Vec<VoreIn>,
     pub asks: Vec<VoreAsk>,
+    pub waits: Vec<VoreWait>,
+    /// This avatar has a seat that we can open.
+    pub opens: bool,
+    /// PreyThing is there to show digestion.
+    pub shows: bool,
     /// How many times the wearer still comes three times as much.
     pub boost: u32,
     /// The wearer is inside someone.
@@ -141,6 +164,7 @@ pub struct VoreBook {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct VoreAward {
+    pub id: &'static str,
     pub name: &'static str,
     pub hint: &'static str,
     /// When; `None`: not yet.
@@ -152,21 +176,28 @@ pub(super) struct Vore {
     pub(super) book: Book,
     pub live: VoreLive,
     /// The slider of each kind on the avatar worn now, in [`VoreKind::ALL`] order.
-    sliders: [Option<String>; 3],
-    sensors: [Option<String>; 3],
-    tells: [Option<(String, ParamKind)>; 3],
+    sliders: [Option<String>; KINDS],
+    sensors: [Option<String>; KINDS],
+    tells: [Option<(String, ParamKind)>; KINDS],
+    /// Where someone can be, in another system on this avatar.
+    seats: Vec<known::Seat>,
     /// Killer Kobold's Vore System on this avatar: its toggles for squirming and churning.
     squirm: Option<String>,
     churn: Option<String>,
+    /// And what lets someone in there, when `Prey` says they are.
+    kobold: Vec<String>,
+    /// Viewers whose seat is open, and the switches we turned on for them.
+    waits: Vec<open::Wait>,
+    opened: Vec<open::Opened>,
     /// What we told that isn't zero, to take it back.
     told: BTreeMap<String, ParamKind>,
     eaten: eaten::Eaten,
     /// Someone gets out: the last one, or everyone.
     freed: Vec<(VoreKind, bool)>,
     /// How big each is now, on its way to where it should be.
-    size: [f64; 3],
+    size: [f64; KINDS],
     /// When each last began to struggle.
-    shook: [i64; 3],
+    shook: [i64; KINDS],
     /// For the vest, 0 to 1.
     pub felt: f64,
     next_struggle: i64,
@@ -202,6 +233,7 @@ fn part(kind: VoreKind) -> &'static str {
         VoreKind::Oral => "belly",
         VoreKind::Cock => "balls",
         VoreKind::Breast => "breasts",
+        VoreKind::Anal => "butt",
     }
 }
 
@@ -238,7 +270,7 @@ impl Engine {
             most: b.most,
             me_past: b.me_past.iter().rev().cloned().collect(),
             me_sum: b.me_sum,
-            awards: AWARDS.iter().map(|a| VoreAward { name: a.name, hint: a.hint, at: b.awards.get(a.id).copied() }).collect(),
+            awards: AWARDS.iter().map(|a| VoreAward { id: a.id, name: a.name, hint: a.hint, at: b.awards.get(a.id).copied() }).collect(),
         }
     }
 
@@ -261,7 +293,7 @@ impl Engine {
                 "" if fits(&own(kind, "Size")) => Some(own(kind, "Size")),
                 "" => vore::slider(kind, a.params.values().filter(|p| p.access.writable() && !is_reserved(&p.name)).map(|p| (p.name.as_str(), p.kind)))
                     // A pregnancy system's belly has a size beyond the pregnancy itself.
-                    .or_else(|| (kind == VoreKind::Oral && fits(PREG_EXTRA)).then(|| PREG_EXTRA.to_owned())),
+                    .or_else(|| (matches!(kind, VoreKind::Oral | VoreKind::Anal) && fits(PREG_EXTRA)).then(|| PREG_EXTRA.to_owned())),
                 own => named(own).map(|p| p.name.clone()).filter(|n| fits(n) && !is_reserved(n)),
             }
         });
@@ -271,11 +303,24 @@ impl Engine {
         let prey = toggle("Prey").filter(|_| kobold);
         let ours = |n: &str| toggle(n).filter(|n| kobold && prey.is_some() && named(n).is_some_and(|p| p.access.writable()));
         let (squirm, churn) = (ours("Squirm"), ours("Churn"));
+        let writable = |n: &String| named(n).is_some_and(|p| p.access.writable()) && !is_reserved(n);
+        let mut seats = known::seats(self.avatar.iter().flat_map(|a| a.params.values()).map(|p| (p.name.as_str(), p.kind)));
+        // A sensor the wearer picked comes first.
+        seats.retain(|s| s.kind.is_some_and(|k| cfg.on(k) && cfg.way(k).sensor.trim().is_empty()));
+        for s in &mut seats {
+            s.go_on(&self.vore.seats);
+            if !s.opens.iter().all(writable) {
+                s.opens.clear();
+            }
+        }
         let sensors = VoreKind::ALL.map(|kind| match cfg.way(kind).sensor.trim() {
-            _ if !cfg.on(kind) => None,
+            _ if !cfg.on(kind) || seats.iter().any(|s| s.kind == Some(kind)) => None,
             "" => toggle(&own(kind, "In")).or_else(|| prey.clone().filter(|_| kind == VoreKind::Oral)),
             picked => named(picked).map(|p| p.name.clone()),
         });
+        let doors: Vec<String> = ["Carrier", "Poseball"].iter().filter_map(|n| toggle(n)).filter(writable).collect();
+        let theirs = prey.is_some() && sensors[at(VoreKind::Oral)] == prey && cfg.oral.sensor.trim().is_empty() && doors.len() == 2;
+        let kobold = if theirs { doors } else { Vec::new() };
         let tells = VoreKind::ALL.map(|kind| {
             let name = match cfg.way(kind).tell.trim() {
                 "" => own(kind, "Count"),
@@ -285,8 +330,10 @@ impl Engine {
             named(&name).filter(|p| cfg.on(kind) && p.access.writable() && !found.iter().flatten().any(|s| *s == p.name)).map(|p| (p.name.clone(), p.kind))
         });
         (self.vore.sensors, self.vore.tells, self.vore.squirm, self.vore.churn) = (sensors, tells, squirm, churn);
+        self.vore.kobold = kobold;
         self.refresh_eaten();
         self.vore.sliders = found;
+        self.vore.seats = seats;
     }
 
     pub(super) fn vore_loaded(&mut self) {
@@ -294,6 +341,8 @@ impl Engine {
         (v.loaded_at, v.resent) = (None, 0);
         v.bitten.clear();
         v.freed.clear();
+        v.seats.clear();
+        v.waits.clear();
         v.told.clear();
         v.untold.clear();
     }
@@ -446,11 +495,15 @@ impl Engine {
             VoreCmd::Answer { who, yes } => {
                 let Some(i) = self.vore.asks.iter().position(|a| a.who == who) else { return out };
                 let ask = self.vore.asks.remove(i);
-                let yes = yes && self.vore_eat(&mut out, ask.kind, &ask.name, Some(ask.who.clone()));
+                let yes = yes && (self.vore_open(&mut out, &ask) || self.vore_eat(&mut out, ask.kind, &ask.name, Some(ask.who.clone())));
                 if !yes {
                     self.vore.refused.insert(ask.who.clone(), now);
                 }
                 self.server(&mut out, BridgeMsg::VoreAnswer { who: ask.who, yes });
+            }
+            VoreCmd::Close { who } => {
+                self.vore_no_show(|w| w.who == who);
+                self.vore_shut(&mut out, false);
             }
             VoreCmd::Reset => {
                 let b = &mut self.vore.book;
@@ -492,6 +545,40 @@ impl Engine {
         let kind = p.kind;
         self.vore.book.sums.entry(kind).or_default().struggles += 1;
         self.vore.shook[at(kind)] = self.vore.now;
+        true
+    }
+
+    /// Who went in and out of another system's seats. True when someone got out.
+    fn vore_seats(&mut self, out: &mut Vec<Action>, now: i64) -> bool {
+        if self.vore.loaded_at.is_none_or(|t| now - t < LOAD_GRACE) {
+            return false;
+        }
+        let mut left = false;
+        let mut seats = std::mem::take(&mut self.vore.seats);
+        for s in &mut seats {
+            match (s.look(|n| self.avatar_value(n), now), s.kind) {
+                (Some(known::Change::In), Some(kind)) if !self.safe_mode && self.safety == 0 => {
+                    if self.vore_let_in(out, kind, Some(&s.opens)) {
+                        s.who = self.vore.book.inside.last().map(|p| p.id);
+                    }
+                }
+                // Getting out works in Safety mode too.
+                (Some(known::Change::Out), _) => left |= s.who.take().is_some_and(|id| self.vore.book.out(id, now).is_some()),
+                _ => {}
+            }
+        }
+        self.vore.seats = seats;
+        left
+    }
+
+    /// Someone went in by themselves: who waited for that, or anyone.
+    fn vore_let_in(&mut self, out: &mut Vec<Action>, kind: VoreKind, seat: Option<&[String]>) -> bool {
+        let (name, who) = self.vore_came(kind, seat).map(|w| (w.name, Some(w.who))).unwrap_or_default();
+        if !self.vore_eat(out, kind, &name, who) {
+            return false;
+        }
+        self.near_ate(kind);
+        self.vr(out, Topic::Vore, 5, "Someone went in", format!("They are in your {}.", part(kind)));
         true
     }
 
@@ -563,6 +650,10 @@ impl Engine {
         let who: String = who.chars().take(64).collect();
         let (cfg, v) = (self.vore_cfg(), &self.vore);
         let open = self.devices_allowed() && self.safety == 0 && cfg.on(kind) && cfg.viewers_ask;
+        if open && v.waits.iter().any(|w| w.who == who) {
+            self.server(&mut out, BridgeMsg::VoreAnswer { who, yes: true });
+            return out;
+        }
         let again = v.refused.get(&who).is_some_and(|t| v.now - t < ASK_AGAIN);
         let here = v.asks.iter().any(|a| a.who == who) || v.book.inside.iter().any(|p| p.who.as_ref() == Some(&who));
         if here || who.is_empty() {
@@ -593,11 +684,12 @@ impl Engine {
 
     /// Viewers can't do anything now: what they started ends, and whoever asked hears no.
     pub(super) fn vore_quiet(&mut self, out: &mut Vec<Action>) {
-        self.vore.shook = [0; 3];
+        self.vore.shook = [0; KINDS];
         self.vore.felt = 0.0;
         for a in std::mem::take(&mut self.vore.asks) {
             self.server(out, BridgeMsg::VoreAnswer { who: a.who, yes: false });
         }
+        self.vore_shut(out, true);
     }
 
     /// Called every ~50 ms. True when the window has something new to show.
@@ -609,12 +701,13 @@ impl Engine {
         }
         self.vore.loaded_at.get_or_insert(now);
         if !self.vore_cfg().enabled {
-            if !self.vore.asks.is_empty() {
+            if !self.vore.asks.is_empty() || !self.vore.waits.is_empty() || !self.vore.opened.is_empty() {
                 self.vore_quiet(out);
             }
+            self.eaten_show(out, true);
             self.vore.bitten.clear();
             self.vore.freed.clear();
-            self.vore.size = [0.0; 3];
+            self.vore.size = [0.0; KINDS];
             self.vore.felt = 0.0;
             if !self.vore.book.was.is_empty() || !self.vore.told.is_empty() {
                 self.vore_move(out, &VoreSettings::default(), now);
@@ -627,6 +720,7 @@ impl Engine {
         let mut save = false;
 
         save |= self.eaten_tick(out, now);
+        self.eaten_show(out, false);
 
         // Someone got out.
         for (kind, all) in std::mem::take(&mut self.vore.freed) {
@@ -636,16 +730,16 @@ impl Engine {
             }
         }
 
+        save |= self.vore_seats(out, now);
+        self.vore_shut(out, false);
+
         // Someone went in.
         let plug = zones.iter().zip(depths).filter(|(z, _)| z.kind == ZoneKind::Plug).map(|(_, d)| d[1]).fold(0.0, f32::max);
         if self.vore_plug(&cfg, plug, now) {
             self.vore.bitten.push(VoreKind::Cock);
         }
         for kind in std::mem::take(&mut self.vore.bitten) {
-            if self.vore_eat(out, kind, "", None) {
-                self.near_ate(kind);
-                self.vr(out, Topic::Vore, 5, "Someone went in", format!("They are in your {}.", part(kind)));
-            }
+            self.vore_let_in(out, kind, None);
         }
 
         let (gone, changed) = self.vore.book.step(&cfg, now);
@@ -720,6 +814,12 @@ impl Engine {
             let goal = if cfg.on(kind) { v.book.load_of(kind, cfg, now) } else { 0.0 };
             v.size[i] += (goal - v.size[i]).clamp(-step, step);
             let there = cfg.on(kind) && v.book.inside.iter().any(|p| p.kind == kind);
+            if there && (0..STRUGGLE_MS).contains(&(now - v.shook[i])) {
+                let by = SHAKE * vore::wobble(now - v.shook[i]);
+                for n in v.seats.iter().filter(|s| s.kind == Some(kind)).flat_map(|s| &s.shakes).filter(|n| v.sliders[i].as_ref() != Some(n)) {
+                    want.entry(n.clone()).or_insert((by, 1.0));
+                }
+            }
             let Some(name) = v.sliders[i].clone().filter(|n| (there || v.size[i] > 0.0) && !(taken && n == PREG_EXTRA)) else { continue };
             let shake = if there { vore::wobble(now - v.shook[i]) } else { 0.0 };
             let full = f32::from(cfg.way(kind).max.clamp(10, 100)) / 100.0;
@@ -838,16 +938,22 @@ impl Engine {
         let ours = v.sensors.iter().flatten().chain(v.sliders.iter().flatten()).chain(&v.eaten.sensor).any(|n| plain(n).starts_with("Nyamote/Vore/"));
         let preything = v.eaten.sensor.as_deref().is_some_and(|n| plain(n) == "GetVored");
         let systems = [(ours, "Nyamote"), (kobold, "Killer Kobold's Vore System"), (preything, "PreyThing")];
+        let mut systems: Vec<&'static str> = systems.into_iter().filter(|s| s.0).map(|s| s.1).collect();
+        systems.extend(v.seats.iter().map(|s| s.system));
+        systems.dedup();
         let live = VoreLive {
-            systems: systems.into_iter().filter(|s| s.0).map(|s| s.1).collect(),
+            systems,
             ways: VoreKind::ALL
                 .into_iter()
                 .enumerate()
                 .filter(|(_, k)| cfg.on(*k))
-                .map(|(i, kind)| VoreWay { kind, slider: v.sliders[i].clone(), sensor: v.sensors[i].clone(), tell: v.tells[i].as_ref().map(|t| t.0.clone()), size: if v.size[i] >= 0.999 { 100 } else { fives(v.size[i] + 0.02) } })
+                .map(|(i, kind)| VoreWay { kind, slider: v.sliders[i].clone(), sensor: v.sensors[i].clone(), system: v.seats.iter().find(|s| s.kind == Some(kind)).map(|s| s.system), tell: v.tells[i].as_ref().map(|t| t.0.clone()), size: if v.size[i] >= 0.999 { 100 } else { fives(v.size[i] + 0.02) } })
                 .collect(),
             inside: v.book.inside.iter().map(inside).collect(),
             asks: v.asks.clone(),
+            waits: v.waits.iter().map(|w| VoreWait { who: w.who.clone(), name: w.name.clone(), kind: w.kind }).collect(),
+            opens: !v.kobold.is_empty() || v.seats.iter().any(|s| !s.opens.is_empty()),
+            shows: v.eaten.shows(),
             boost: v.book.boost,
             me: v.book.me.clone(),
             me_sensor: v.eaten.sensor.clone(),
@@ -890,7 +996,8 @@ impl Engine {
     pub fn vore_end(&mut self) -> Vec<Action> {
         let mut out = Vec::new();
         self.vore_quiet(&mut out);
-        self.vore.size = [0.0; 3];
+        self.eaten_show(&mut out, true);
+        self.vore.size = [0.0; KINDS];
         self.vore.moved_at = 0;
         let now = self.vore.now;
         self.vore_move(&mut out, &VoreSettings::default(), now);

@@ -6,7 +6,7 @@ const bodyPage = (() => {
   const PARTS = { chest: 'Breasts', belly: 'Belly', butt: 'Butt', thighs: 'Thighs', cock: 'Cock', balls: 'Balls' };
   /** As the bridge calls them. */
   const SIZE = { chest: 'breasts', belly: 'belly', butt: 'butt', thighs: 'thighs', cock: 'cock', balls: 'balls' };
-  const KIND = { chest: 'breast', belly: 'oral', balls: 'cock' };
+  const KIND = { chest: 'breast', belly: 'oral', balls: 'cock', butt: 'anal' };
   const SPOT = { chest: [120, 142], belly: [120, 202], butt: [80, 246], thighs: [92, 308], cock: [120, 238], balls: [120, 273] };
 
   let picked = '';
@@ -94,7 +94,7 @@ const bodyPage = (() => {
     return [
       (on('chest') || slider('chest')) && { id: 'chest', pct: here ? size('chest') : 0 },
       (on('belly') || i.adult.pregnancy.enabled || slider('belly')) && { id: 'belly', pct: here ? Math.min(100, Math.max(size('belly'), Math.round(week / 40 * 100))) : 0 },
-      slider('butt') && { id: 'butt', pct: 0 },
+      (on('butt') || slider('butt')) && { id: 'butt', pct: 0 },
       slider('thighs') && { id: 'thighs', pct: 0 },
       slider('cock') && { id: 'cock', pct: 0 },
       (on('balls') || cock(i) || slider('balls')) && { id: 'balls', pct: here ? Math.max(size('balls'), cock(i) ? l.sps?.full ?? 0 : 0) : 0 },
@@ -153,7 +153,7 @@ const bodyPage = (() => {
     }), el('p', { class: 'hint foot-note' }, 'The figure follows these sliders.'));
   }
 
-  const ROWS = { chest: (i) => voreRows(i, 'chest'), belly: (i) => [...bellyRows(i), ...voreRows(i, 'belly')], balls: (i) => [...ballsRows(i), ...voreRows(i, 'balls')] };
+  const ROWS = { butt: (i) => voreRows(i, 'butt'), chest: (i) => voreRows(i, 'chest'), belly: (i) => [...bellyRows(i), ...voreRows(i, 'belly')], balls: (i) => [...ballsRows(i), ...voreRows(i, 'balls')] };
 
   // --- the page ---
 

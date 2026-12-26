@@ -91,11 +91,32 @@ pub enum BridgeMsg {
     /// The wearer's answer to a viewer who asked to be eaten. Older servers ignore it.
     VoreAnswer { who: String, yes: bool },
     /// The wearer wants a number for their avatar to show, or none any more. Older servers ignore these three.
-    LinkOffer { kind: Option<LinkKind> },
+    LinkOffer {
+        kind: Option<LinkKind>,
+        /// "Auto share" asks by itself, for these people only. What goes wrong is then no news for the wearer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        auto: Option<LinkWho>,
+    },
     /// The wearer said yes to a number that an avatar close by showed.
-    LinkHeard { kind: LinkKind, code: u16 },
+    LinkHeard {
+        kind: LinkKind,
+        code: u16,
+        /// "Auto share" said it, and for whom.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        auto: Option<LinkWho>,
+    },
     /// The wearer's answer to [`ServerMsg::LinkAsk`].
     LinkAnswer { id: u64, yes: bool },
+}
+
+/// Who "Auto share" is for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkWho {
+    /// Friends on Nyamote.
+    #[default]
+    Friends,
+    Anyone,
 }
 
 /// What two wearers can do when they meet in game.
@@ -444,10 +465,12 @@ pub enum VoreKind {
     Cock,
     /// The breasts.
     Breast,
+    /// The butt; the belly grows.
+    Anal,
 }
 
 impl VoreKind {
-    pub const ALL: [VoreKind; 3] = [VoreKind::Oral, VoreKind::Cock, VoreKind::Breast];
+    pub const ALL: [VoreKind; 4] = [VoreKind::Oral, VoreKind::Cock, VoreKind::Breast, VoreKind::Anal];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -672,7 +695,14 @@ pub enum ServerMsg {
     /// The number the avatar shows for the next [`LINK_SECS`]. Older bridges ignore these four.
     LinkCode { kind: LinkKind, code: u16 },
     /// Someone heard it and wants in.
-    LinkAsk { id: u64, kind: LinkKind, name: String },
+    LinkAsk {
+        id: u64,
+        kind: LinkKind,
+        name: String,
+        /// They are friends on Nyamote.
+        #[serde(default)]
+        friend: bool,
+    },
     /// What came of a number the wearer said yes to, or of partnering up. `panel` is the link part after `/p/`,
     /// `pass` opens it for the first browser that uses it.
     LinkDone {

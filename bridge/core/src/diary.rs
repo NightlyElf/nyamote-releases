@@ -288,31 +288,28 @@ impl Diary {
 
 /// An achievement: its id, name and what it takes.
 pub const AWARDS: &[(&str, &str, &str)] = &[
-    ("begun", "Two lines", "Get pregnant"),
-    ("first_try", "On the first try", "Get pregnant from a single time"),
+    ("begun", "Knocked up", "Get pregnant"),
+    ("first_try", "One shot was enough", "Get pregnant from a single time"),
     ("kick", "Somebody's home", "Feel the first kick"),
     ("kicks_1000", "Dance floor", "1,000 kicks in one pregnancy"),
     ("scan", "Say cheese", "Take a scan"),
     ("scans_10", "Photo album", "10 scans in one pregnancy"),
-    ("notes_10", "Dear diary", "Write 10 notes in one pregnancy"),
+    ("notes_10", "Kiss and tell", "Write 10 notes in one pregnancy"),
     ("born", "Hello, little one", "Give birth"),
     ("twins", "Buy one, get one", "Give birth to twins or more"),
     ("full_house", "Full house", "Give birth to five or more at once"),
-    ("clutch", "Nesting season", "Lay eggs"),
+    ("clutch", "Stuffed with eggs", "Lay eggs"),
     ("hatched", "Out of the shell", "Hatch a clutch"),
-    ("overdue", "Fashionably late", "Give birth after week 41"),
-    ("births_5", "Practice makes perfect", "Give birth 5 times"),
+    ("overdue", "Ready to pop", "Give birth after week 41"),
+    ("births_5", "Can't keep my legs closed", "Give birth 5 times"),
     ("babies_25", "A whole classroom", "25 babies and eggs in all"),
-    ("other", "It takes two", "Get someone else pregnant"),
-    ("both", "Both sides", "Be pregnant while someone carries yours"),
+    ("other", "Left a little something inside", "Get someone else pregnant"),
+    ("both", "Breed and be bred", "Be pregnant while someone carries yours"),
     ("named", "What's in a name", "Name one of your little ones"),
     ("cuddles_50", "Never put down", "Cuddle the same little one 50 times"),
     ("steps", "First steps", "Have a little one that walks"),
     ("grown", "They grow up so fast", "Have a little one that is all grown up"),
-];
-
-/// The ones listed under "After dark". Most come from the SPS stats.
-pub const AFTER_DARK: &[(&str, &str, &str)] = &[
+    // From here on see [`from_stats`].
     ("spark", "First spark", "Have your first session"),
     ("slow_burn", "Slow burn", "Make one session last 30 minutes"),
     ("all_night", "All night long", "Make one session last 2 hours"),
@@ -331,13 +328,12 @@ pub const AFTER_DARK: &[(&str, &str, &str)] = &[
     ("flame", "Old flame", "Have little ones with the same partner 3 times"),
 ];
 
-/// Its name, from either list.
 pub fn award_name(id: &str) -> &'static str {
-    AWARDS.iter().chain(AFTER_DARK).find(|a| a.0 == id).map_or("", |a| a.1)
+    AWARDS.iter().find(|a| a.0 == id).map_or("", |a| a.1)
 }
 
-/// Which of [`AFTER_DARK`] are earned. A session counts once it is over.
-fn after_dark(book: &Book, sps: &Stats, id: &str) -> bool {
+/// The achievements that mostly come from the SPS stats. A session counts once it is over.
+fn from_stats(book: &Book, sps: &Stats, id: &str) -> bool {
     let (t, r) = (&sps.total, &sps.records);
     match id {
         "spark" => t.sessions >= 1,
@@ -394,11 +390,9 @@ pub fn award(book: &mut Book, sps: &Stats, now: i64) -> Vec<&'static str> {
             book.kids.iter().any(|k| k.firsts().iter().any(|f| f.name == what && f.at <= now))
         }
         "both" => carried && !live.is_empty(),
-        _ => false,
+        _ => from_stats(book, sps, id),
     };
-    let had = |id: &&str| !book.awards.contains_key(*id);
-    let mut new: Vec<&'static str> = AWARDS.iter().map(|a| a.0).filter(|id| had(id) && earned(id)).collect();
-    new.extend(AFTER_DARK.iter().map(|a| a.0).filter(|id| had(id) && after_dark(book, sps, id)));
+    let new: Vec<&'static str> = AWARDS.iter().map(|a| a.0).filter(|id| !book.awards.contains_key(*id) && earned(id)).collect();
     for id in &new {
         book.awards.insert((*id).to_owned(), now);
     }
@@ -412,13 +406,10 @@ pub struct Award {
     pub name: &'static str,
     pub how: &'static str,
     pub at: Option<i64>,
-    /// One of [`AFTER_DARK`].
-    pub dark: bool,
 }
 
 pub fn awards(got: &BTreeMap<String, i64>) -> Vec<Award> {
-    let list = |all: &'static [(&'static str, &'static str, &'static str)], dark| all.iter().map(move |(id, name, how)| (id, name, how, dark));
-    list(AWARDS, false).chain(list(AFTER_DARK, true)).map(|(id, name, how, dark)| Award { id, name, how, at: got.get(*id).copied(), dark }).collect()
+    AWARDS.iter().map(|(id, name, how)| Award { id, name, how, at: got.get(*id).copied() }).collect()
 }
 
 #[cfg(test)]
@@ -432,15 +423,15 @@ mod tests {
     #[test]
     fn every_achievement_has_a_picture() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui/awards");
-        let ids: std::collections::BTreeSet<_> = AWARDS.iter().chain(AFTER_DARK).map(|a| a.0).collect();
-        assert_eq!(ids.len(), AWARDS.len() + AFTER_DARK.len(), "each id once");
+        let ids: std::collections::BTreeSet<_> = AWARDS.iter().map(|a| a.0).collect();
+        assert_eq!(ids.len(), AWARDS.len(), "each id once");
         for id in ids {
             assert!(dir.join(format!("{id}.webp")).is_file(), "{id}");
         }
     }
 
     #[test]
-    fn after_dark_comes_from_the_stats() {
+    fn some_achievements_come_from_the_stats() {
         use crate::spstats::{Session, Sum};
         use chrono::TimeZone;
         let mut b = Book::default();
@@ -463,7 +454,7 @@ mod tests {
             ["all_night", "finish_50", "mess", "partners_10", "hours_24"]);
         // Resetting the stats takes nothing away.
         assert!(award(&mut b, &Stats::default(), 3).is_empty() && b.awards.len() == 14);
-        assert!(awards(&b.awards).iter().filter(|a| a.at.is_some()).all(|a| a.dark));
+        assert_eq!(awards(&b.awards).iter().filter(|a| a.at.is_some()).count(), 14);
     }
 
     #[test]

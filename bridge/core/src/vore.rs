@@ -504,7 +504,7 @@ const NO_SIZE: &[&str] = &[
     "small", "smaller", "tiny", "less", "shrink", "slim", "slimmer", "thin", "flat", "squish", "gap", "stretch", "blush", "finger", "limb", "save", "saves",
     "emis", "emission", "up", "down", "shape", "type", "angle",
 ];
-const BREASTS: &[&str] = &["breast", "breasts", "boob", "boobs", "booba", "boobie", "boobies", "tits", "bust", "oppai"];
+const BREASTS: &[&str] = &["breast", "breasts", "boob", "boobs", "booba", "boobie", "boobies", "tit", "tits", "bust", "oppai"];
 const OTHER: &[&str] = &[
     "hue", "color", "colour", "sway", "jiggle", "rotation", "physics", "gravity", "sat", "saturation", "brightness", "chain", "piercing", "button",
     "resizer", "toggle", "hide", "rub", "touch", "poke", "contact", "sensor", "proximity", "ring", "shirt", "top", "sound", "slap", "tattoo", "pcs", "sps",

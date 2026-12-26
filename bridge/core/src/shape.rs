@@ -16,6 +16,20 @@ pub enum Part {
     Balls,
 }
 
+/// Sizes in packs of cocks whose names don't say of what.
+const COCKS: &[&str] = &["MEAT_SCALE", "DnB_DSize", "EM Size", "FutaScale", "DemonDscale", "DragonDscale", "Nchin_ModelR_size", "Cock_Shaft", "sao scale"];
+const BALLS: &[&str] = &["DnB_BSize", "DemonBscale", "DragonBscale", "HeftyBits/JunkBallSize", "Cock_Balls", "tama scale"];
+
+fn known(names: &[&str], params: &[(&str, ParamKind)]) -> Option<String> {
+    params.iter().find(|(n, k)| *k == ParamKind::Float && names.contains(&crate::engine::plain(n))).map(|(n, _)| (*n).to_owned())
+}
+
+/// The slider for the balls: by its words, or of a pack.
+pub fn balls<'a>(params: impl Iterator<Item = (&'a str, ParamKind)>) -> Option<String> {
+    let all: Vec<_> = params.collect();
+    crate::species::balls_slider(all.iter().copied()).or_else(|| known(BALLS, &all))
+}
+
 impl Part {
     pub const ALL: [Part; 6] = [Part::Breasts, Part::Belly, Part::Butt, Part::Thighs, Part::Cock, Part::Balls];
 
@@ -29,8 +43,8 @@ impl Part {
             Part::Butt => by_words(&["butt", "ass", "booty", "hip", "hips", "glutes"], &[], false, params),
             Part::Thighs => by_words(&["thigh", "thighs"], &[], false, params).or_else(|| loosely(&["leg", "legs"], &all)),
             // Much on it is no size, such as how hard it is.
-            Part::Cock => by_words(&["cock", "penis", "dick"], &["ball", "balls", "testicles", "knot"], true, params).or_else(|| loosely(&["shaft"], &all)),
-            Part::Balls => crate::species::balls_slider(params),
+            Part::Cock => by_words(&["cock", "penis", "dick"], &["ball", "balls", "testicles", "knot"], true, params).or_else(|| loosely(&["shaft"], &all)).or_else(|| known(COCKS, &all)),
+            Part::Balls => balls(params),
         }
     }
 }
@@ -73,6 +87,13 @@ mod tests {
             (Part::Cock, "Kara Cock Size"), (Part::Cock, "ShaftSize"), (Part::Cock, "WH Lollipop/Shaft Size"),
         ] {
             assert_eq!(find(part, &["Hat", name]).as_deref(), Some(name));
+        }
+        for (part, name) in [
+            (Part::Cock, "MEAT_SCALE"), (Part::Balls, "BALLS_SCALE"), (Part::Cock, "zquine_cock_scale"), (Part::Balls, "zquine_balls_scale"), (Part::Cock, "zhomo_cock_scale"),
+            (Part::Cock, "DnB_DSize"), (Part::Balls, "DnB_BSize"), (Part::Cock, "HeftyBits/JunkCockSize"), (Part::Balls, "HeftyBits/JunkBallSize"), (Part::Cock, "penis.size"),
+            (Part::Cock, "DICK SIZE"), (Part::Balls, "BALL SIZE"), (Part::Cock, "EM Size"), (Part::Cock, "VF9_Cock_Shaft"), (Part::Balls, "Cock_Balls"), (Part::Breasts, "TIT_SCALE"),
+        ] {
+            assert_eq!(find(part, &["KnotSize", "FLARE", name]).as_deref(), Some(name));
         }
         for (part, name) in [
             (Part::Breasts, "TinyBoob"), (Part::Breasts, "raruh_less_boobs"), (Part::Breasts, "Breast_Shrink"), (Part::Breasts, "BreastGap"), (Part::Breasts, "boobs_up"),

@@ -51,7 +51,8 @@ pub struct SpsLive {
     pub full: u8,
     /// The avatar's cum effect.
     pub effect: Option<String>,
-    /// Its throbbing, and what fills its condom.
+    /// How it gets hard, its throbbing, and what fills its condom.
+    pub erect: Option<String>,
     pub throb: Option<String>,
     pub condom: Option<String>,
     /// Goes up when the book changed in another way: a session closed, the wearer finished, or a reset.
@@ -136,6 +137,11 @@ pub(super) fn chat_line(text: &str, vals: &[(&str, String)]) -> String {
 }
 
 impl Sps {
+    /// How deep anyone is, on the wearer's side or theirs.
+    pub fn tracker_depth(&self) -> f32 {
+        self.tracker.depth
+    }
+
     /// Thrusts a minute now.
     pub fn pace(&self, now: i64) -> u16 {
         self.tracker.pace(now)
@@ -185,6 +191,7 @@ impl Engine {
         self.refresh_react();
         self.refresh_cum();
         self.refresh_robot();
+        self.refresh_arousal();
     }
 
     /// By their height, species and balls, how long they rested, and who they digested.
@@ -217,6 +224,7 @@ impl Engine {
         self.preg_watch(&mut out, &zones, &depths, now);
         let vore = self.vore_tick(&mut out, &zones, &depths, now);
         self.cum_tick(&mut out, &zones, &depths, now);
+        let vore = self.arousal_tick(&mut out, deepest, now) || vore;
         self.react_tick(&mut out, now);
         let vore = self.robot_tick(&mut out, deepest, now) || vore;
         if self.near_tick(&mut out, &zones, &depths, now) {
@@ -273,6 +281,7 @@ impl Engine {
             let ml = shot.map_or(0.0, |s| s.ml);
             self.near_finished(ml);
             self.react_came(ml);
+            self.arousal_came(&mut out, now);
             self.vore_spent(&mut out);
         }
         if closed && self.sps.book.total.sessions > sessions {
@@ -295,7 +304,8 @@ impl Engine {
             tall,
             full: shot.map_or(0, |s| percent(s.full as f32)),
             effect: self.cum.effect.clone(),
-            throb: self.react.parts.throb.clone(),
+            throb: self.react.parts.throb.clone().or_else(|| self.react.parts.throb_speed.clone()),
+            erect: self.react.parts.erect.as_ref().map(|e| e.name.clone()),
             condom: self.react.parts.fill.as_ref().map(|f| f.0.clone()),
             rev: s.live.rev,
         };
@@ -324,6 +334,7 @@ impl Engine {
         if self.sps.came(shot, now) {
             self.near_finished(shot.ml);
             self.react_came(shot.ml);
+            self.arousal_came(out, now);
             self.vore_spent(out);
         }
         self.sps.saved_at = now;

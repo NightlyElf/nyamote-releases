@@ -48,7 +48,7 @@ impl Default for CumEffect {
 }
 
 /// Without what VRCFury puts before a name: it can be another number after every upload.
-pub(super) fn plain(name: &str) -> &str {
+pub(crate) fn plain(name: &str) -> &str {
     let Some(rest) = name.strip_prefix("VF") else { return name };
     match rest.split_once('_') {
         Some((n, rest)) if !n.is_empty() && !rest.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => rest,
@@ -56,9 +56,9 @@ pub(super) fn plain(name: &str) -> &str {
     }
 }
 
-/// `Cock_Shoot`: the group and the effect.
+/// `Cock_Shoot` or `Penis/ThiccWater/Shoot`: the group and the effect. Alone, it is of no group.
 fn parts(name: &str) -> Option<(&str, &'static str)> {
-    let (group, effect) = plain(name).rsplit_once('_')?;
+    let (group, effect) = plain(name).rsplit_once(['_', '/']).unwrap_or(("", plain(name)));
     FINISH.iter().chain(OTHER).find(|e| **e == effect).map(|e| (group, *e))
 }
 
@@ -69,7 +69,7 @@ fn find<'a>(toggles: impl Iterator<Item = &'a str>, picked: &str) -> (Option<Str
     let stop = all.iter().any(|n| plain(n) == "TWEmergencyStop");
     let of = |group: &str| all.iter().filter(|n| parts(n).is_some_and(|p| p.0 == group)).count();
     let cock = |group: &str| words(group).iter().any(|w| matches!(w.as_str(), "cock" | "dick" | "penis" | "shaft" | "pen" | "plug"));
-    let sure = |group: &str| stop || group == "VRCF" || of(group) > 1 || cock(group) || group.to_lowercase().contains("thicc");
+    let sure = |group: &str| stop || group == "VRCF" || of(group) > if group.is_empty() { 2 } else { 1 } || cock(group) || group.to_lowercase().contains("thicc");
     let start = match picked.trim() {
         "" => all
             .iter()
@@ -272,6 +272,9 @@ mod tests {
     fn finds_thicc_water_by_name_and_nothing_else_that_shoots() {
         assert_eq!(effect(&["Gun_Shoot", "Hat"], ""), None);
         assert_eq!(effect(&["Shoot"], ""), None);
+        assert_eq!(effect(&["Drip", "Shoot", "ThinStream", "GoldStream"], "").as_deref(), Some("Shoot"));
+        assert_eq!(effect(&["Emitter_Drip", "Emitter_Shoot", "Emitter_GoldStream"], "").as_deref(), Some("Emitter_Shoot"));
+        assert_eq!(effect(&["EFPenis/ThiccWater/Drip", "EFPenis/ThiccWater/Shoot"], "").as_deref(), Some("EFPenis/ThiccWater/Shoot"));
         assert_eq!(effect(&["ThiccWater_Shoot"], "").as_deref(), Some("ThiccWater_Shoot"));
         assert_eq!(effect(&["VRCF_Drip", "VRCF_GoldStream", "VRCF_Shoot"], "").as_deref(), Some("VRCF_Shoot"));
         assert_eq!(effect(&["Mouth_Drip", "Mouth_Shoot", "VF31_Cock_Drip", "VF31_Cock_Stream"], "").as_deref(), Some("VF31_Cock_Stream"));

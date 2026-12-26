@@ -45,7 +45,7 @@ impl Engine {
         f.hints = species::hints(a.name.as_deref(), plugs, params());
         f.balls = match body.balls_param.trim() {
             _ if !body.balls || !cock => None,
-            "" => species::balls_slider(params()),
+            "" => crate::shape::balls(params()),
             own => a.params.contains_key(own).then(|| own.to_owned()),
         };
         f.shape = Part::ALL

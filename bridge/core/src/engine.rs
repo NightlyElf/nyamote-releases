@@ -31,7 +31,9 @@ mod record;
 mod sps;
 mod vest;
 mod cum;
+mod hold;
 mod react;
+mod arousal;
 mod robot;
 mod caption;
 mod nearby;
@@ -47,7 +49,9 @@ pub(crate) use counters::Strokes;
 pub use body::BodyLive;
 pub use sps::SpsLive;
 pub use cum::CumEffect;
+pub(crate) use cum::plain;
 pub use react::CockReacts;
+pub use arousal::{ArousalLive, ArousalSettings};
 pub use robot::{RobotLive, RobotSettings};
 pub use vore::{VoreBook, VoreCmd, VoreLive};
 pub use integ::LiveIntegrations;
@@ -319,6 +323,7 @@ pub struct Engine {
     meet: meet::Meet,
     cum: cum::Cum,
     react: react::React,
+    arousal: arousal::Arousal,
     robot: robot::Robot,
     size: height::Size,
     caption: caption::Caption,
@@ -357,6 +362,7 @@ impl Engine {
             meet: Default::default(),
             cum: cum::Cum::default(),
             react: react::React::default(),
+            arousal: arousal::Arousal::default(),
             robot: robot::Robot::default(),
             size: height::Size::default(),
             caption: Default::default(),
@@ -635,6 +641,7 @@ impl Engine {
         self.avatar = Some(Avatar { id, name: desc.name, params, values });
         self.vore_loaded();
         self.cum_loaded();
+        self.arousal_loaded();
         self.pending.clear();
         self.fertile_sent = None;
         self.preg_loaded();
@@ -723,7 +730,7 @@ impl Engine {
             }
         }
         out.extend(self.on_leash_param(name, value));
-        if self.robot_param(name, value) {
+        if self.robot_param(name, value) || self.react_param(name, value) {
             return out;
         }
         let Some(a) = self.avatar.as_mut() else { return out };
@@ -746,6 +753,7 @@ impl Engine {
         self.count_param(name, before, value, Instant::now());
         self.vore_param(name, before, value);
         self.cum_param(name, value);
+        self.arousal_param(name, before, value);
         self.near_param(name, before, value, &mut out);
         if !is_blocked(name, &self.extra_blocklist) && !self.suppressed.contains(name) {
             self.pending.insert(name.to_owned(), value);
@@ -876,6 +884,10 @@ impl Engine {
         }
         if !self.accepts_remote() || is_reserved(&name) || self.blocked(&name) || self.vore_holds(&name) || self.robot_holds(&name) {
             tracing::debug!(%name, "set refused");
+            return;
+        }
+        if self.react_viewer(&name, value) {
+            self.robot_touched();
             return;
         }
         let Some(a) = self.avatar.as_mut() else { return };

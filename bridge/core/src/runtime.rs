@@ -852,6 +852,7 @@ impl Runtime {
         actions.extend(self.engine.vore_end());
         self.engine.cum_end(&mut actions);
         self.engine.react_end(&mut actions);
+        self.engine.arousal_end(&mut actions);
         self.engine.robot_end(&mut actions);
         self.apply(actions);
         // Dropping the device feeds lets them stop every toy before the process ends.

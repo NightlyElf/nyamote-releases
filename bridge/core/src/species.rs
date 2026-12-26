@@ -151,8 +151,24 @@ const FROM_PARAM: u8 = 3;
 const FROM_PLUG: u8 = 4;
 const ON: u8 = 5;
 
+/// Packs of cocks that say it with all their names together: the parameters that only they have.
+const PACKS: &[(Species, &[&str])] = &[
+    (Species::Equine, &["zquine_toggle_cock"]),
+    (Species::Equine, &["EquineMember"]),
+    (Species::Equine, &["MEAT_SCALE", "FLARE"]),
+    (Species::Equine, &["ShaftErection", "FlareSize"]),
+    (Species::Equine, &["DickState", "Chonker"]),
+    (Species::Equine, &["HorseToggle", "Flare"]),
+    (Species::Canine, &["MEAT_SCALE", "KNOT"]),
+    (Species::Canine, &["ReduceSag", "CockScale"]),
+    (Species::Canine, &["Knot_Toggle", "Sleeve_Toggle"]),
+    (Species::Dragon, &["MEAT_SCALE", "BARB"]),
+    (Species::Reptile, &["ShaftErection", "DualShaft"]),
+];
+
 /// What the avatar's plugs, parameters and name say. Sockets say nothing about the wearer's own.
 pub fn hints<'a>(avatar: Option<&str>, plugs: impl Iterator<Item = &'a str>, params: impl Iterator<Item = (&'a str, ParamKind)>) -> Vec<Hint> {
+    let params: Vec<_> = params.collect();
     let mut out = Vec::new();
     let mut add = |name: &str, list: Vec<Species>, weight, switch| {
         out.extend(list.into_iter().map(|species| Hint { species, from: name.to_owned(), weight, switch }));
@@ -160,7 +176,13 @@ pub fn hints<'a>(avatar: Option<&str>, plugs: impl Iterator<Item = &'a str>, par
     for p in plugs {
         add(p, named(p, &parts(p).0), FROM_PLUG, false);
     }
-    for (p, kind) in params.filter(|(p, _)| !is_sps(p)) {
+    let has = |n: &str| params.iter().find(|(p, _)| crate::engine::plain(p) == n).map(|p| p.0);
+    for (species, names) in PACKS {
+        if let (true, Some(first)) = (names.iter().all(|n| has(n).is_some()), has(names[0])) {
+            add(first, vec![*species], FROM_PARAM, false);
+        }
+    }
+    for (p, kind) in params.iter().copied().filter(|(p, _)| !is_sps(p)) {
         let (words, about) = parts(p);
         if about || telling(&words) {
             add(p, named(p, &words), FROM_PARAM, kind == ParamKind::Bool);
@@ -270,6 +292,16 @@ mod tests {
         assert_eq!(all("Me", &["Knotted Horse", "Dragon"], &[]), [Species::Canine, Species::Equine, Species::Dragon]);
         assert_eq!(told("Blue Protogen", &[], &[("Hat", true)]), Some(Species::Robot), "the avatar's name is all there is");
         assert_eq!(told("Blue Protogen", &["Horse"], &[]), Some(Species::Equine));
+    }
+
+    #[test]
+    fn packs_of_cocks_tell_the_species() {
+        let is = |names: &[&str]| suggest(&hints(None, std::iter::empty(), names.iter().map(|n| (*n, ParamKind::Float))), |_| None).first().map(|s| s.0);
+        assert_eq!(is(&["MEAT_SCALE", "ERECT", "FLARE"]), Some(Species::Equine));
+        assert_eq!(is(&["MEAT_SCALE", "ERECT", "KNOT"]), Some(Species::Canine));
+        assert_eq!(is(&["MEAT_SCALE", "ERECT", "BARB"]), Some(Species::Dragon));
+        assert_eq!(is(&["ShaftErection", "DualShaft"]), Some(Species::Reptile));
+        assert_eq!(is(&["MEAT_SCALE", "ERECT"]), None);
     }
 
     #[test]

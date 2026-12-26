@@ -1,8 +1,6 @@
 //! Robot mode: the avatar's lights follow the wearer. They pulse with the heart rate, get brighter with a toy or
 //! SPS depth, and blink when a viewer uses the panel. The wearer's own light and color come back when it ends.
 
-use std::collections::{BTreeMap, VecDeque};
-
 use nyamote_protocol::prefabs::words;
 use nyamote_protocol::rules::is_reserved;
 use nyamote_protocol::value::{ParamKind, Value};
@@ -10,7 +8,8 @@ use nyamote_protocol::ParamInfo;
 use serde::{Deserialize, Serialize};
 
 use super::cum::plain;
-use super::{is_blocked, Action, Engine, OscOut};
+use super::hold::Hold;
+use super::{Action, Engine};
 use crate::species::{self, Species};
 
 /// Between two values sent.
@@ -25,8 +24,6 @@ const LINGER: i64 = 4_000;
 const FOLLOW: f64 = 1.2;
 /// The brightness between pulses.
 const DIM: f64 = 0.2;
-/// What we sent this long ago at most may still come back as an echo.
-const ECHO: i64 = 2_000;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -40,6 +37,8 @@ pub struct RobotSettings {
     pub heart: bool,
     pub toys: bool,
     pub depth: bool,
+    /// The Z Arousal Framework's level.
+    pub arousal: bool,
     /// Viewers use the panel.
     pub blink: bool,
     pub color: bool,
@@ -49,7 +48,7 @@ pub struct RobotSettings {
 
 impl Default for RobotSettings {
     fn default() -> Self {
-        Self { enabled: false, everywhere: false, light_param: String::new(), color_param: String::new(), heart: true, toys: true, depth: true, blink: true, color: true, words: true }
+        Self { enabled: false, everywhere: false, light_param: String::new(), color_param: String::new(), heart: true, toys: true, depth: true, arousal: true, blink: true, color: true, words: true }
     }
 }
 
@@ -99,9 +98,7 @@ fn find<'a>(params: impl Iterator<Item = &'a ParamInfo>, of: &[&str], not: &[&st
 #[derive(Debug, Default)]
 pub(super) struct Robot {
     live: RobotLive,
-    /// The wearer's own values, by avatar and name, of what we changed.
-    own: BTreeMap<(String, String), f32>,
-    sent: VecDeque<(i64, String, f32)>,
+    hold: Hold,
     /// How strong a toy or depth is, 0 to 1, followed slowly.
     level: f64,
     /// Where in a beat.
@@ -145,7 +142,7 @@ impl Engine {
 
     /// The lights are ours now: viewers can't set them.
     pub(super) fn robot_holds(&self, name: &str) -> bool {
-        self.robot.live.on && self.avatar.as_ref().is_some_and(|a| self.robot.own.contains_key(&(a.id.clone(), name.to_owned())))
+        self.robot.live.on && self.avatar.as_ref().is_some_and(|a| self.robot.hold.has(a, name))
     }
 
     /// A viewer's change got through.
@@ -158,11 +155,8 @@ impl Engine {
         if !self.robot_holds(name) {
             return false;
         }
-        let v = value.as_f32();
-        if !self.robot.sent.iter().any(|(_, n, s)| n == name && (s - v).abs() < 0.02) {
-            if let Some(a) = &self.avatar {
-                self.robot.own.insert((a.id.clone(), name.to_owned()), v);
-            }
+        if let Some(a) = &self.avatar {
+            self.robot.hold.told(a, name, value);
         }
         true
     }
@@ -174,6 +168,7 @@ impl Engine {
         let bpm = self.status.integrations.heart_rate.filter(|b| cfg.heart && *b > 0).map(f64::from);
         let toy = self.integ.toy_levels.values().copied().filter(|_| cfg.toys).fold(0.0, f32::max);
         let deep = if cfg.depth { deepest } else { 0.0 };
+        let hot = self.aroused().filter(|v| cfg.arousal && *v > 0.05).unwrap_or(0.0);
         let r = &mut self.robot;
         let secs = (now - r.at).clamp(0, 1000) as f64 / 1000.0;
         r.at = now;
@@ -181,7 +176,7 @@ impl Engine {
         if touched && r.blink_at.is_none_or(|t| !(0..BLINK_GAP).contains(&(now - t))) {
             r.blink_at = Some(now);
         }
-        let want = f64::from(toy.max(deep)).clamp(0.0, 1.0);
+        let want = f64::from(toy.max(deep).max(hot)).clamp(0.0, 1.0);
         r.level += (want - r.level).clamp(-FOLLOW * secs, FOLLOW * secs);
         if let Some(b) = bpm {
             let rate = b.min(240.0) / 60.0 / if b > FAST { 2.0 } else { 1.0 };
@@ -196,7 +191,7 @@ impl Engine {
         } else {
             let (light, color) = (self.robot.live.light.clone(), self.robot.live.color.clone().filter(|_| cfg.color));
             // Another slider was picked: the old one goes back.
-            self.robot_back(out, |n| Some(n) != light.as_ref() && Some(n) != color.as_ref());
+            self.robot_back(out, |n| Some(n) != light.as_deref() && Some(n) != color.as_deref());
             if now - self.robot.sent_at >= EVERY || now < self.robot.sent_at {
                 self.robot.sent_at = now;
                 self.robot_show(out, light, color, bpm, now);
@@ -226,38 +221,17 @@ impl Engine {
         }
     }
 
-    /// `to` gets the wearer's own value.
     fn robot_set(&mut self, out: &mut Vec<Action>, name: &str, to: impl Fn(f32) -> f32, now: i64) {
-        let Some(a) = self.avatar.as_mut().filter(|a| a.params.contains_key(name)) else { return };
-        // Without knowing the wearer's own value it could never come back.
-        let Some(is) = a.values.get(name).map(|v| v.as_f32()) else { return };
-        let own = *self.robot.own.entry((a.id.clone(), name.to_owned())).or_insert(is);
-        let v = (to(own).clamp(0.0, 1.0) * 100.0).round() / 100.0;
-        if (v - is).abs() < 0.005 {
-            return;
+        if let Some(a) = self.avatar.as_mut() {
+            self.robot.hold.set(a, out, name, |own| to(own).clamp(0.0, 1.0), now);
         }
-        a.values.insert(name.to_owned(), Value::Float(v));
-        self.robot.sent.retain(|s| now - s.0 < ECHO);
-        self.robot.sent.push_back((now, name.to_owned(), v));
-        out.push(Action::Osc(OscOut::Param { name: name.to_owned(), value: Value::Float(v) }));
     }
 
     /// The wearer's own values again, for the ones on this avatar that `which` picks.
-    fn robot_back(&mut self, out: &mut Vec<Action>, which: impl Fn(&String) -> bool) {
+    fn robot_back(&mut self, out: &mut Vec<Action>, which: impl Fn(&str) -> bool) {
         let Some(a) = self.avatar.as_mut() else { return };
-        let names: Vec<String> = self.robot.own.keys().filter(|(id, n)| *id == a.id && which(n)).map(|(_, n)| n.clone()).collect();
-        for name in names {
-            let Some(own) = self.robot.own.remove(&(a.id.clone(), name.clone())) else { continue };
-            if !a.params.contains_key(&name) {
-                continue;
-            }
-            let value = Value::Float(own);
-            a.values.insert(name.clone(), value);
-            out.push(Action::Osc(OscOut::Param { name: name.clone(), value }));
-            if !is_blocked(&name, &self.extra_blocklist) && !self.suppressed.contains(&name) {
-                self.pending.insert(name, value);
-            }
-        }
+        let back = self.robot.hold.back(a, out, which);
+        self.tell_server(back);
     }
 
     pub fn robot_end(&mut self, out: &mut Vec<Action>) {
@@ -320,6 +294,7 @@ pub(super) fn body(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::super::tests::{desc_with, ready};
+    use super::super::OscOut;
     use super::*;
     use crate::integrations::IntegrationSettings;
     use nyamote_protocol::oscquery::AvatarDesc;
@@ -440,6 +415,8 @@ mod tests {
         let v = r.run(300, "ban_emission");
         r.e.on_param("ban_emission", Value::Float(v[0]));
         assert!(r.run(200, "ban_hue").is_empty());
+        r.e.on_param("ban_emission", Value::Int(i32::MAX));
+        assert_eq!(r.e.robot.hold.owned(r.e.avatar.as_ref().unwrap(), "ban_emission"), Some(Value::Float(1.0)));
         r.e.on_param("ban_emission", Value::Float(0.07));
         r.e.status.integrations.heart_rate = None;
         let v = r.run(5_000, "ban_emission");

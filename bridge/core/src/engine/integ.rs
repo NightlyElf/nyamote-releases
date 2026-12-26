@@ -41,6 +41,7 @@ pub struct LiveIntegrations {
     pub meet: super::meet::MeetLive,
     pub body: super::BodyLive,
     pub robot: super::RobotLive,
+    pub arousal: super::ArousalLive,
     pub speech: crate::speech::SpeechLive,
     pub height: super::HeightLive,
     pub caption: super::caption::CaptionLive,

@@ -367,6 +367,8 @@ pub struct AdultSettings {
     /// Sessions, thrusts, time, depth and pace from SPS.
     pub sps: SpsSettings,
     pub vore: crate::vore::VoreSettings,
+    /// The Z Arousal Framework on the avatar.
+    pub arousal: crate::engine::ArousalSettings,
     pub chaster: ChasterSettings,
     pub emlalock: EmlalockSettings,
 }

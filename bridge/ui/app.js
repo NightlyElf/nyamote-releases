@@ -1084,6 +1084,10 @@ const INTEGS = [
       return live.pregnancy ? ['ok', pregText(live.pregnancy)] : ['warn', 'No pregnancy system on this avatar'];
     },
     cards: pregnancyCards },
+  { id: 'arousal', name: 'Z Arousal', adult: true, group: 'avatar',
+    on: (i) => !!i.adult.arousal?.enabled,
+    state: (i, live) => !i.adult.arousal?.enabled ? ['off', 'Off'] : live.arousal?.found ? ['ok', arousalText(live.arousal)] : ['warn', status?.avatar_id ? 'Not on this avatar' : 'Waiting for VRChat'],
+    cards: arousalCards },
   { id: 'vore', name: 'Vore', adult: true, group: 'avatar',
     on: (i) => i.adult.vore.enabled,
     state: vorePage.state,
@@ -1223,7 +1227,7 @@ function lockCards(service, i, live) {
 /** What the settings pane is built from besides the settings. */
 function integShape(live) {
   return JSON.stringify([live.vest, live.shockers_found ?? [], (live.toys ?? []).map((t) => t.id), live.locks ?? [], integSel === 'pregnancy' && [pregShape(live), speechShape(live)],
-    integSel === 'speech' && speechShape(live), integSel === 'height' && status?.experiment, integSel === 'robot' && [live.robot?.robot, live.robot?.light, live.robot?.color, status?.avatar_id], integSel === 'sps' && [live.sps?.effect, live.sps?.throb, live.sps?.condom, status?.experiment, status?.avatar_id, live.body?.suggest, live.body?.balls?.[0]],
+    integSel === 'speech' && speechShape(live), integSel === 'height' && status?.experiment, integSel === 'robot' && [live.robot?.robot, live.robot?.light, live.robot?.color, status?.avatar_id], integSel === 'sps' && [live.sps?.effect, live.sps?.throb, live.sps?.erect, live.sps?.condom, status?.experiment, status?.avatar_id, live.body?.suggest, live.body?.balls?.[0]],
     integSel === 'vore' && [live.vore?.me_sensor, live.vore?.systems, status?.avatar_id, (live.vore?.ways ?? []).map((w) => [w.slider, w.sensor, w.tell])]]);
 }
 
@@ -1395,8 +1399,12 @@ function foundRow(name, value, found, opts, set) {
 function reactCard(i, live) {
   const r = i.adult.sps.reacts ?? {}, set = (f) => (n, v) => { n.adult.sps.reacts = { ...n.adult.sps.reacts, [f]: v }; };
   const gone = (own, found) => own && !found && status?.avatar_id && el('p', { class: 'hint warn foot-note' }, 'Not on the avatar you wear.');
-  return card(toggle('Throb when I get close', 'A guess from how long and fast someone rides you.', !!r.throb, set('throb')),
-    r.throb && foundRow('Toggle', r.throb_param ?? '', live.throb, { title: 'Toggle that makes it throb', fits: (p) => p.kind === 'bool' && p.writable }, set('throb_param')),
+  return card(toggle('Get hard by myself', 'While someone touches or uses you, or a viewer runs your toy.', !!r.hard, set('hard')),
+    r.hard && foundRow('Erection', r.hard_param ?? '', live.erect, { title: 'Slider or toggle that makes it hard', fits: (p) => p.kind !== 'int' && p.writable }, set('hard_param')),
+    r.hard && gone(r.hard_param, live.erect),
+    r.hard && el('p', { class: 'hint foot-note' }, 'Soft again after a minute of nothing. Z Arousal does this by itself.'),
+    toggle('Throb when I get close', 'A guess from how long and fast someone rides you.', !!r.throb, set('throb')),
+    r.throb && foundRow('Throb', r.throb_param ?? '', live.throb, { title: 'What makes it throb', fits: (p) => p.kind !== 'int' && p.writable }, set('throb_param')),
     r.throb && gone(r.throb_param, live.throb),
     r.throb && el('p', { class: 'hint foot-note' }, 'Turn it off in your avatar\'s menu first.'),
     toggle('Fill my condom', 'By how much you cum, while your avatar wears one.', !!r.condom, set('condom')),
@@ -1421,11 +1429,30 @@ function robotCards(i, live) {
     toggle('Heart rate', `The lights pulse with your heart.${needs(i.heart_rate.enabled, 'Heart Rate')}`, r.heart, set('heart')),
     toggle('Toys', `Brighter while viewers use your toy.${needs(a.toys.enabled || a.lovense.enabled, 'a toy')}`, r.toys, set('toys')),
     toggle('SPS depth', `Brighter the deeper it is.${needs(a.sps.enabled || a.thrust.enabled, 'SPS stats')}`, r.depth, set('depth')),
+    a.arousal?.enabled && toggle('Arousal', 'Brighter as you get closer.', r.arousal ?? true, set('arousal')),
     toggle('Viewers', 'A short blink when someone changes something on your panel.', r.blink, set('blink')),
     toggle('Color too', 'It drifts away from your own color as you heat up.', r.color, set('color')),
     el('p', { class: 'hint foot-note' }, 'Your own light and color come back after.')),
   card(toggle('Robot words', 'Your pregnancy says "Compiling" and "Unit deployed" on a robot.', r.words, set('words')),
     el('p', { class: 'hint foot-note' }, 'Here, in VR and in the chatbox, not on your panels.'))];
+}
+
+const arousalText = (a) => (!a?.found ? 'Not on this avatar' : `${a.pct}% aroused${a.locked ? ', locked' : ''}`);
+
+/** The Z Arousal Framework, an add-on on the avatar. */
+function arousalCards(i) {
+  const z = i.adult.arousal ?? {}, a = i.adult, set = (f) => (n, v) => { n.adult.arousal = { ...n.adult.arousal, [f]: v }; };
+  const main = card(toggle('Z Arousal', 'Works with the Z Arousal Framework on your avatar.', !!z.enabled, set('enabled')), z.enabled && liveRow('Now', 'live-arousal'),
+    z.enabled && el('p', { class: 'hint foot-note' }, '"Throb when I get close" and Robot mode follow it too.'));
+  if (!z.enabled) return [main];
+  const needs = (on, what) => (on ? '' : ` Needs ${what}.`), cock = a.sps.enabled && a.sps.cock;
+  return [main,
+    card(toggle('A climax counts', `As you finishing, during a session.${needs(cock, '"I have a cock" in SPS stats')}`, z.count, set('count')),
+      toggle('Climax when I finish', `When Nyamote notices or hears it.${needs(cock, '"I have a cock" in SPS stats')}`, z.finish, set('finish')),
+      toggle('Calm down after', 'Back to zero, a few seconds later.', z.calm, set('calm'))),
+    card(toggle('SPS arouses me', `Every hole and plug, not only the ones with its sensors.${needs(a.sps.enabled || a.thrust.enabled, 'SPS stats')}`, z.depth, set('depth')),
+      toggle('Toys arouse me', `While viewers use your toy, up to 90%.${needs(a.toys.enabled || a.lovense.enabled, 'a toy')}`, z.toys, set('toys')),
+      el('p', { class: 'hint foot-note' }, 'Its lock in your avatar\'s menu always wins.'))];
 }
 
 function robotState(i, live) {
@@ -2180,6 +2207,7 @@ function renderLive() {
   set('live-leash', live.apps?.oscleash ? 'OSCLeash app is running, it walks you' : live.leashed ? 'Pulling' : 'Slack');
   set('live-shock-button', live.apps?.shock_button ? 'Running' : 'Not running');
   if (integ) set('live-vest', vestText(integ.vest, live));
+  set('live-arousal', arousalText(live.arousal));
   const e = live.estim;
   set('live-coyote', e ? `Connected, A ${e.strength[0] ?? 0} · B ${e.strength[1] ?? 0}${e.battery != null ? `, battery ${e.battery}%` : ''}` : 'Looking for the box (turn it on)');
   for (const c of live.counters ?? []) {

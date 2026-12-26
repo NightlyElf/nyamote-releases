@@ -52,6 +52,8 @@ flowchart LR
 - **Toy patterns in game:** play yours from your avatar's menu on a friend who allowed it
 - **E-stim and shockers:** DG-LAB Coyote, OpenShock, PiShock and VRC Shock Button
 - **Timed locks:** Chaster and Emlalock
+- **Kinks:** a collar for one friend, bondage, pet play, inflation, milk, heat and rut, trigger words and a use counter
+- **Bondage systems you already have:** found by name, or learned from your avatar's menu
 - **Avatar systems:** SPS stats, pregnancy, vore, Z Arousal, and many avatar parts found by themselves
 
 You set every limit in the bridge, and viewers can't go past it.
@@ -62,7 +64,7 @@ You set every limit in the bridge, and viewers can't go past it.
 
 - **Stop sharing** ends everything with one button.
 - **Safety mode** stops toys, shockers and vests. The **panel lock** and the **safety triggers** freeze controls.
-- What a viewer starts stops when they leave or the connection drops.
+- What a viewer starts stops when they leave or the connection drops. Bondage on your avatar runs out on its timer, and you can free yourself at any time.
 - Viewers can never unlock a lock. They can only change its timer.
 
 ## 📦 Install
@@ -105,12 +107,14 @@ CF:E6:95:5D:30:F9:F9:2F:91:C6:ED:43:A9:C4:80:E3:DA:56:15:01:82:97:6A:E9:A0:F7:07
 - **Avatar:** for each avatar you wear while connected, its id, its name and the names and types of its parameters go to the server, so that you can put them on a panel. Your VRChat user id, which the bridge finds on your PC, does too.
 - **VRChat's log:** the bridge reads it to notice VRChat's Safe Mode, whether you are in a public instance, your own name, and who joins and leaves your instance. The log, the instance and the list of names are never sent anywhere.
 - **Who was there:** when someone finishes inside, or a pregnancy starts, the names of the people in your instance are saved in a file on your PC, so you can pick the other parent. Picking one, or "I don't know", erases them. "Save who was there" is on by default with that integration, and you can turn it off. A parent you confirmed is sent only if you show it on your panels.
-- **Speech:** off until you turn it on. It turns sound into text on your PC only, from your microphone or, if you choose that, VRChat's sound. The sound is never saved or sent. Live captions write what you say in VRChat's chatbox. The speech recogniser and its language packs are downloaded from github.com and alphacephei.com when you ask for them, and checked against fixed SHA-256 sums.
+- **Speech:** off until you turn it on. It turns sound into text on your PC only, from your microphone or, if you choose that, VRChat's sound. The sound is never saved or sent. Trigger words use only your microphone, and the words you typed never leave your PC. Live captions write what you say in VRChat's chatbox. The speech recogniser and its language packs are downloaded from github.com and alphacephei.com when you ask for them, and checked against fixed SHA-256 sums.
 - **Chatbox:** everyone near you in VRChat can read the lines you turn on.
 - **Avatar Comms:** what your avatar tells avatars close to it goes through VRChat, and people nearby with a matching avatar could read it. Meeting in game sends the short numbers avatars show to the Nyamote server, so that two people can find each other. A toy pattern does the same, and the server then tells the two of you each other's names. Each kind is off until you turn it on.
 - **Media Detection:** sends the playing track's title, artist and a small copy of its album art to your panels. It reads Windows' own media controls, or MPRIS on Linux.
 - **Locks:** each lock's name, its time left (if you show it) and your limits go to your panels. Unlocking is a button in the bridge window, sent straight to Chaster. The combination is shown once and never kept or sent anywhere else.
 - **Pregnancy, SPS stats and vore:** the history stays in files on your PC. Only what you show on your panels is sent, and names you typed for vore never are.
+- **Kinks:** only the parts you turn on are sent to your panels, such as how swollen you are or what can be locked on your avatar. The server keeps them in memory only. Your numbers and settings stay in files on your PC. Who holds your collar, and the rules and tasks they write, are stored on the server.
+- **Kinks on real devices:** toys, a haptic vest, shockers, e-stim and time on a real lock join in only if you turn that on, and never above the limits you set for each.
 - **Shocks by themselves:** kicks and births can set off your own shockers, only if you turn that on and pick the shockers.
 - **Record:** when you press Add, the parameter names, types and labels you picked go to the server, so it can make the controls. What you change while recording stays on your PC until then.
 - **Bug reports:** they send your title, your description, this PC's name, the bridge version and your system (for example `windows x86_64`).

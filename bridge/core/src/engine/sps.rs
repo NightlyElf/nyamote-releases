@@ -51,6 +51,9 @@ pub struct SpsLive {
     pub full: u8,
     /// The avatar's cum effect.
     pub effect: Option<String>,
+    /// Its throbbing, and what fills its condom.
+    pub throb: Option<String>,
+    pub condom: Option<String>,
     /// Goes up when the book changed in another way: a session closed, the wearer finished, or a reset.
     pub rev: u32,
 }
@@ -132,6 +135,13 @@ pub(super) fn chat_line(text: &str, vals: &[(&str, String)]) -> String {
     out.chars().filter(|c| !c.is_control()).take(CHAT_MAX).collect()
 }
 
+impl Sps {
+    /// Thrusts a minute now.
+    pub fn pace(&self, now: i64) -> u16 {
+        self.tracker.pace(now)
+    }
+}
+
 impl Engine {
     /// The stats kept so far, from the file.
     pub fn set_sps_book(&mut self, book: Book) {
@@ -172,7 +182,9 @@ impl Engine {
         s.shown_at = 0;
         self.refresh_body();
         self.refresh_vore();
+        self.refresh_react();
         self.refresh_cum();
+        self.refresh_robot();
     }
 
     /// By their height, species and balls, how long they rested, and who they digested.
@@ -205,6 +217,8 @@ impl Engine {
         self.preg_watch(&mut out, &zones, &depths, now);
         let vore = self.vore_tick(&mut out, &zones, &depths, now);
         self.cum_tick(&mut out, &zones, &depths, now);
+        self.react_tick(&mut out, now);
+        let vore = self.robot_tick(&mut out, deepest, now) || vore;
         if self.near_tick(&mut out, &zones, &depths, now) {
             self.vore_save(&mut out);
         }
@@ -256,7 +270,9 @@ impl Engine {
         if came {
             let more = self.vore_boost() > 1.0;
             self.cum_start(&mut out, false, more);
-            self.near_finished(shot.map_or(0.0, |s| s.ml));
+            let ml = shot.map_or(0.0, |s| s.ml);
+            self.near_finished(ml);
+            self.react_came(ml);
             self.vore_spent(&mut out);
         }
         if closed && self.sps.book.total.sessions > sessions {
@@ -279,6 +295,8 @@ impl Engine {
             tall,
             full: shot.map_or(0, |s| percent(s.full as f32)),
             effect: self.cum.effect.clone(),
+            throb: self.react.parts.throb.clone(),
+            condom: self.react.parts.fill.as_ref().map(|f| f.0.clone()),
             rev: s.live.rev,
         };
         let new = s.live != live || body || vore;
@@ -305,6 +323,7 @@ impl Engine {
         let shot = self.shot(now);
         if self.sps.came(shot, now) {
             self.near_finished(shot.ml);
+            self.react_came(shot.ml);
             self.vore_spent(out);
         }
         self.sps.saved_at = now;

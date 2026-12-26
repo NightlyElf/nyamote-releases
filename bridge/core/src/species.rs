@@ -70,7 +70,7 @@ const NAMES: &[(Species, &[&str])] = &[
     (Species::Avian, &["avian", "bird", "gryphon", "griffin", "avali"]),
     (Species::Aquatic, &["aquatic", "shark", "dolphin", "orca", "whale", "cetacean"]),
     (Species::Insectoid, &["insect", "insectoid", "bug", "bee", "wasp", "moth", "mantis", "ovipositor", "ovi"]),
-    (Species::Robot, &["robot", "robotic", "synth", "synthetic", "protogen", "mecha", "mechanical", "cyborg"]),
+    (Species::Robot, &["robot", "robotic", "synth", "synthetic", "protogen", "mecha", "mechanical", "cyborg", "android", "gynoid", "femban", "ban", "runa"]),
     (Species::Alien, &["alien", "xeno", "xenomorph", "tentacle", "tentacles"]),
     (Species::Demon, &["demon", "demonic", "incubus", "succubus", "imp"]),
     (Species::Slime, &["slime", "goo", "gooey"]),
@@ -137,6 +137,12 @@ pub struct Hint {
     weight: u8,
     /// An on/off parameter: worth more while on, and less while off.
     switch: bool,
+}
+
+impl Hint {
+    pub fn is(&self, species: Species) -> bool {
+        self.species == species
+    }
 }
 
 const FROM_AVATAR: u8 = 1;

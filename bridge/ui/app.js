@@ -964,6 +964,11 @@ const INTEGS = [
     state: (i, live) => !i.vest.enabled ? ['off', 'Off'] : live.vest === 'ready' ? ['ok', 'Connected'] : ['warn', vestText(i.vest, live)],
     cards: vestCards },
 
+  { id: 'robot', name: 'Robot mode', group: 'avatar',
+    on: (i) => !!i.robot?.enabled,
+    state: robotState,
+    cards: robotCards },
+
   { id: 'nearby', name: 'Avatar Comms', group: 'avatar',
     on: (i) => i.nearby.enabled,
     state: (i, live) => !i.nearby.enabled ? ['off', 'Off'] : live.nearby?.ready ? ['ok', 'Ready'] : ['warn', status?.avatar_id ? 'Not on this avatar' : 'Waiting for VRChat'],
@@ -1218,7 +1223,7 @@ function lockCards(service, i, live) {
 /** What the settings pane is built from besides the settings. */
 function integShape(live) {
   return JSON.stringify([live.vest, live.shockers_found ?? [], (live.toys ?? []).map((t) => t.id), live.locks ?? [], integSel === 'pregnancy' && [pregShape(live), speechShape(live)],
-    integSel === 'speech' && speechShape(live), integSel === 'height' && status?.experiment, integSel === 'sps' && [live.sps?.effect, status?.experiment, status?.avatar_id, live.body?.suggest, live.body?.balls?.[0]],
+    integSel === 'speech' && speechShape(live), integSel === 'height' && status?.experiment, integSel === 'robot' && [live.robot?.robot, live.robot?.light, live.robot?.color, status?.avatar_id], integSel === 'sps' && [live.sps?.effect, live.sps?.throb, live.sps?.condom, status?.experiment, status?.avatar_id, live.body?.suggest, live.body?.balls?.[0]],
     integSel === 'vore' && [live.vore?.me_sensor, live.vore?.systems, status?.avatar_id, (live.vore?.ways ?? []).map((w) => [w.slider, w.sensor, w.tell])]]);
 }
 
@@ -1360,7 +1365,7 @@ function spsCards(i) {
     s.cock && toggle('Less each time', 'You fill up again while you rest.', s.recover, (n, v) => { n.adult.sps.recover = v; }),
     s.cock && s.recover && numberRow('Empty to full takes', s.recover_min, 5, 600, (n, v) => { n.adult.sps.recover_min = v; }, 'min'),
     s.cock && el('p', { class: 'hint foot-note' }, `${i.adult.real_amounts ? 4 : 125} ml each time at 1.6 m, more when taller. It's a guess.`)));
-  if (s.cock) cards.push(effectCard(i, status?.integrations?.sps?.effect), bodyCard(i, status?.integrations ?? {}, true));
+  if (s.cock) cards.push(effectCard(i, status?.integrations?.sps?.effect), reactCard(i, status?.integrations?.sps ?? {}), bodyCard(i, status?.integrations ?? {}, true));
   cards.push(chatboxLink('Thrusts, time and more during a session.'));
   return cards;
 }
@@ -1378,6 +1383,58 @@ function effectCard(i, found) {
     c.on && status?.experiment && toggle('When I say it', talks ? 'Only your microphone.' : 'Needs "My voice counts" in the speech test.', c.voice, set('voice')),
     c.on && toggle('When Nyamote notices it', 'A guess from how you move, so it can be off.', c.auto, set('auto')),
     c.on && toggle('Starting it from my menu counts', 'As one time, during a session.', c.count, set('count')));
+}
+
+/** A row to pick a parameter, with what was found by itself. */
+function foundRow(name, value, found, opts, set) {
+  return el('div', { class: 'row' }, el('span', { class: 'dim' }, name),
+    pickButton(value, found ? `Automatic: ${found}` : 'Automatic: none found', { auto: 'Find it on the avatar', ...opts }, (v) => saveInteg((n) => set(n, v.slice(0, 128)))));
+}
+
+/** What the cock does by itself: throb, and fill a condom. */
+function reactCard(i, live) {
+  const r = i.adult.sps.reacts ?? {}, set = (f) => (n, v) => { n.adult.sps.reacts = { ...n.adult.sps.reacts, [f]: v }; };
+  const gone = (own, found) => own && !found && status?.avatar_id && el('p', { class: 'hint warn foot-note' }, 'Not on the avatar you wear.');
+  return card(toggle('Throb when I get close', 'A guess from how long and fast someone rides you.', !!r.throb, set('throb')),
+    r.throb && foundRow('Toggle', r.throb_param ?? '', live.throb, { title: 'Toggle that makes it throb', fits: (p) => p.kind === 'bool' && p.writable }, set('throb_param')),
+    r.throb && gone(r.throb_param, live.throb),
+    r.throb && el('p', { class: 'hint foot-note' }, 'Turn it off in your avatar\'s menu first.'),
+    toggle('Fill my condom', 'By how much you cum, while your avatar wears one.', !!r.condom, set('condom')),
+    r.condom && foundRow('Fill', r.condom_param ?? '', live.condom, { title: 'What fills the condom', fits: (p) => p.kind !== 'int' && p.writable }, set('condom_param')),
+    r.condom && gone(r.condom_param, live.condom),
+    r.condom && numberRow('Full after', r.loads ?? 3, 1, 20, set('loads'), 'times'),
+    r.condom && el('p', { class: 'hint foot-note' }, 'A bigger load fills it sooner.'));
+}
+
+function robotCards(i, live) {
+  const r = i.robot ?? {}, l = live.robot ?? {}, set = (f) => (n, v) => { n.robot = { ...n.robot, [f]: v }; };
+  const slider = (p) => p.kind === 'float' && p.writable;
+  const main = card(toggle('Robot mode', 'Your avatar\'s lights follow you.', !!r.enabled, set('enabled')),
+    r.enabled && foundRow('Light', r.light_param ?? '', l.light, { title: 'Slider for the light', fits: slider }, set('light_param')),
+    r.enabled && foundRow('Color', r.color_param ?? '', l.color, { title: 'Slider for the color', fits: slider }, set('color_param')),
+    r.enabled && toggle('On every avatar', 'Off: only on robots, such as BAN and Runa.', !!r.everywhere, set('everywhere')),
+    r.enabled && status?.avatar_id && !l.robot && !r.everywhere && el('p', { class: 'hint foot-note' }, 'Is this one a robot? Pick that species on the Body page.'));
+  if (!r.enabled) return [main];
+  const needs = (on, what) => (on ? '' : ` Needs ${what}.`);
+  const a = i.adult;
+  return [main, card(
+    toggle('Heart rate', `The lights pulse with your heart.${needs(i.heart_rate.enabled, 'Heart Rate')}`, r.heart, set('heart')),
+    toggle('Toys', `Brighter while viewers use your toy.${needs(a.toys.enabled || a.lovense.enabled, 'a toy')}`, r.toys, set('toys')),
+    toggle('SPS depth', `Brighter the deeper it is.${needs(a.sps.enabled || a.thrust.enabled, 'SPS stats')}`, r.depth, set('depth')),
+    toggle('Viewers', 'A short blink when someone changes something on your panel.', r.blink, set('blink')),
+    toggle('Color too', 'It drifts away from your own color as you heat up.', r.color, set('color')),
+    el('p', { class: 'hint foot-note' }, 'Your own light and color come back after.')),
+  card(toggle('Robot words', 'Your pregnancy says "Compiling" and "Unit deployed" on a robot.', r.words, set('words')),
+    el('p', { class: 'hint foot-note' }, 'Here, in VR and in the chatbox, not on your panels.'))];
+}
+
+function robotState(i, live) {
+  const l = live.robot ?? {};
+  if (!i.robot?.enabled) return ['off', 'Off'];
+  if (!status?.avatar_id) return ['warn', 'Waiting for VRChat'];
+  if (!l.robot && !i.robot.everywhere) return ['warn', 'Not a robot'];
+  if (!l.light && !l.color) return ['warn', 'No light slider found'];
+  return ['ok', l.on ? 'Lights follow you' : 'Ready'];
 }
 
 // The names, and whether they leave eggs; as in species.rs. How much each one comes isn't shown.

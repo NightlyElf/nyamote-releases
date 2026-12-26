@@ -44,6 +44,8 @@ pub struct IntegrationSettings {
     pub xsoverlay: XsOverlaySettings,
     pub counters: CounterSettings,
     pub vest: VestSettings,
+    /// The avatar's lights follow the wearer.
+    pub robot: crate::engine::RobotSettings,
     /// What avatars close together tell each other.
     pub nearby: crate::nearby::NearbySettings,
     pub adult: AdultSettings,
@@ -396,11 +398,13 @@ pub struct SpsSettings {
     pub recover_min: u16,
     /// The avatar's cum effect.
     pub effect: crate::engine::CumEffect,
+    /// What the avatar's cock does by itself.
+    pub reacts: crate::engine::CockReacts,
 }
 
 impl Default for SpsSettings {
     fn default() -> Self {
-        Self { enabled: false, idle_min: 5, show: SpsShow::default(), chatbox: false, chat_text: "♡ {thrusts} thrusts in {time}".into(), partners: false, partner_s: 30, rhythm: false, cock: false, recover: true, recover_min: 30, effect: Default::default() }
+        Self { enabled: false, idle_min: 5, show: SpsShow::default(), chatbox: false, chat_text: "♡ {thrusts} thrusts in {time}".into(), partners: false, partner_s: 30, rhythm: false, cock: false, recover: true, recover_min: 30, effect: Default::default(), reacts: Default::default() }
     }
 }
 

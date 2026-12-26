@@ -28,7 +28,7 @@ const NAMES: &[&str] = &[
     "Nyamote/Vore/Breast/Size", "BV_On", "Vore", "Chair2_On", "L_BreastPreyDetected", "Rev CV/Enable", "Rev CV/A/Enable", "Rev CV/B/Enable", "Seat1/Toggle", "VF12_Poseball", "StartDigestion", "MidDigestion", "LateDigestion", "Digested", "AllowDigestion", "AllowFatal", "Rev CV/A/Into Ball.L", "Rev CV/B/Into Ball.R", "Colon/Toggle", "Seat1/Location", "InStation",
     "Nyamote/Vore/Eaten", "Nyamote/Vore/Open", "Nyamote/Near/Out", "Nyamote/Near/In", "Nyamote/Near/Mouth",
     "Nyamote/Near/Yes", "Nyamote/Near/Share", "Nyamote/Near/Partner", "Nyamote/Near/Auto", "Nyamote/Womb/Species", "VF12_Prey", "VF12_Carrier", "VF12_Squirm",
-    "VF12_Churn", "GetVored", "VF31_Cock_Stream", "VF31_Cock_Shoot", "TWEmergencyStop", "Pregnancy/Stage", "Pregnancy/Active",
+    "VF12_Churn", "GetVored", "Cock_Cum", "Cock_Throb", "Condom_Toggle", "Condom_Cum", "Condom_Fill", "Condom_Fill_Toggle", "Emission", "Emission_Hue", "VF31_Cock_Stream", "VF31_Cock_Shoot", "TWEmergencyStop", "Pregnancy/Stage", "Pregnancy/Active",
     "Pregnancy/AppActive", "Pregnancy/AppHeartbeat", "Pregnancy/BellyExtra", "Pregnancy/BabyCount", "Pregnancy/Labor", "Pregnancy/Fertile",
     "Pregnancy/FertileLevel", "Pregnancy/FetalMovement", "Pregnancy/HideBelly", "Pregnancy/Visibility", "Pregnancy/Waiting",
     "Pregnancy/PenetrationDepth", "Pregnancy/Control/Start", "Pregnancy/Control/Stop", "Pregnancy/Control/Pause", "PregSys_Pregnancy_Stage",
@@ -193,7 +193,7 @@ impl Fuzz {
             if !self.r.gen_bool(many) {
                 continue;
             }
-            let float = n.contains("Size") || n.starts_with("OGB") || n.contains("Extra") || n.contains("Near/In") || n.contains("Stretch");
+            let float = n.contains("Size") || n.starts_with("OGB") || n.contains("Extra") || n.contains("Near/In") || n.contains("Stretch") || n.starts_with("Emission") || *n == "Condom_Fill";
             let kind = match self.r.gen_range(0..10) {
                 0 => ParamKind::Int,
                 1 => ParamKind::Float,

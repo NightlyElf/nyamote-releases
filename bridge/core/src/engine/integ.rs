@@ -40,6 +40,7 @@ pub struct LiveIntegrations {
     pub nearby: super::nearby::NearbyLive,
     pub meet: super::meet::MeetLive,
     pub body: super::BodyLive,
+    pub robot: super::RobotLive,
     pub speech: crate::speech::SpeechLive,
     pub height: super::HeightLive,
     pub caption: super::caption::CaptionLive,

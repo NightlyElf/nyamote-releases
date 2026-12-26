@@ -271,6 +271,17 @@ const pregPage = (() => {
     const n = (x) => new Intl.NumberFormat('en', { maximumSignificantDigits: x < 1 ? 1 : 2, notation: x < 10000 ? 'standard' : 'compact' }).format(x);
     return ml < 0.01 ? 'less than 0.01 ml' : ml < 995 ? `${n(ml)} ml` : `${n(ml / 1000)} L`;
   }
+  /** On a robot, with Robot mode's words on: the same list as in engine/robot.rs. */
+  const robot = () => !!status?.integrations?.robot?.words;
+  const SAYS = {
+    'Not pregnant': 'No build running', 'No pregnancy': 'No build system', 'Waiting to find out': 'Checking compatibility', Born: 'Unit deployed', 'The eggs are laid': 'Eggs deployed', Laid: 'Deployed',
+    'Early labor': 'Final checks', 'Water broke': 'Coolant leak', Pushing: 'Deploying', Laying: 'Deploying', 'In labor': 'Final checks',
+    'First trimester': 'Phase 1 of 3', 'Second trimester': 'Phase 2 of 3', 'Third trimester': 'Phase 3 of 3', 'Full term': 'Ready to deploy',
+    'A little kick': 'Small movement', 'A strong kick': 'Strong movement', 'A big kick': 'Big movement', Contraction: 'Test cycle',
+    Babies: 'Units', Births: 'Builds done', 'Babies born': 'Units deployed', 'Eggs laid': 'Eggs deployed', 'Kicks this session': 'Movements this session',
+    'Other parent': 'Co-developer', 'Size of each': 'Size of each unit', 'Carrying yours': 'Compiling yours', Fertility: 'Compatibility',
+  };
+  const say = (t) => (robot() ? SAYS[t] ?? t.replace(/^Week /, 'Compiling: week ') : t);
   const steps = (eggs) => (eggs ? [[1, 'Early labor'], [3, 'Laying'], [4, 'Laid']] : [[1, 'Early labor'], [2, 'Water broke'], [3, 'Pushing'], [4, 'Born']]);
   const MOVES = ['', 'A little kick', 'A strong kick', 'A big kick', 'Contraction'];
   const FERTILITY = ['Low', 'Medium', 'High', 'Peak'];
@@ -281,7 +292,7 @@ const pregPage = (() => {
 
   function facts(p, v, view, now) {
     const week = weekOf(p), lines = [];
-    const add = (k, x) => lines.push([k, x]);
+    const add = (k, x) => lines.push([say(k), x]);
     if (view === 'pregnant') {
       if (p.due_at != null && !p.labor) add(p.due_at > now ? 'Due in' : 'Was due', `${long(Math.abs(p.due_at - now))}${p.due_at > now ? '' : ' ago'} (${when(p.due_at)})`);
       if (p.children > 0) add(p.eggs ? 'Eggs' : 'Babies', String(p.children));
@@ -328,17 +339,17 @@ const pregPage = (() => {
     // Drawn again only when it looks different, so its movement goes on.
     if (key !== artKey) { artKey = key; $('preg-art').replaceChildren(art(scene, o)); }
 
-    $('preg-title').textContent = !p ? 'No pregnancy' : {
+    $('preg-title').textContent = say(!p ? 'No pregnancy' : {
       born: p.eggs ? 'The eggs are laid' : 'Born', waiting: 'Waiting to find out', nest: p.clutch === 1 ? 'An egg keeping warm' : `${p.clutch} eggs keeping warm`, empty: 'Not pregnant',
       pregnant: labor ? steps(p.eggs).find(([n]) => n === labor)?.[1] ?? 'In labor' : week >= 41 ? `Week ${Math.floor(week)}` : `Week ${Math.floor(week)} of 40`,
-    }[view];
+    }[view]);
     $('preg-pct').textContent = view === 'pregnant' ? `${p.progress}%` : '';
-    $('preg-pills').replaceChildren(...[p?.movement && view === 'pregnant' && MOVES[p.movement], p?.paused && 'Paused'].filter(Boolean).map((t) => el('span', { class: 'status' }, t)));
+    $('preg-pills').replaceChildren(...[p?.movement && view === 'pregnant' && MOVES[p.movement], p?.paused && 'Paused'].filter(Boolean).map((t) => el('span', { class: 'status' }, say(t))));
     $('preg-bar').hidden = view !== 'pregnant' || labor > 0;
     if (p) { $('preg-bar').value = p.progress; }
     $('preg-steps').hidden = view !== 'pregnant' || !labor;
-    if (labor) $('preg-steps').replaceChildren(...steps(p.eggs).map(([n, t]) => el('li', { class: n < labor ? 'done' : n === labor ? 'on' : '' }, t)));
-    $('preg-sub').textContent = view === 'pregnant' && !labor ? `${third(week)} · ${toGo(week)}`
+    if (labor) $('preg-steps').replaceChildren(...steps(p.eggs).map(([n, t]) => el('li', { class: n < labor ? 'done' : n === labor ? 'on' : '' }, say(t))));
+    $('preg-sub').textContent = view === 'pregnant' && !labor ? `${say(third(week))} · ${toGo(week)}`
       : live.pregnancy ? '' : v.kept ? '' : 'No pregnancy system on this avatar.';
     $('preg-away').hidden = !!live.pregnancy || !v.kept;
 
@@ -350,17 +361,17 @@ const pregPage = (() => {
     const eggs = !!(p?.pregnant ? p.eggs : integ.adult.pregnancy.plan?.eggs);
     const at = view === 'pregnant' ? STAGES.filter((w) => week >= w).pop() ?? 0 : -1;
     const kin = p?.kin ?? (live.body?.species ? [live.body.species] : undefined);
-    const sk = JSON.stringify([eggs, at, cutaway, color(), p?.children, kin]);
+    const sk = JSON.stringify([eggs, at, cutaway, color(), p?.children, kin, robot()]);
     if (sk !== stagesKey) {
       stagesKey = sk;
       $('preg-stages').replaceChildren(...STAGES.map((w) => el('div', { class: `stage${w === at ? ' on' : ''}${at >= 0 && w > at ? ' later' : ''}` },
-        art('growing', { week: w, eggs, kin, count: p?.children || (eggs ? 3 : 1), sample: true }), el('b', {}, `Week ${w}`), el('span', { class: 'hint' }, w === at ? 'Now' : third(w)))));
+        art('growing', { week: w, eggs, kin, count: p?.children || (eggs ? 3 : 1), sample: true }), el('b', {}, `Week ${w}`), el('span', { class: 'hint' }, w === at ? 'Now' : say(third(w))))));
     }
 
-    const sums = JSON.stringify([v.births, v.babies, v.eggs]);
+    const sums = JSON.stringify([v.births, v.babies, v.eggs, robot()]);
     if (sums !== sumsKey) {
       sumsKey = sums;
-      const box = (title, n) => el('section', { class: 'card pad' }, el('span', { class: 'hint' }, title), el('b', {}, num.format(n ?? 0)));
+      const box = (title, n) => el('section', { class: 'card pad' }, el('span', { class: 'hint' }, say(title)), el('b', {}, num.format(n ?? 0)));
       $('preg-sums').replaceChildren(box('Births', v.births), box('Babies born', v.babies), box('Eggs laid', v.eggs));
     }
     pregBook.render();

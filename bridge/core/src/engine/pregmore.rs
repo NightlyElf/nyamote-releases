@@ -297,7 +297,10 @@ impl Engine {
     /// Tell the wearer what happened.
     pub(super) fn announce(&mut self, out: &mut Vec<Action>, happened: Vec<Happened>) {
         for h in happened {
-            let (title, body) = tell(&h);
+            let (mut title, mut body) = tell(&h);
+            if self.robot_words() {
+                (title, body) = (super::robot::title(title), super::robot::body(&body));
+            }
             self.vr(out, Topic::Pregnancy, 0, title, body.clone());
             self.notice(out, NoticeLevel::Info, title.into(), body);
             let line = match h {
@@ -368,7 +371,8 @@ impl Engine {
 
     fn preg_say(&mut self, line: &str) {
         if self.plan().chat_events {
-            self.preg.more.say = Some((line.to_owned(), self.preg.now + SAY_FOR));
+            let line = if self.robot_words() { super::robot::body(line) } else { line.to_owned() };
+            self.preg.more.say = Some((line, self.preg.now + SAY_FOR));
         }
     }
 
@@ -396,6 +400,7 @@ impl Engine {
             (1, _) => "one baby".into(),
             (n, _) => format!("{n} babies"),
         };
+        let babies = if self.robot_words() { super::robot::body(&babies) } else { babies };
         let left = p.due().filter(|d| *d > now).map_or_else(|| "no time".into(), |d| span(d - now));
         let line = super::sps::chat_line(&plan.chat_text, &[("week", (week.floor() as u32).to_string()), ("babies", babies), ("left", left)]);
         (!line.trim().is_empty()).then_some(line)

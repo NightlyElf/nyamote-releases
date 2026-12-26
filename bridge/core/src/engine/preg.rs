@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::check::{trial, TRIAL_MS};
 use super::pregmore::{day_time, Hole, More};
+use super::robot;
 use super::{Action, Engine, OscOut, UiEvent, Vrc};
 use crate::depth::{Zone, ZoneKind};
 use crate::finish::{Came, Finish, IN};
@@ -1024,13 +1025,21 @@ impl Engine {
     }
 
     /// What changed in the pregnancy, for XSOverlay. When Nyamote runs it, [`tell`] says the big things.
+    /// To the headset, in the words of what is worn.
+    fn preg_vr(&mut self, out: &mut Vec<Action>, topic: Topic, gap: u64, title: &'static str, text: &str) {
+        match self.robot_words() {
+            true => self.vr(out, topic, gap, robot::title(title), robot::body(text)),
+            false => self.vr(out, topic, gap, title, text),
+        }
+    }
+
     pub(super) fn preg_news(&mut self, out: &mut Vec<Action>, was: &Pregnancy, now: &Pregnancy) {
         // While an avatar loads, its values are old news.
         if self.preg.loading || self.preg.now - self.preg.loaded_at < LOAD_GRACE || was.source != now.source {
             return;
         }
         if was.movement == 0 && (1..=3).contains(&now.movement) && !self.preg.moves.patted() {
-            self.vr(out, Topic::Kicks, 20, "A kick", "Someone is awake in there.");
+            self.preg_vr(out, Topic::Kicks, 20, "A kick", "Someone is awake in there.");
         }
         if was.pregnant && now.pregnant {
             let (a, b) = (was.week10.unwrap_or(0), now.week10.unwrap_or(0));
@@ -1044,20 +1053,20 @@ impl Engine {
                     (1, _) => "One baby is on the way.".into(),
                     (n, _) => format!("{n} babies are on the way."),
                 };
-                self.vr(out, Topic::Pregnancy, 60, "Week 12", body);
+                self.preg_vr(out, Topic::Pregnancy, 60, "Week 12", &body);
             }
             if reached(280) {
-                self.vr(out, Topic::Pregnancy, 60, "Week 28", "The last trimester begins.");
+                self.preg_vr(out, Topic::Pregnancy, 60, "Week 28", "The last trimester begins.");
             }
         }
         if now.source == PregnancySource::Nyamote {
             return;
         }
         if now.pregnant && !was.pregnant {
-            self.vr(out, Topic::Pregnancy, 60, "You're pregnant", "How many is a surprise until week 12.");
+            self.preg_vr(out, Topic::Pregnancy, 60, "You're pregnant", "How many is a surprise until week 12.");
         }
         if now.waiting && !was.waiting {
-            self.vr(out, Topic::Pregnancy, 60, "Will it take?", "You find out when the wait is over.");
+            self.preg_vr(out, Topic::Pregnancy, 60, "Will it take?", "You find out when the wait is over.");
         }
         if now.labor > was.labor {
             let (title, body) = match now.labor {
@@ -1066,7 +1075,7 @@ impl Engine {
                 3 => ("Time to push", "Almost there."),
                 _ => ("Born", "Congratulations!"),
             };
-            self.vr(out, Topic::Pregnancy, 60, title, body);
+            self.preg_vr(out, Topic::Pregnancy, 60, title, body);
         }
     }
 

@@ -120,6 +120,14 @@ impl Engine {
             _ => Default::default(),
         };
         (self.cum.effect, self.cum.finish) = found;
+        // A cock pack's own toggles, for coming with a condom and without.
+        if let Some(c) = self.cum_cfg() {
+            let parts = &self.react.parts;
+            let own = parts.cum.clone().filter(|_| self.cum.effect.is_none() && c.param.trim().is_empty());
+            let more = [own.clone(), parts.cum_in.clone()];
+            self.cum.effect = self.cum.effect.take().or(own);
+            self.cum.finish.extend(more.into_iter().flatten());
+        }
     }
 
     pub(super) fn cum_loaded(&mut self) {
@@ -142,9 +150,13 @@ impl Engine {
         if self.safe_mode || self.safety != 0 || self.cum.started.is_some_and(|t| now - t < ONCE) {
             return;
         }
-        let Some(name) = self.cum.effect.clone() else { return };
+        let Some(name) = self.cum_inside().or(self.cum.effect.clone()) else { return };
         let Some(a) = &self.avatar else { return };
         self.cum.started = Some(now);
+        // A pack's own effect takes the condom off, and empties it: it only fills.
+        if self.fills() {
+            return;
+        }
         // The wearer has it on already: theirs to switch off.
         if a.values.get(&name).is_some_and(|v| v.as_f32() > 0.5) {
             return;
@@ -172,7 +184,7 @@ impl Engine {
             self.cum.plug_at = Some(now);
         }
         let stop = self.safe_mode || self.safety != 0 || self.cum_cfg().is_none();
-        if self.cum.ours.as_ref().is_some_and(|o| stop || now >= o.2 || self.cum.effect.as_ref() != Some(&o.1)) {
+        if self.cum.ours.as_ref().is_some_and(|o| stop || now >= o.2 || ![&self.cum.effect, &self.react.parts.cum_in].into_iter().flatten().any(|n| *n == o.1)) {
             self.cum_end(out);
         }
         if std::mem::take(&mut self.cum.menu) && self.cum_cfg().is_some_and(|c| c.count) {

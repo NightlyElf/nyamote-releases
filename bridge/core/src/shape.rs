@@ -3,7 +3,7 @@
 use nyamote_protocol::ParamKind;
 use serde::{Deserialize, Serialize};
 
-use crate::vore::by_words;
+use crate::vore::{breasts, by_words, loosely};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -21,13 +21,15 @@ impl Part {
 
     /// Its slider among these.
     pub fn slider<'a>(self, params: impl Iterator<Item = (&'a str, ParamKind)>) -> Option<String> {
+        let all: Vec<_> = params.collect();
+        let params = all.iter().copied();
         match self {
-            Part::Breasts => by_words(&["breast", "breasts", "boob", "boobs", "tits", "bust"], &[], false, params),
+            Part::Breasts => breasts(params),
             Part::Belly => by_words(&["belly", "stomach", "tummy"], &[], false, params),
             Part::Butt => by_words(&["butt", "ass", "booty", "hip", "hips", "glutes"], &[], false, params),
-            Part::Thighs => by_words(&["thigh", "thighs"], &[], false, params),
+            Part::Thighs => by_words(&["thigh", "thighs"], &[], false, params).or_else(|| loosely(&["leg", "legs"], &all)),
             // Much on it is no size, such as how hard it is.
-            Part::Cock => by_words(&["cock", "penis", "dick"], &["ball", "balls", "testicles", "knot"], true, params),
+            Part::Cock => by_words(&["cock", "penis", "dick"], &["ball", "balls", "testicles", "knot"], true, params).or_else(|| loosely(&["shaft"], &all)),
             Part::Balls => crate::species::balls_slider(params),
         }
     }
@@ -64,6 +66,23 @@ mod tests {
         assert_eq!(got, ["Body/BreastSize", "Belly_Size", "ButtScale", "Thigh Size", "CockSize", "Cock/BallSize"]);
         assert_eq!(find(Part::Cock, &["Cock/Hard", "Cock/BallSize"]), None);
         assert_eq!(find(Part::Butt, &["Glasses/Size", "Button/Size", "Butt/Jiggle"]), None);
+        // As real avatars call them.
+        for (part, name) in [
+            (Part::Breasts, "boob_size"), (Part::Breasts, "Booba"), (Part::Breasts, "Boobie Size"), (Part::Breasts, "Oppai"), (Part::Breasts, "PB/MegaChassis/S_ChestSize"),
+            (Part::Butt, "ass_big"), (Part::Butt, "butt"), (Part::Thighs, "legs_thickness"), (Part::Thighs, "Bod_Legs"), (Part::Belly, "belly_inflat"),
+            (Part::Cock, "Kara Cock Size"), (Part::Cock, "ShaftSize"), (Part::Cock, "WH Lollipop/Shaft Size"),
+        ] {
+            assert_eq!(find(part, &["Hat", name]).as_deref(), Some(name));
+        }
+        for (part, name) in [
+            (Part::Breasts, "TinyBoob"), (Part::Breasts, "raruh_less_boobs"), (Part::Breasts, "Breast_Shrink"), (Part::Breasts, "BreastGap"), (Part::Breasts, "boobs_up"),
+            (Part::Breasts, "Chest"), (Part::Breasts, "T_ChestType"), (Part::Breasts, "Chest Harness"), (Part::Butt, "AssBlush"), (Part::Butt, "FingerAss"),
+            (Part::Butt, "hip_small"), (Part::Butt, "Slimmer Hips"), (Part::Butt, "Save/1/ButtSize"), (Part::Thighs, "Legs"), (Part::Thighs, "AvatarLimbScaling_Legs"),
+            (Part::Thighs, "LEGS SAT"), (Part::Thighs, "Leg Strap"), (Part::Belly, "belly_flat"), (Part::Cock, "Shaft"),
+        ] {
+            assert_eq!(find(part, &[name]), None, "{name}");
+        }
+        assert_eq!(find(Part::Breasts, &["ChestSize", "Boobs"]).as_deref(), Some("Boobs"), "the usual words first");
         let old: crate::species::Body = serde_json::from_str(r#"{"name":"Fox","species":"canine"}"#).unwrap();
         assert_eq!((old.build, old.hyper), (Build::Neutral, false), "saved before there was a choice");
         assert_eq!(Part::Butt.slider([("ButtSize", ParamKind::Bool)].into_iter()), None, "a toggle has no size");

@@ -498,23 +498,47 @@ pub fn wobble(ms: i64) -> f64 {
     0.09 * (1.0 - t) * (t * std::f64::consts::TAU * 3.5).sin()
 }
 
-const SIZE: &[&str] = &["size", "scale", "slider", "big", "bigger", "grow", "growth", "volume", "inflate", "inflation", "fat", "full"];
+const SIZE: &[&str] = &["size", "scale", "slider", "big", "bigger", "grow", "growth", "volume", "inflate", "inflation", "inflat", "fat", "full", "thickness", "thicc", "enlarge"];
+/// The other way round, only a part of it, or what a menu saves.
+const NO_SIZE: &[&str] = &[
+    "small", "smaller", "tiny", "less", "shrink", "slim", "slimmer", "thin", "flat", "squish", "gap", "stretch", "blush", "finger", "limb", "save", "saves",
+    "emis", "emission", "up", "down", "shape", "type", "angle",
+];
+const BREASTS: &[&str] = &["breast", "breasts", "boob", "boobs", "booba", "boobie", "boobies", "tits", "bust", "oppai"];
 const OTHER: &[&str] = &[
     "hue", "color", "colour", "sway", "jiggle", "rotation", "physics", "gravity", "sat", "saturation", "brightness", "chain", "piercing", "button",
-    "resizer", "toggle", "hide", "rub", "touch", "poke", "contact", "sensor", "proximity", "ring", "shirt", "top", "sound", "slap", "tattoo",
+    "resizer", "toggle", "hide", "rub", "touch", "poke", "contact", "sensor", "proximity", "ring", "shirt", "top", "sound", "slap", "tattoo", "pcs", "sps",
 ];
 
 fn slider_words(kind: VoreKind) -> &'static [&'static str] {
     match kind {
         VoreKind::Oral | VoreKind::Anal => &["belly", "stomach", "tummy", "vore"],
         VoreKind::Cock => &["balls", "testicle", "testicles", "testes", "scrotum", "nutsack", "ballsack"],
-        VoreKind::Breast => &["breast", "breasts", "boob", "boobs", "tits", "bust"],
+        VoreKind::Breast => BREASTS,
     }
 }
 
 /// The avatar's slider for the size of this part, by name.
 pub fn slider<'a>(kind: VoreKind, params: impl Iterator<Item = (&'a str, ParamKind)>) -> Option<String> {
-    by_words(slider_words(kind), &[], false, params)
+    match kind {
+        VoreKind::Breast => breasts(params),
+        _ => by_words(slider_words(kind), &[], false, params),
+    }
+}
+
+pub(crate) fn breasts<'a>(params: impl Iterator<Item = (&'a str, ParamKind)>) -> Option<String> {
+    let params: Vec<_> = params.collect();
+    by_words(BREASTS, &[], false, params.iter().copied()).or_else(|| loosely(&["chest"], &params))
+}
+
+/// For words that are often something else: the name says that it is a size, or a part of the body.
+pub(crate) fn loosely(of: &[&str], params: &[(&str, ParamKind)]) -> Option<String> {
+    let body = |name: &str| {
+        let words = words(name);
+        words.len() > 1 && words.iter().all(|w| of.contains(&w.as_str()) || ["body", "bod", "slider"].contains(&w.as_str()))
+    };
+    let not = &["ball", "balls", "testicles", "knot", "harness", "strap", "fluff", "hair"];
+    by_words(of, not, true, params.iter().copied()).or_else(|| by_words(of, not, false, params.iter().copied().filter(|p| body(p.0))))
 }
 
 /// The slider whose name best tells the size of a part. `strict`: the name has to say that it is a size.
@@ -522,7 +546,7 @@ pub(crate) fn by_words<'a>(of: &[&str], not: &[&str], strict: bool, params: impl
     let rate = |name: &str| {
         let words = words(name);
         let any = |l: &[&str]| words.iter().any(|w| l.contains(&w.as_str()));
-        if is_sps(name) || any(OTHER) || any(not) || PHYSBONE_SUFFIXES.iter().any(|s| name.ends_with(s)) {
+        if is_sps(name) || any(OTHER) || any(NO_SIZE) || any(not) || PHYSBONE_SUFFIXES.iter().any(|s| name.ends_with(s)) {
             return None;
         }
         // `bellysize` and `BellySize`.

@@ -31,6 +31,8 @@ mod record;
 mod sps;
 mod vest;
 mod cum;
+mod react;
+mod robot;
 mod caption;
 mod nearby;
 pub mod meet;
@@ -45,6 +47,8 @@ pub(crate) use counters::Strokes;
 pub use body::BodyLive;
 pub use sps::SpsLive;
 pub use cum::CumEffect;
+pub use react::CockReacts;
+pub use robot::{RobotLive, RobotSettings};
 pub use vore::{VoreBook, VoreCmd, VoreLive};
 pub use integ::LiveIntegrations;
 pub use check::Check;
@@ -314,6 +318,8 @@ pub struct Engine {
     nearby: nearby::Nearby,
     meet: meet::Meet,
     cum: cum::Cum,
+    react: react::React,
+    robot: robot::Robot,
     size: height::Size,
     caption: caption::Caption,
     status: Status,
@@ -350,6 +356,8 @@ impl Engine {
             nearby: Default::default(),
             meet: Default::default(),
             cum: cum::Cum::default(),
+            react: react::React::default(),
+            robot: robot::Robot::default(),
             size: height::Size::default(),
             caption: Default::default(),
             status: Status { sharing: true, safe_mode, ..Status::default() },
@@ -715,6 +723,9 @@ impl Engine {
             }
         }
         out.extend(self.on_leash_param(name, value));
+        if self.robot_param(name, value) {
+            return out;
+        }
         let Some(a) = self.avatar.as_mut() else { return out };
         if a.values.get(name) == Some(&value) {
             return out;
@@ -863,7 +874,7 @@ impl Engine {
             out.push(Action::Osc(OscOut::Param { name, value: Value::Bool(on) }));
             return;
         }
-        if !self.accepts_remote() || is_reserved(&name) || self.blocked(&name) || self.vore_holds(&name) {
+        if !self.accepts_remote() || is_reserved(&name) || self.blocked(&name) || self.vore_holds(&name) || self.robot_holds(&name) {
             tracing::debug!(%name, "set refused");
             return;
         }
@@ -878,6 +889,7 @@ impl Engine {
         // VRChat may echo it back; that echo is then not a change.
         a.values.insert(name.clone(), value);
         out.push(Action::Osc(OscOut::Param { name, value }));
+        self.robot_touched();
     }
 
     fn release_movement(&mut self) -> Vec<Action> {

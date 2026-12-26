@@ -65,6 +65,7 @@ pub struct Options {
     pub sps_file: Option<PathBuf>,
     /// Where vore keeps who is inside, and its history.
     pub vore_file: Option<PathBuf>,
+    pub kink_file: Option<PathBuf>,
     /// Where the speech test keeps its language packs; `None` turns it off.
     pub speech_dir: Option<PathBuf>,
     /// The wearer's integrations (all off by default).
@@ -90,6 +91,7 @@ impl Default for Options {
             locks_file: None,
             sps_file: None,
             vore_file: None,
+            kink_file: None,
             speech_dir: None,
             integrations: IntegrationSettings::default(),
         }
@@ -130,6 +132,7 @@ pub enum Command {
     ResetSps,
     /// The wearer eats someone, lets them out, or answers a viewer.
     Vore(crate::engine::VoreCmd),
+    Kink(crate::engine::KinkCmd),
     /// Meeting another wearer in game.
     Meet(crate::engine::meet::MeetCmd),
     /// The history and totals for the Vore page.
@@ -281,6 +284,9 @@ pub async fn start(opts: Options) -> Result<Handle> {
     if let Some(f) = &opts.vore_file {
         engine.set_vore_book(crate::vore::Book::load(f));
     }
+    if let Some(f) = &opts.kink_file {
+        engine.set_kink_book(crate::kink::Book::load(f));
+    }
     let (status_tx, status_rx) = watch::channel(engine.status());
     let (events_tx, _) = broadcast::channel(32);
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
@@ -314,6 +320,7 @@ pub async fn start(opts: Options) -> Result<Handle> {
         locks_file: opts.locks_file.clone(),
         sps_file: opts.sps_file.clone(),
         vore_file: opts.vore_file.clone(),
+        kink_file: opts.kink_file.clone(),
         unpublished: false,
     };
     rt.set_integrations(opts.integrations);
@@ -378,6 +385,7 @@ struct Runtime {
     locks_file: Option<PathBuf>,
     sps_file: Option<PathBuf>,
     vore_file: Option<PathBuf>,
+    kink_file: Option<PathBuf>,
     /// Values came in that the window doesn't have yet.
     unpublished: bool,
 }
@@ -574,6 +582,13 @@ impl Runtime {
                         }
                     }
                 }
+                Action::SaveKink(book) => {
+                    if let Some(f) = &self.kink_file {
+                        if let Err(e) = book.save(f) {
+                            tracing::warn!("saving the kinks file: {e:#}");
+                        }
+                    }
+                }
                 Action::SavePregnancy(book) => {
                     if let Some(f) = &self.pregnancy_file {
                         if let Err(e) = book.save(f) {
@@ -633,6 +648,7 @@ impl Runtime {
             }
             Command::ResetSps => self.engine.sps_reset(),
             Command::Vore(cmd) => self.engine.vore_command(cmd),
+            Command::Kink(cmd) => self.engine.kink_command(cmd),
             Command::Meet(cmd) => self.engine.meet_command(cmd),
             Command::VoreBook(tx) => {
                 let _ = tx.send(self.engine.vore_book());
@@ -861,6 +877,7 @@ impl Runtime {
         actions.extend(self.engine.stop_toys());
         actions.extend(self.engine.preg_close());
         actions.extend(self.engine.sps_end());
+        actions.extend(self.engine.kink_end());
         actions.extend(self.engine.vore_end());
         self.engine.cum_end(&mut actions);
         self.engine.react_end(&mut actions);

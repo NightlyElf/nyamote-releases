@@ -208,6 +208,9 @@ impl Engine {
         let before = c.session[idx(kind)];
         c.session[idx(kind)] += n;
         self.vest_count(kind);
+        if kind == CounterKind::Headpat {
+            self.kink_patted(n);
+        }
         let c = &mut self.counters;
         if milestone(before, c.session[idx(kind)]) {
             c.reached = Some(kind);

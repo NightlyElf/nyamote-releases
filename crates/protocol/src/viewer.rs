@@ -76,6 +76,8 @@ pub enum ViewerMsg {
     VoreAsk { kind: crate::bridge::VoreKind },
     /// Struggle inside, or make someone else struggle. Needs the panel's Vore widget.
     VoreStruggle,
+    /// Use the Kinks widget. The wearer says what is open, and for whom.
+    Kink { act: crate::kink::KinkAct },
 }
 
 /// Server → viewer.
@@ -122,6 +124,8 @@ pub enum ViewOut {
     Vore { status: Option<VoreView> },
     /// The wearer answered this viewer. Older clients ignore it.
     VoreAnswer { yes: bool },
+    /// Only on panels with the Kinks widget; `None` when there is nothing to show. Older clients ignore it.
+    Kinks { status: Option<crate::kink::KinkView> },
     NowPlaying { track: Option<Track> },
     /// Sharing stopped or the bridge went offline.
     Online { online: bool },
@@ -246,6 +250,9 @@ pub struct PanelView {
     /// The Vore card (panels with that widget); who is inside comes in `Vore`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub vore: bool,
+    /// The Kinks card (panels with that widget); what it shows comes in `Kinks`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kinks: bool,
     /// The id of the panel's theme (older apps know some by id).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
@@ -508,6 +515,7 @@ mod tests {
             counters: vec![crate::prefabs::CounterKind::Headpat],
             sps: false,
             vore: false,
+            kinks: false,
             theme: Some("nyamote".into()),
             look: Some(ThemeLook { id: "nyamote".into(), light: false, colors: [("bg".to_string(), "#0b0c0f".to_string())].into() }),
             cosmetics: None,

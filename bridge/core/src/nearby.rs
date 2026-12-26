@@ -27,6 +27,9 @@ pub const PARTNER: &str = "Nyamote/Near/Partner";
 pub const YES: &str = "Nyamote/Near/Yes";
 /// A number from the menu: which saved toy pattern to play for whoever is close, or stop.
 pub const PATTERN: &str = "Nyamote/Near/Pattern";
+/// A number from the menu: something from [`COMMANDS`], or milking and a treat before them.
+pub const DO: &str = "Nyamote/Near/Do";
+pub const COMMANDS: [&str; 6] = ["Sit", "Kneel", "Beg", "Roll over", "Speak", "Come here"];
 /// The switch in the menu: share and accept by itself.
 pub const AUTO: &str = "Nyamote/Near/Auto";
 
@@ -58,6 +61,8 @@ pub struct NearbySettings {
     pub belly: bool,
     /// Hugs are felt on the haptic vest.
     pub hug: bool,
+    /// Milk, treat and command each other. Nothing of it moves a device.
+    pub kinks: bool,
     /// Share the panel and partner up in game.
     pub meet: bool,
     /// What "Auto share" in the avatar's menu does by itself while it is on, and for whom.
@@ -85,6 +90,7 @@ impl Default for NearbySettings {
             name: false,
             belly: false,
             hug: false,
+            kinks: false,
             meet: false,
             auto_panel: true,
             auto_partner: false,
@@ -117,6 +123,10 @@ pub enum Signal {
     AutoPartner(u16),
     /// The server's number for a toy pattern that plays, said for as long as it does.
     Pattern(u16),
+    /// The sender milks whoever is close, gives them a treat, or says a command: see [`say`].
+    Milk,
+    Treat,
+    Command(u16),
 }
 
 impl Signal {
@@ -134,6 +144,9 @@ impl Signal {
             Self::AutoShare(n) => (10, n),
             Self::AutoPartner(n) => (11, n),
             Self::Pattern(n) => (12, n),
+            Self::Milk => (13, 0),
+            Self::Treat => (14, 0),
+            Self::Command(n) => (15, n),
         }
     }
 
@@ -152,6 +165,9 @@ impl Signal {
             10 => Self::AutoShare(value),
             11 => Self::AutoPartner(value),
             12 => Self::Pattern(value),
+            13 => Self::Milk,
+            14 => Self::Treat,
+            15 => Self::Command(value),
             _ => return None,
         })
     }
@@ -161,6 +177,11 @@ impl Signal {
 pub fn code(name: &str) -> u16 {
     let h = name.trim().bytes().fold(0x811c_9dc5_u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
     (h ^ (h >> 16)) as u16
+}
+
+/// A number for a command. It only means something to who has one of that name.
+pub fn say(command: &str) -> u16 {
+    code(&command.trim().to_lowercase())
 }
 
 fn check(bits: u32) -> u32 {

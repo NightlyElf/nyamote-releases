@@ -1001,7 +1001,12 @@ impl Engine {
                     (live.pack2, live.mb2) = (p, mb);
                 }
             }
-            SpeechEvent::SizeState(s) => self.status.integrations.height.state = s,
+            SpeechEvent::SizeState(s) => {
+                self.kink_ear(s.clone());
+                self.status.integrations.height.state = s;
+            }
+            SpeechEvent::Word(n) => self.on_kink_word(n, out),
+            SpeechEvent::WordsUnknown(list) => self.kink_unknown(list),
             SpeechEvent::Size { way, mine, loud } => self.on_size_said(way, mine, loud, out),
             SpeechEvent::CaptionState(s) => self.status.integrations.caption.state = s,
             SpeechEvent::Caption { text, end } => self.on_caption(&text, end),

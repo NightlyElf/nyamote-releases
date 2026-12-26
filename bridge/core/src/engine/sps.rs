@@ -175,7 +175,7 @@ impl Engine {
 
     /// The avatar or the settings changed: which zones are there now.
     pub(super) fn refresh_sps(&mut self) {
-        let on = self.integ.settings.adult.sps.enabled || self.integ.settings.adult.thrust.enabled || self.preg_wants_zones() || self.vore_wants_zones();
+        let on = self.integ.settings.adult.sps.enabled || self.integ.settings.adult.thrust.enabled || self.preg_wants_zones() || self.vore_wants_zones() || self.kink_wants_zones();
         let found = match &self.avatar {
             Some(a) if on => depth::zones(a.params.keys().map(String::as_str)),
             _ => Vec::new(),
@@ -188,6 +188,7 @@ impl Engine {
         s.shown_at = 0;
         self.refresh_body();
         self.refresh_vore();
+        self.refresh_kink();
         self.refresh_react();
         self.refresh_cum();
         self.refresh_robot();
@@ -199,9 +200,10 @@ impl Engine {
         let body = self.body();
         let species = body.map(Body::kind).unwrap_or_default();
         let cfg = &self.integ.settings.adult.sps;
-        let rest = cfg.recover.then_some(cfg.recover_min.clamp(5, 600));
+        let (more, sooner) = self.kink_more();
+        let rest = cfg.recover.then_some(cfg.recover_min.clamp(5, 600) / sooner);
         let full = rest.map_or(1.0, |mins| self.sps.book.reserve.now(now, mins));
-        let ml = amount(self.tall()) * species.factor() * balls_factor(self.balls()) * self.vore_boost() * full;
+        let ml = amount(self.tall()) * species.factor() * balls_factor(self.balls()) * self.vore_boost() * more * full;
         Shot { ml, eggs: body.is_some_and(Body::lays), full, rest }
     }
 
@@ -222,7 +224,8 @@ impl Engine {
         let deepest = depths.iter().flatten().copied().fold(0.0, f32::max);
         self.count_depth(deepest, Instant::now());
         self.preg_watch(&mut out, &zones, &depths, now);
-        let vore = self.vore_tick(&mut out, &zones, &depths, now);
+        let kink = self.kink_tick(&mut out, &zones, &depths, now);
+        let vore = self.vore_tick(&mut out, &zones, &depths, now) || kink;
         self.cum_tick(&mut out, &zones, &depths, now);
         let vore = self.arousal_tick(&mut out, deepest, now) || vore;
         self.react_tick(&mut out, now);

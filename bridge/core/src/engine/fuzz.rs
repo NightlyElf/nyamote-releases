@@ -6,6 +6,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::time::{Duration, Instant};
 
 use nyamote_protocol::bridge::{BridgeMsg, EstimLive, EstimStep, LinkKind, NoticeLevel, PlayAct, ServerMsg, ShockAction, StopReason, Toy, VoreKind};
+use nyamote_protocol::kink::{KinkAct, SwellPart, Way};
 use nyamote_protocol::{Access, ParamInfo, ParamKind, Value};
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
@@ -21,7 +22,7 @@ use crate::speech::{Kind, SpeechEvent, State};
 use crate::vrclog::LogEvent;
 
 const NAMES: &[&str] = &[
-    "Hat", "Tail", "Outfit", "Secret", "MuteSelf", "EyeHeightAsMeters", "VRMode", "Mouth", "Balls Size", "Belly Size", "Belly", "BellyRub",
+    "Hat", "Tail", "Tally 1", "Tally 2", "Breast Size", "Outfit", "Secret", "MuteSelf", "EyeHeightAsMeters", "VRMode", "Mouth", "Balls Size", "Belly Size", "Belly", "BellyRub",
     "Nyamote/PanelLock", "Nyamote/Safety/1", "Nyamote/Safety/2", "Nyamote/Safety/33", "Nyamote/Touch/HeadPat", "Nyamote/Touch/Boop",
     "Nyamote/Touch/Belly", "Nyamote/Touch/Hug", "Nyamote/Vore/Oral/In", "Nyamote/Vore/Oral/Size", "Nyamote/Vore/Oral/Out",
     "Nyamote/Vore/Oral/Struggle", "Nyamote/Vore/Oral/Count", "Nyamote/Vore/Cock/In", "Nyamote/Vore/Cock/Size", "Nyamote/Vore/Breast/In",
@@ -116,6 +117,13 @@ impl Fuzz {
         s.adult.pregnancy.enabled = true;
         s.adult.pregnancy.plan.run = true;
         s.vest.enabled = true;
+        s.speech.enabled = true;
+        s.adult.kink.enabled = true;
+        s.adult.kink.collar.punish = crate::kink::Deal { buzz: 100, buzz_s: 30, shocker: "sh1".into(), act: ShockAction::Shock, power: 100, ms: 60_000, lock_min: 300, estim: 100, estim_s: 255 };
+        s.adult.kink.words.list = [crate::kink::WordDoes::Set, crate::kink::WordDoes::Buzz, crate::kink::WordDoes::Free, crate::kink::WordDoes::Stop]
+            .map(|does| crate::kink::Word { phrase: "word".into(), does, set: crate::kink::Set { param: f.name(), value: 1.0, secs: 3 }, power: 255, secs: 255 })
+            .to_vec();
+        s.adult.kink.bonds.list = (0..4).map(|id| crate::kink::BondItem { id, name: "Bond".into(), param: f.name(), value: 1.0, max_min: 60_000, more: vec![crate::kink::Also { param: f.name(), value: 1.0 }] }).collect();
         let mut j = serde_json::to_value(&s).unwrap();
         let mut all = Vec::new();
         leaves(&j, String::new(), &mut all);
@@ -241,7 +249,8 @@ impl Fuzz {
         let toy = (*["bp:0", "lv:x", "bp:9"].choose(&mut self.r).unwrap()).to_owned();
         let (kind, link) = (*VoreKind::ALL.choose(&mut self.r).unwrap(), if self.r.gen() { LinkKind::Panel } else { LinkKind::Partner });
         let who = format!("w{}", self.r.gen_range(0..4));
-        match self.r.gen_range(0..26) {
+        match self.r.gen_range(0..29) {
+            26..=28 => ServerMsg::Kink { name: self.person(), collar: self.r.gen(), act: self.kink_act() },
             0 => ServerMsg::Config { blocklist: vec![self.name()], safety_names: vec!["a".into(); self.r.gen_range(0..40)] },
             1..=3 => ServerMsg::Set { name: self.name(), value: self.value() },
             4 => ServerMsg::SetMany { changes: (0..4).map(|_| (self.name(), self.value())).collect() },
@@ -296,7 +305,38 @@ impl Fuzz {
             8 => Event::LockRefused { service: LockService::Chaster, seconds: self.r.gen() },
             9 => Event::Speech(SpeechEvent::Caption { text: "Mama mia ♡ ".repeat(self.r.gen_range(0..40)), end: self.r.gen() }),
             10 => Event::Speech(SpeechEvent::Heard { kind: *[Kind::Count, Kind::Close].choose(&mut self.r).unwrap(), phrase: "i'm cumming".into(), mic: self.r.gen() }),
+            11 if self.r.gen() => Event::Speech(SpeechEvent::Word(self.r.gen_range(0..14))),
             _ => Event::Speech(SpeechEvent::SizeState(State::default())),
+        }
+    }
+
+    fn kink_act(&mut self) -> KinkAct {
+        let id = self.r.gen_range(0..9);
+        match self.r.gen_range(0..9) {
+            0 => KinkAct::Inflate { part: *SwellPart::ALL.choose(&mut self.r).unwrap() },
+            1 => KinkAct::Milk,
+            2 => KinkAct::Command { id },
+            3 => KinkAct::Treat,
+            4 => KinkAct::Bond { id, mins: self.r.gen() },
+            5 => KinkAct::Free { id },
+            6 => KinkAct::Reward,
+            7 => KinkAct::Punish,
+            8 | 9 => KinkAct::Tug { way: *[Way::Forward, Way::Back, Way::Left, Way::Right].choose(&mut self.r).unwrap() },
+            _ => KinkAct::Left,
+        }
+    }
+
+    fn kink(&mut self) -> KinkCmd {
+        match self.r.gen_range(0..10) {
+            0 => KinkCmd::Swell { part: *SwellPart::ALL.choose(&mut self.r).unwrap() },
+            1 => KinkCmd::Deflate,
+            2 => KinkCmd::Milk,
+            3 | 4 => KinkCmd::Heat { on: self.r.gen() },
+            5 => KinkCmd::Free { id: None },
+            6 => KinkCmd::Use,
+            7 => KinkCmd::Wash,
+            8 => KinkCmd::Try { punish: self.r.gen() },
+            _ => KinkCmd::Reset,
         }
     }
 
@@ -372,7 +412,12 @@ impl Fuzz {
                 self.log.push(format!("event {ev:?}").chars().take(300).collect());
                 self.e.on_integration(ev, self.at)
             }
-            56..=61 => {
+            61 => {
+                let c = self.kink();
+                self.log.push(format!("kink {c:?}"));
+                self.e.kink_command(c)
+            }
+            56..=60 => {
                 let c = self.vore();
                 self.log.push(format!("vore {c:?}"));
                 self.e.vore_command(c)

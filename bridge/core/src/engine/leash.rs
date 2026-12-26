@@ -5,6 +5,7 @@
 //! movement inputs. It is off until the wearer turns it on, lets go while sharing is stopped or Safe Mode
 //! is on, and gives way to the OSCLeash app while that runs, so the two never walk the wearer at once.
 
+use nyamote_protocol::kink::Way;
 use nyamote_protocol::Value;
 
 use super::{Action, Engine, OscOut};
@@ -26,7 +27,12 @@ pub(super) struct Leash {
     values: [f32; 8],
     /// Last sent to VRChat.
     sent: Walk,
+    /// The collar's holder pulls it from the panel, until then.
+    tug: Option<(Walk, i64)>,
 }
+
+/// One message from the holder walks the wearer this long. Their button sends the next one before that.
+const TUG_MS: i64 = 900;
 
 /// (vertical, horizontal) each -1..1, and whether to run.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -66,8 +72,38 @@ pub(super) fn pull(s: &LeashSettings, l: &Leash) -> Walk {
 }
 
 impl Engine {
+    /// The leash can walk the wearer at all.
+    pub(super) fn leash_ready(&self) -> bool {
+        self.integ.settings.leash.enabled && !self.status.integrations.apps.oscleash
+    }
+
+    /// The holder pulls for a moment. `None`: it does nothing now.
+    pub(super) fn leash_tug(&mut self, way: Way, now: i64) -> Option<Vec<Action>> {
+        if !self.leash_free() {
+            return None;
+        }
+        let speed = f32::from(self.integ.settings.leash.strength.clamp(1, 100)) / 100.0;
+        let (vertical, horizontal) = match way {
+            Way::Forward => (speed, 0.0),
+            Way::Back => (-speed, 0.0),
+            Way::Left => (0.0, -speed),
+            Way::Right => (0.0, speed),
+        };
+        self.leash.tug = Some((Walk { vertical, horizontal, run: false }, now + TUG_MS));
+        Some(self.drive_leash())
+    }
+
+    pub(super) fn leash_let_go(&mut self) -> Vec<Action> {
+        if self.leash.tug.take().is_some() { self.drive_leash() } else { Vec::new() }
+    }
+
+    pub(super) fn leash_tick(&mut self, now: i64) -> Vec<Action> {
+        // Also when the clock was set back.
+        if self.leash.tug.is_some_and(|t| !(0..=TUG_MS).contains(&(t.1 - now)) || t.1 == now) { self.leash_let_go() } else { Vec::new() }
+    }
+
     fn leash_free(&self) -> bool {
-        self.integ.settings.leash.enabled && self.sharing && !self.safe_mode && !self.status.integrations.apps.oscleash
+        self.leash_ready() && self.sharing && !self.safe_mode
     }
 
     /// A parameter from VRChat that may be one of the leash's.
@@ -84,7 +120,13 @@ impl Engine {
 
     /// Send the walk the leash asks for, if it changed.
     pub(super) fn drive_leash(&mut self) -> Vec<Action> {
-        let want = if self.leash_free() { pull(&self.integ.settings.leash, &self.leash) } else { Walk::default() };
+        let want = if self.leash_free() {
+            // A hand on the leash in game comes first.
+            let grabbed = self.leash.get("IsGrabbed") != 0.0;
+            self.leash.tug.filter(|_| !grabbed).map_or_else(|| pull(&self.integ.settings.leash, &self.leash), |t| t.0)
+        } else {
+            Walk::default()
+        };
         let pulled = want != Walk::default();
         let news = !std::mem::replace(&mut self.status.integrations.leashed, pulled) && pulled;
         let was = std::mem::replace(&mut self.leash.sent, want);
@@ -105,6 +147,7 @@ impl Engine {
     /// Forget the leash (a new avatar, or none) and let go.
     pub(super) fn drop_leash(&mut self) -> Vec<Action> {
         self.leash.values = [0.0; 8];
+        self.leash.tug = None;
         self.drive_leash()
     }
 }

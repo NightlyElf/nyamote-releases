@@ -23,6 +23,7 @@ pub enum Topic {
     Estim,
     Vest,
     Vore,
+    Kinks,
     Locks,
     HeartRate,
     Music,
@@ -46,7 +47,7 @@ pub fn notification(ev: &UiEvent, on: impl Fn(Topic) -> bool) -> Option<Vec<u8>>
     let (title, content, timeout) = match ev {
         UiEvent::Ask { .. } if !on(Topic::Join) => return None,
         UiEvent::Meet { .. } if !on(Topic::Join) => return None,
-        UiEvent::OpenPanel { .. } => return None,
+        UiEvent::OpenPanel { .. } | UiEvent::Safeword => return None,
         UiEvent::Came if !on(Topic::Pregnancy) => return None,
         UiEvent::VoreAsk { .. } if !on(Topic::Vore) => return None,
         UiEvent::Vr { quiet, title, body } => {

@@ -89,8 +89,18 @@ pub enum VestCmd {
     Deep(u8),
     Headpat,
     Boop,
+    /// A press on one place, for so long.
+    Press { at: At, level: u8, ms: u16 },
     /// Viewers' touches end now.
     Quiet,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum At {
+    Belly,
+    Chest,
+    Low,
+    All,
 }
 
 /// Everything felt at once. The strongest wins on each spot.
@@ -128,6 +138,19 @@ impl Mix {
             }
             VestCmd::Belly(l) => self.belly = l.min(100),
             VestCmd::Deep(l) => self.deep = l.min(100),
+            VestCmd::Press { at, level, ms } => {
+                let end = now + Duration::from_millis(ms.min(3_000).into());
+                let spots: Vec<usize> = match at {
+                    At::Belly => BELLY.into(),
+                    At::Chest => CHEST.into(),
+                    At::Low => LOW.into(),
+                    At::All => (0..VEST_SPOTS).collect(),
+                };
+                for s in spots {
+                    self.touch.retain(|t| usize::from(t.0) != s);
+                    self.touch.push((s as u8, level.min(100), end));
+                }
+            }
             VestCmd::Headpat => self.pat = Some(now + TAP),
             VestCmd::Boop => self.boop = Some(now + TAP),
             VestCmd::Quiet => self.touch.clear(),

@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use nyamote_protocol::kink::{KinkAct, KinkStatus};
 use nyamote_protocol::bridge::{BridgeMsg, IntegrationState, PlayAct, Pregnancy, ServerMsg, SpsStats, StopReason, VoreStatus};
 use nyamote_protocol::Value;
 use serde::Serialize;
@@ -222,6 +223,7 @@ fn integrations(s: &IntegrationState) -> String {
     add(s.pregnancy, "pregnancy");
     add(s.sps, "SPS stats");
     add(s.vore, "vore");
+    add(s.kinks, "kinks");
     add(s.shock_button, "Shock Button");
     add(s.asleep.is_some(), if s.asleep == Some(true) { "asleep" } else { "awake" });
     add(s.estim.is_some(), "e-stim");
@@ -264,6 +266,35 @@ fn pregnancy(p: &Pregnancy) -> String {
 fn vore(s: &VoreStatus) -> String {
     let who: Vec<_> = s.inside.iter().map(|g| format!("{:?} {:?} {}%", g.kind, g.stage, g.pct).to_lowercase()).collect();
     if who.is_empty() { "nobody inside".into() } else { format!("{} inside: {}", who.len(), list(who.iter().map(String::as_str))) }
+}
+
+fn kinks(s: &KinkStatus) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for p in s.swell.iter().flat_map(|s| &s.parts) {
+        out.push(format!("{:?} {}%", p.part, p.pct).to_lowercase());
+    }
+    out.extend(s.milk.as_ref().map(|m| format!("milk {}%", m.pct)));
+    out.extend(s.heat.map(|h| format!("{h:?}").to_lowercase()));
+    out.extend(s.pet.as_ref().map(|p| many(p.commands.len(), "command", "commands")));
+    out.extend(s.bonds.as_ref().map(|b| format!("{} of {} locked on", b.list.iter().filter(|b| b.until.is_some()).count(), b.list.len())));
+    out.extend(s.uses.map(|u| many(u.marks as usize, "mark", "marks")));
+    out.extend(s.collar.map(|_| "collar".into()));
+    if out.is_empty() { "nothing now".into() } else { list(out.iter().map(String::as_str)) }
+}
+
+fn kink_act(act: &KinkAct) -> String {
+    match act {
+        KinkAct::Inflate { part } => format!("pumps up the {part:?}").to_lowercase(),
+        KinkAct::Milk => "milks".into(),
+        KinkAct::Command { id } => format!("gives command {id}"),
+        KinkAct::Treat => "gives a treat".into(),
+        KinkAct::Bond { id, mins } => format!("locks bond {id} for {mins} min"),
+        KinkAct::Free { id } => format!("frees bond {id}"),
+        KinkAct::Reward => "rewards".into(),
+        KinkAct::Punish => "punishes".into(),
+        KinkAct::Tug { way } => format!("pulls the leash {way:?}").to_lowercase(),
+        KinkAct::Left => "left".into(),
+    }
 }
 
 fn sps(s: &SpsStats) -> String {
@@ -327,6 +358,7 @@ pub fn describe_out(msg: &BridgeMsg) -> Option<Entry> {
         // Said every few seconds while one plays.
         BridgeMsg::PatternHeard { .. } => return None,
         BridgeMsg::PatternStop => entry(Viewers, "Toy pattern", "you stopped theirs"),
+        BridgeMsg::Kinks { status } => entry(Stats, "Kinks", status.as_ref().map_or_else(|| "nothing to show".into(), kinks)),
         BridgeMsg::VoreAnswer { yes, .. } => entry(Viewers, if *yes { "Eaten: yes" } else { "Eaten: no" }, "to a viewer who asked"),
     })
 }
@@ -381,6 +413,7 @@ pub fn describe_in(msg: &ServerMsg) -> Option<Entry> {
             PlayAct::Vote { name: n } => format!("{name} votes for {n}"),
         }, if let PlayAct::Day { day } = act { format!("day {day}, week {}", day / 7) } else { String::new() }).private(),
         ServerMsg::VoreAsk { name, kind, .. } => entry(Viewers, format!("{name} wants to be eaten"), format!("{kind:?}").to_lowercase()).private(),
+        ServerMsg::Kink { name, collar, act } => entry(Viewers, format!("{name} {}", kink_act(act)), if *collar { "holds your collar" } else { "" }).private(),
         ServerMsg::VoreStruggle { name, .. } => entry(Viewers, format!("{name} struggles"), "").private(),
         ServerMsg::LinkCode { kind, .. } => entry(Viewers, "Meeting in game", format!("got a number, {kind:?}").to_lowercase()),
         ServerMsg::LinkAsk { name, kind, .. } => entry(Viewers, format!("{name} asks"), format!("{kind:?}").to_lowercase()).private(),

@@ -90,6 +90,9 @@ pub enum BridgeMsg {
     Vore { status: Option<VoreStatus> },
     /// The wearer's answer to a viewer who asked to be eaten. Older servers ignore it.
     VoreAnswer { who: String, yes: bool },
+    /// What the Kinks integration shows, at most once a second. `None` when there is nothing to show (off, or not
+    /// sharing). Older servers ignore it.
+    Kinks { status: Option<crate::kink::KinkStatus> },
     /// The wearer wants a number for their avatar to show, or none any more. Older servers ignore these three.
     LinkOffer {
         kind: Option<LinkKind>,
@@ -204,6 +207,9 @@ pub struct IntegrationState {
     /// Vore is on. Older bridges leave it out.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub vore: bool,
+    /// Something of the Kinks integration is on. Older bridges leave it out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kinks: bool,
 }
 
 /// SPS stats for the panels. Each part is there only when the wearer shows it. The history itself stays
@@ -692,6 +698,14 @@ pub enum ServerMsg {
     /// A viewer makes someone inside struggle: themself when they are in, else anyone. It fades by itself.
     /// Older bridges ignore it.
     VoreStruggle { who: String, name: String },
+    /// A viewer uses the Kinks integration. `collar`: they hold the wearer's collar, which only the server knows.
+    /// Older bridges ignore it.
+    Kink {
+        name: String,
+        #[serde(default)]
+        collar: bool,
+        act: crate::kink::KinkAct,
+    },
     /// Stop sharing, as if the wearer pressed stop in the bridge (from the dashboard or the app).
     /// The bridge answers with `sharing { on: false, reason: dashboard }`. Older bridges ignore it.
     StopSharing,

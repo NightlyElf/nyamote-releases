@@ -16,7 +16,7 @@ const bodyPage = (() => {
   let shape = '';
 
   const live = () => status?.integrations ?? {};
-  const has = (i) => i.adult.pregnancy.enabled || i.adult.vore.enabled || !!i.robot?.enabled || (i.adult.sps.enabled && i.adult.sps.cock);
+  const has = (i) => i.adult.pregnancy.enabled || i.adult.vore.enabled || !!i.robot?.enabled || !!i.adult.kink?.enabled || (i.adult.sps.enabled && i.adult.sps.cock);
   const cock = (i) => i.adult.sps.enabled && i.adult.sps.cock;
   const worn = () => status?.avatar_id ?? '';
   const line = (k, v) => el('div', { class: 'row' }, el('span', { class: 'dim' }, k), el('span', { class: 'body-v' }, v));

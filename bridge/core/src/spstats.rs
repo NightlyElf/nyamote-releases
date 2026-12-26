@@ -201,7 +201,7 @@ pub struct Book {
     pub now: Option<Session>,
 }
 
-fn day_of(ms: i64) -> i32 {
+pub(crate) fn day_of(ms: i64) -> i32 {
     DateTime::from_timestamp_millis(ms).map_or(0, |t| t.with_timezone(&Local).num_days_from_ce())
 }
 

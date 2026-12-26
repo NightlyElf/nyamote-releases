@@ -5,6 +5,7 @@
 
 pub mod bridge;
 pub mod cycle;
+pub mod kink;
 pub mod osc;
 pub mod oscquery;
 pub mod prefabs;

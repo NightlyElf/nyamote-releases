@@ -18,6 +18,8 @@ pub(super) struct Felt {
     deep: u8,
     /// A viewer touched since the last quiet.
     touched: bool,
+    /// Something from the Kinks card was felt since then.
+    pub pressed: bool,
 }
 
 impl Engine {
@@ -88,7 +90,8 @@ impl Engine {
 
     /// Viewers' touches end with sharing, a safety trigger or safety mode.
     pub(super) fn vest_quiet(&mut self, out: &mut Vec<Action>) {
-        if std::mem::take(&mut self.felt.touched) {
+        let pressed = std::mem::take(&mut self.felt.pressed);
+        if std::mem::take(&mut self.felt.touched) || pressed {
             out.push(Action::Vest(VestCmd::Quiet));
         }
     }

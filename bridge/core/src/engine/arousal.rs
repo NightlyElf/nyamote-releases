@@ -182,8 +182,9 @@ impl Engine {
     fn arousal_touch(&mut self, out: &mut Vec<Action>, cfg: &ArousalSettings, deepest: f32, stop: bool, now: i64) {
         let Some(name) = self.arousal.touch.clone() else { return };
         let toy = cfg.toys && self.integ.toy_levels.values().any(|l| *l > 0.0) && self.aroused().is_some_and(|v| v < EDGE);
+        let hot = self.kink_arousal().is_some_and(|most| self.aroused().is_some_and(|v| v < most));
         // Not while it calms down after a finish.
-        let want = !stop && !self.arousal_locked() && self.arousal.calm_at.is_none() && (toy || cfg.depth && deepest > IN);
+        let want = !stop && !self.arousal_locked() && self.arousal.calm_at.is_none() && (toy || hot || cfg.depth && deepest > IN);
         let is = self.avatar_value(&name).is_some_and(|v| v.as_f32() > 0.5);
         if want {
             // One of its own sensors letting go takes ours away too.

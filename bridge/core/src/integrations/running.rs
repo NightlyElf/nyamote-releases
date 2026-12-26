@@ -283,7 +283,7 @@ impl Running {
 
     /// The voice control of the height: whom to listen to, or off.
     pub fn size(&mut self, want: Option<SizeWant>) {
-        if self.size.as_ref().map(|s| s.0) == want {
+        if self.size.as_ref().map(|s| &s.0) == want.as_ref() {
             return;
         }
         self.size = None;
@@ -303,7 +303,7 @@ impl Running {
         langs().for_each(|l| self.pack_state(&dir, l));
         self.size_missing = langs().filter(|l| pack::installed(&dir, *l).is_none()).collect();
         // Without the language there is nothing to run yet: `size_ready` starts it.
-        let l = (self.size_missing.len() < langs().count()).then(|| SizeListener::start(w, dir, self.speech_tx.clone()));
+        let l = (self.size_missing.len() < langs().count()).then(|| SizeListener::start(w.clone(), dir, self.speech_tx.clone()));
         self.size = Some((w, l));
     }
 

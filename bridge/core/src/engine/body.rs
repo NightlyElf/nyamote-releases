@@ -33,6 +33,13 @@ pub(super) struct Found {
     shown: BodyLive,
 }
 
+impl Found {
+    /// The size slider of a part, as it is called on the avatar worn.
+    pub fn slider(&self, part: Part) -> Option<&str> {
+        self.shape.iter().find(|(p, _)| *p == part).map(|(_, n)| n.as_str())
+    }
+}
+
 impl Engine {
     /// The size slider the wearer picked for this part, as it is called on the avatar worn: `Some(None)` when it isn't
     /// there. Picks from before 0.23, made in the Vore settings, count where the avatar has them.
@@ -50,7 +57,7 @@ impl Engine {
 
     /// The avatar or the settings changed: look at the names on it.
     pub(super) fn refresh_body(&mut self) {
-        let (cock, wanted) = (self.sps_cock(), self.sps_cock() || self.integ.settings.pregnancy_on() || self.integ.settings.adult.vore.enabled || self.integ.settings.robot.enabled);
+        let (cock, wanted) = (self.sps_cock(), self.sps_cock() || self.integ.settings.pregnancy_on() || self.integ.settings.adult.vore.enabled || self.integ.settings.adult.kink.enabled || self.integ.settings.robot.enabled);
         let body = self.body().cloned().unwrap_or_default();
         let picks = Part::ALL.map(|part| (part, self.size_pick(part)));
         let f = &mut self.found;

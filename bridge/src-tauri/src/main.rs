@@ -543,6 +543,11 @@ fn open_shared(state: &App, slug: &str, pass: &str) {
     }
 }
 
+#[tauri::command]
+fn kink(state: State<'_, App>, cmd: nyamote_bridge::engine::KinkCmd) {
+    state.bridge.send(Command::Kink(cmd));
+}
+
 /// The history and totals for the Vore page. Nothing is asked of the server.
 #[tauri::command]
 async fn vore_book(state: State<'_, App>) -> CmdResult<nyamote_bridge::engine::VoreBook> {
@@ -678,6 +683,7 @@ fn main() {
                 locks_file: Some(data_dir.join("locks.json")),
                 sps_file: Some(data_dir.join("sps-stats.json")),
                 vore_file: Some(data_dir.join("vore.json")),
+                kink_file: Some(data_dir.join("kinks.json")),
                 speech_dir: Some(data_dir.join("speech")),
                 ..Options::default()
             };
@@ -752,6 +758,15 @@ fn main() {
                                 open_shared(&handle.state::<App>(), slug, pass);
                                 continue;
                             }
+                            if matches!(ev, UiEvent::Safeword) {
+                                let app = handle.state::<App>();
+                                let mut s = app.settings.lock().unwrap();
+                                s.safe_mode = true;
+                                if let Err(e) = s.save(&app.data_dir) {
+                                    tracing::warn!("saving the settings: {e:#}");
+                                }
+                                continue;
+                            }
                             let _ = handle.emit("bridge-event", &ev);
                         }
                         Err(RecvError::Lagged(_)) => continue,
@@ -808,6 +823,7 @@ fn main() {
             sps_stats,
             reset_sps,
             vore,
+            kink,
             meet,
             vore_book,
             download_speech,

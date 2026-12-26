@@ -120,6 +120,10 @@ pub enum SpeechEvent {
     Heard { kind: Kind, phrase: String, mic: bool },
     /// What the listener of the Height integration does.
     SizeState(State),
+    /// One of the wearer's trigger words, by its place in their list. Only from their own microphone.
+    Word(usize),
+    /// Trigger words that the language pack doesn't know.
+    WordsUnknown(Vec<String>),
     /// "Bigger" or "Smaller", from the wearer or someone else, and how loud (0–100).
     Size { way: size::Way, mine: bool, loud: u8 },
     /// What the listener of the live captions does.

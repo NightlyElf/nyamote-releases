@@ -1,6 +1,6 @@
-//! "Bigger" and "Smaller": the listener of the Height integration. It hears the wearer's microphone, the
-//! people in VRChat, or both, while VRChat runs. The sound is never kept or sent, and neither is
-//! anything else that was said.
+//! "Bigger" and "Smaller" for the Height integration, and the trigger words of the Kinks integration: one listener
+//! for both. It hears the wearer's microphone, the people in VRChat (never for trigger words), or both, while
+//! VRChat runs. The sound is never kept or sent, and neither is anything else that was said.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -19,17 +19,34 @@ pub enum Way {
 }
 
 /// What to listen for, and to whom.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Want {
     pub lang: Lang,
     /// The backup for people who speak two.
     pub second: Option<Lang>,
-    /// The wearer's microphone.
+    /// "Bigger" and "Smaller" from the wearer's microphone.
     pub mine: bool,
     /// The people heard in VRChat.
     pub others: bool,
     /// Others quieter than this (0–100) are never given to the recogniser.
     pub loud: u8,
+    /// Trigger words from the wearer's microphone, as [`crate::kink::said`] writes them. Empty ones are skipped.
+    pub words: Vec<String>,
+}
+
+/// What one microphone or game sound is listened to for.
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+struct Ask {
+    size: bool,
+    words: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+enum Hear {
+    Way(Way),
+    Word(usize),
 }
 
 /// The ways to say each one.
@@ -60,10 +77,15 @@ fn others(lang: Lang) -> (&'static [&'static str], &'static [&'static str], &'st
 
 /// Everything the recogniser has to know, as the JSON list it takes. Other words become `[unk]`.
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
-fn grammar(lang: Lang, knows: impl Fn(&str) -> bool) -> String {
+fn grammar(lang: Lang, ask: &Ask, knows: impl Fn(&str) -> bool) -> String {
     let (before, after, alike) = others(lang);
-    let mut all: Vec<&str> = commands(lang).iter().map(|c| c.1).chain(before.iter().chain(after).chain(alike).copied()).collect();
+    let mut all: Vec<&str> = ask.words.iter().map(String::as_str).filter(|w| !w.is_empty()).collect();
+    if ask.size {
+        all.extend(commands(lang).iter().map(|c| c.1).chain(before.iter().chain(after).chain(alike).copied()));
+    }
     all.retain(|p| p.split(' ').all(&knows));
+    let mut seen = std::collections::HashSet::new();
+    all.retain(|p| seen.insert(*p));
     all.push("[unk]");
     serde_json::to_string(&all).unwrap_or_default()
 }
@@ -87,23 +109,52 @@ fn find(lang: Lang, said: &str) -> Vec<Way> {
     out
 }
 
+/// Everything asked for in what was said, in order. Of two trigger words at one place the longer one counts.
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+fn hear(lang: Lang, ask: &Ask, text: &str) -> Vec<Hear> {
+    let mut out: Vec<Hear> = if ask.size { find(lang, text).into_iter().map(Hear::Way).collect() } else { Vec::new() };
+    let said: Vec<&str> = text.split_whitespace().collect();
+    let mut i = 0;
+    while i < said.len() {
+        let fits = |w: &String| {
+            let words: Vec<&str> = w.split(' ').collect();
+            (!w.is_empty() && said[i..].starts_with(&words)).then_some(words.len())
+        };
+        // The first of two that are the same.
+        let best = ask.words.iter().enumerate().filter_map(|(n, w)| Some((fits(w)?, n))).max_by_key(|(len, n)| (*len, std::cmp::Reverse(*n)));
+        match best {
+            Some((len, n)) => {
+                out.push(Hear::Word(n));
+                i += len;
+            }
+            None => i += 1,
+        }
+    }
+    out
+}
+
 /// A command that stands this long needs no end of the sentence.
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 const STANDS_MS: u64 = 300;
 
 /// Follows one stream of text: each command counts once, and "bigger, bigger" twice.
-#[derive(Default)]
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
-struct Follow {
+struct Follow<T> {
     told: usize,
-    seen: Vec<Way>,
+    seen: Vec<T>,
     since: u64,
 }
 
+impl<T> Default for Follow<T> {
+    fn default() -> Self {
+        Self { told: 0, seen: Vec::new(), since: 0 }
+    }
+}
+
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
-impl Follow {
+impl<T: Clone + PartialEq> Follow<T> {
     /// The commands that are new. `now`: milliseconds of sound.
-    fn step(&mut self, found: Vec<Way>, end: bool, now: u64) -> Vec<Way> {
+    fn step(&mut self, found: Vec<T>, end: bool, now: u64) -> Vec<T> {
         if self.seen != found {
             (self.seen, self.since) = (found, now);
         }
@@ -223,7 +274,9 @@ mod ear {
     use super::super::sound::{Sound, Source};
     use super::super::vosk::{Model, Recognizer};
     use super::super::{pack, Lang, SpeechEvent, State};
-    use super::{find, grammar, loudness, Follow, Gate, Peak, Want, Way};
+    use super::{grammar, hear, loudness, Ask, Follow, Gate, Hear, Peak, Want};
+    #[cfg(test)]
+    use super::Way;
 
     const RETRY: Duration = Duration::from_secs(3);
 
@@ -248,7 +301,7 @@ mod ear {
         loop {
             match game() {
                 None => tell(State::NoVrchat),
-                Some(pid) => match session(want, root, pid, alive, events, &mut tell) {
+                Some(pid) => match session(&want, root, pid, alive, events, &mut tell) {
                     Ok(true) => continue,
                     Ok(false) => return,
                     Err(e) => tell(State::Failed(format!("{e:#}"))),
@@ -263,7 +316,7 @@ mod ear {
     /// Listens until VRChat closes (true) or the listener is dropped (false). The language is only in
     /// memory in between.
     fn session(
-        want: Want,
+        want: &Want,
         root: &Path,
         pid: u32,
         alive: &std_mpsc::Receiver<()>,
@@ -276,16 +329,18 @@ mod ear {
         tell(State::Loading);
         let mut tongues = Vec::new();
         for (lang, (dll, dir)) in there {
-            let model = Model::load(&dll, &dir)?;
-            let grammar = grammar(lang, |w| model.knows(w));
-            tongues.push((lang, model, grammar));
+            tongues.push((lang, Model::load(&dll, &dir)?));
         }
+        let strange = |w: &&String| !w.is_empty() && !tongues.iter().any(|(_, m)| w.split(' ').all(|w| m.knows(w)));
+        let _ = events.send(SpeechEvent::WordsUnknown(want.words.iter().filter(strange).cloned().collect()));
         let mut ears = Vec::new();
-        for (on, source) in [(want.others, Source::Game(pid)), (want.mine, Source::Mic)] {
-            if on {
+        let words = want.words.iter().any(|w| !w.is_empty());
+        let asks = [(Ask { size: want.others, words: Vec::new() }, Source::Game(pid)), (Ask { size: want.mine, words: want.words.clone() }, Source::Mic)];
+        for (ask, source) in asks {
+            if ask.size || (words && source == Source::Mic) {
                 let mine = source == Source::Mic;
                 let gate = Gate::new(if mine { 0 } else { want.loud });
-                let readers = tongues.iter().map(|(l, m, g)| Ok(Reader::new(m.recognizer(g)?, *l))).collect::<Result<Vec<_>>>()?;
+                let readers = tongues.iter().map(|(l, m)| Ok(Reader::new(m.recognizer(&grammar(*l, &ask, |w| m.knows(w)))?, *l, ask.clone()))).collect::<Result<Vec<_>>>()?;
                 ears.push((Sound::open(source)?, gate, readers, Backup::default(), Peak::default(), mine));
             }
         }
@@ -299,8 +354,11 @@ mod ear {
                 }
                 let mut found = readers.iter_mut().map(|r| r.read(&pcm));
                 let (first, second) = (found.next().unwrap_or_default(), found.next().unwrap_or_default());
-                for way in backup.step(Instant::now(), first, second) {
-                    let _ = events.send(SpeechEvent::Size { way, mine: *mine, loud: peak.get() });
+                for heard in backup.step(Instant::now(), first, second) {
+                    let _ = events.send(match heard {
+                        Hear::Way(way) => SpeechEvent::Size { way, mine: *mine, loud: peak.get() },
+                        Hear::Word(n) => SpeechEvent::Word(n),
+                    });
                 }
             }
             match ears.first() {
@@ -323,29 +381,34 @@ mod ear {
     struct Reader {
         rec: Recognizer,
         lang: Lang,
-        follow: Follow,
+        ask: Ask,
+        follow: Follow<Hear>,
         samples: u64,
     }
 
     impl Reader {
-        fn new(rec: Recognizer, lang: Lang) -> Self {
-            Self { rec, lang, follow: Follow::default(), samples: 0 }
+        fn new(rec: Recognizer, lang: Lang, ask: Ask) -> Self {
+            Self { rec, lang, ask, follow: Follow::default(), samples: 0 }
         }
 
-        fn read(&mut self, pcm: &[i16]) -> Vec<Way> {
+        fn read(&mut self, pcm: &[i16]) -> Vec<Hear> {
             if pcm.is_empty() {
                 return Vec::new();
             }
             self.samples += pcm.len() as u64;
             let end = self.rec.accept(pcm);
             let text = if end { self.rec.result() } else { self.rec.partial() };
-            self.follow.step(find(self.lang, &text), end, self.samples * 1000 / RATE as u64)
+            self.follow.step(hear(self.lang, &self.ask, &text), end, self.samples * 1000 / RATE as u64)
         }
     }
 
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        fn size() -> Ask {
+            Ask { size: true, words: Vec::new() }
+        }
 
         /// Needs the downloaded packs in `packs/` and spoken files `size/<lang>-<b|s|n>...-<nn>.wav` (16 kHz,
         /// one channel; one letter per command, `n` for none) in `NYAMOTE_SPEECH_DIR`.
@@ -357,7 +420,7 @@ mod ear {
             for (code, lang) in [("en", Lang::En), ("fr", Lang::Fr), ("de", Lang::De), ("es", Lang::Es)] {
                 let Some((dll, at)) = pack::installed(&dir.join("packs"), lang) else { continue };
                 let model = Model::load(&dll, &at).unwrap();
-                let grammar = grammar(lang, |w| model.knows(w));
+                let grammar = grammar(lang, &size(), |w| model.knows(w));
                 println!("{code}: {grammar}");
                 for f in std::fs::read_dir(dir.join("size")).unwrap() {
                     let f = f.unwrap().path();
@@ -371,8 +434,8 @@ mod ear {
                     let at = data.windows(4).position(|w| w == b"data").unwrap() + 8;
                     let mut pcm: Vec<i16> = data[at..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
                     pcm.extend([0; RATE]);
-                    let mut r = Reader::new(model.recognizer(&grammar).unwrap(), lang);
-                    let got: String = pcm.chunks(RATE / 10).flat_map(|c| r.read(c)).map(|w| if w == Way::Bigger { 'b' } else { 's' }).collect();
+                    let mut r = Reader::new(model.recognizer(&grammar).unwrap(), lang, size());
+                    let got: String = pcm.chunks(RATE / 10).flat_map(|c| r.read(c)).map(|w| if w == Hear::Way(Way::Bigger) { 'b' } else { 's' }).collect();
                     println!("{name}: {got:?}");
                     if got != want {
                         wrong.push(name);
@@ -405,13 +468,13 @@ mod ear {
                     pcm.extend([0; RATE * 2]);
                     let mut readers = order.map(|i| {
                         let (lang, m) = &models[i];
-                        Reader::new(m.recognizer(&grammar(*lang, |w| m.knows(w))).unwrap(), *lang)
+                        Reader::new(m.recognizer(&grammar(*lang, &size(), |w| m.knows(w))).unwrap(), *lang, size())
                     });
                     let (mut backup, t0, mut got) = (Backup::default(), Instant::now(), String::new());
                     for (i, c) in pcm.chunks(RATE / 10).enumerate() {
                         let [a, b] = &mut readers;
                         let ways = backup.step(t0 + Duration::from_millis(i as u64 * 100), a.read(c), b.read(c));
-                        got.extend(ways.iter().map(|w| if *w == Way::Bigger { 'b' } else { 's' }));
+                        got.extend(ways.iter().map(|w| if *w == Hear::Way(Way::Bigger) { 'b' } else { 's' }));
                     }
                     if got != want {
                         wrong.push(format!("{order:?} {name}: {got}"));
@@ -445,8 +508,22 @@ mod tests {
 
     #[test]
     fn unknown_words_stay_out_of_the_grammar() {
-        let g: Vec<String> = serde_json::from_str(&grammar(Lang::Fr, |w| w != "petite")).unwrap();
+        let g: Vec<String> = serde_json::from_str(&grammar(Lang::Fr, &Ask { size: true, words: vec![] }, |w| w != "petite")).unwrap();
         assert!(g.contains(&"plus petit".into()) && !g.contains(&"plus petite".into()) && g.contains(&"[unk]".into()));
+    }
+
+    #[test]
+    fn trigger_words_in_what_was_said() {
+        let ask = Ask { size: false, words: ["red", "good girl", "good", "", "red"].map(String::from).to_vec() };
+        let got = |s| hear(Lang::En, &ask, s);
+        assert_eq!(got("[unk] red"), [Hear::Word(0)], "the first of two that are the same");
+        assert_eq!(got("good girl good"), [Hear::Word(1), Hear::Word(2)], "the longer one, once");
+        assert_eq!(got("not red"), [Hear::Word(0)], "a safeword counts whatever is around it");
+        assert!(got("bigger").is_empty() && got("redder").is_empty() && got("").is_empty());
+        let g = grammar(Lang::En, &ask, |w| w != "girl");
+        assert_eq!(g, r#"["red","good","[unk]"]"#);
+        assert!(hear(Lang::En, &Ask::default(), "red bigger").is_empty());
+        assert_eq!(hear(Lang::En, &Ask { size: true, words: vec!["red".into()] }, "bigger red"), [Hear::Way(Bigger), Hear::Word(0)]);
     }
 
     #[test]

@@ -317,11 +317,18 @@ pub struct VestSettings {
     pub owo_kicks: bool,
     /// The same for everything other avatars set off: headpats, boops, depth, struggles and hugs.
     pub owo_others: bool,
+    /// What viewers do on the Kinks card: a pump, a treat, being locked up. With its own switch for an OWO too.
+    pub kinks: bool,
+    pub owo_kinks: bool,
 }
 
 impl VestSettings {
     pub fn feels_kicks(&self) -> bool {
         if self.kind == vest::VestKind::Owo { self.owo_kicks } else { self.kicks }
+    }
+
+    pub fn feels_kinks(&self) -> bool {
+        if self.kind == vest::VestKind::Owo { self.owo_kinks } else { self.kinks }
     }
 
     /// What other avatars set off may reach it. They can fake any signal.
@@ -332,7 +339,7 @@ impl VestSettings {
 
 impl Default for VestSettings {
     fn default() -> Self {
-        Self { enabled: false, kind: Default::default(), owo_address: String::new(), max_level: 40, kicks: true, heart: false, touches: false, deep: false, owo_kicks: false, owo_others: false }
+        Self { enabled: false, kind: Default::default(), owo_address: String::new(), max_level: 40, kicks: true, heart: false, touches: false, deep: false, owo_kicks: false, owo_others: false, kinks: false, owo_kinks: false }
     }
 }
 
@@ -356,6 +363,7 @@ pub struct AdultSettings {
     /// Sessions, thrusts, time, depth and pace from SPS.
     pub sps: SpsSettings,
     pub vore: crate::vore::VoreSettings,
+    pub kink: crate::kink::KinkSettings,
     /// The Z Arousal Framework on the avatar.
     pub arousal: crate::engine::ArousalSettings,
     pub chaster: ChasterSettings,

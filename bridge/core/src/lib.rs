@@ -10,6 +10,7 @@ pub mod family;
 pub mod engine;
 pub mod finish;
 pub mod integrations;
+pub mod kink;
 pub mod link;
 pub mod oscquery_host;
 pub mod pair;

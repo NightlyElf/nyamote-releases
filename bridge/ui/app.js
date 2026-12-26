@@ -264,11 +264,14 @@ function render() {
     el('span', { class: 'grow' }, el('b', {}, 'Listening for Bigger and Smaller'),
       ` ${crowd ? (integ?.height.mic ? 'Your microphone and everyone you hear in VRChat.' : 'Everyone you hear in VRChat.') : 'Your microphone.'} Only on this PC.`),
     el('button', { class: 'small', onclick: () => saveInteg((n) => { if (crowd) n.height.others = false; else n.height.voice = false; }) }, crowd ? 'Stop listening to others' : 'Turn off'));
-  fill($('asks'), [...[came, mine, parent, hears, sizes, caps].filter(Boolean), ...met, ...vorePage.asks(), ...s.asks.map((a) => el('div', { class: 'card join' },
+  const words = s.integrations?.kink?.ear?.is === 'listening' && el('div', { class: 'card join' },
+    el('span', { class: 'grow' }, el('b', {}, 'Listening for your trigger words'), ' Your microphone. Only on this PC.'),
+    el('button', { class: 'small', onclick: () => saveInteg((n) => { n.adult.kink.words.on = false; }) }, 'Turn off'));
+  fill($('asks'), [...[came, mine, parent, hears, sizes, words, caps].filter(Boolean), ...met, ...kinkCards.held(), ...vorePage.asks(), ...s.asks.map((a) => el('div', { class: 'card join' },
     el('span', { class: 'grow' }, el('b', {}, pregBook.who(a.name)), ` wants to join ${a.panel}`),
     el('button', { class: 'small primary', onclick: () => invoke('answer_ask', { viewer: a.viewer, admit: true }) }, 'Let in'),
     el('button', { class: 'small', onclick: () => invoke('answer_ask', { viewer: a.viewer, admit: false }) }, 'No')))],
-  [s.asks, s.integrations?.vore?.asks, s.integrations?.vore?.waits, s.integrations?.meet?.near, s.integrations?.meet?.asks, s.integrations?.patterns?.by, crowd]);
+  [s.asks, s.integrations?.vore?.asks, s.integrations?.vore?.waits, s.integrations?.meet?.near, s.integrations?.meet?.asks, s.integrations?.patterns?.by, crowd, s.integrations?.kink?.bonds]);
 
   // notices, newest first
   const nkeys = s.notices.map((x) => `${x.level}|${x.title}|${x.body}`);
@@ -810,6 +813,7 @@ const XS_TOPICS = [
   { id: 'speech', name: 'Speech test', hint: 'A phrase that counted, or would have', when: (i) => i.adult.pregnancy.enabled && i.speech.enabled && i.adult.pregnancy.speech?.enabled },
   { id: 'sps', name: 'SPS stats', hint: 'Thrusts, time and records after a session', when: (i) => i.adult.sps.enabled },
   { id: 'vore', name: 'Vore', hint: 'Eaten, let out, digested, and who asks', when: (i) => i.adult.vore.enabled },
+  { id: 'kinks', name: 'Kinks', hint: 'What viewers do on your Kinks card', when: (i) => !!i.adult.kink?.enabled },
   { id: 'shocks', name: 'Shocks', hint: 'What a viewer sent to your shocker', when: (i) => i.adult.openshock.enabled || i.adult.pishock.enabled || i.adult.shock_button.enabled },
   { id: 'toys', name: 'Toys', hint: 'Connected, disconnected, viewers start using them', when: (i) => i.adult.toys.enabled || i.adult.lovense.enabled },
   { id: 'estim', name: 'E-stim', hint: 'Connected, disconnected, low battery, viewers start using it', when: (i) => i.adult.coyote.enabled },
@@ -862,6 +866,8 @@ function vestCards(i, live) {
     others && toggle('SPS depth', `Low in your belly.${needs(i.adult.sps.enabled || i.adult.thrust.enabled, 'SPS stats')}`, v.deep, set('deep')),
     others && toggle('Vore struggles', `In your belly.${needs(i.adult.vore.enabled, 'Vore')}`, i.adult.vore.vest, (n, x) => { n.adult.vore.vest = x; }),
     others && toggle('Hugs from avatars nearby', `All around you.${needs(i.nearby.enabled, 'Avatar Comms')}`, i.nearby.hug, (n, x) => { n.nearby.hug = x; }),
+    owo ? pulses('Kinks', `Pumps, treats and being locked up.${needs(i.adult.kink?.enabled, 'Kinks')}`, 'owo_kinks', 'Let viewers set off your vest with Kinks?')
+      : toggle('Kinks', `Pumps, treats and being locked up.${needs(i.adult.kink?.enabled, 'Kinks')}`, v.kinks, set('kinks')),
     v.kind === 'bhaptics' && el('p', { class: 'hint foot-note' }, 'Touches in VRChat come from bHaptics Player itself.'))];
 }
 
@@ -945,8 +951,8 @@ const INTEGS = [
       const coming = packs.find((p) => p.is === 'downloading');
       if (coming) return ['ok', packText(coming)];
       if (!packs.length || packs.some((p) => p.is !== 'ready')) return ['warn', 'Needs the language pack'];
-      if (!i.height.voice && !i.adult.pregnancy.speech.enabled && !(i.chatbox.enabled && i.chatbox.captions)) return ['warn', 'Not used yet'];
-      return ['ok', live.height?.state?.is === 'listening' || live.caption?.state?.is === 'listening' || live.speech?.state?.is === 'listening' ? 'Listening' : 'Ready'];
+      if (!i.height.voice && !i.adult.pregnancy.speech.enabled && !(i.chatbox.enabled && i.chatbox.captions) && !(i.adult.kink?.enabled && i.adult.kink.words.on)) return ['warn', 'Not used yet'];
+      return ['ok', live.height?.state?.is === 'listening' || live.caption?.state?.is === 'listening' || live.kink?.ear?.is === 'listening' || live.speech?.state?.is === 'listening' ? 'Listening' : 'Ready'];
     },
     cards: voiceCards },
   { id: 'chatbox', name: 'Chatbox', group: 'info',
@@ -996,7 +1002,7 @@ const INTEGS = [
           el('p', { class: 'hint foot-note' }, 'Only when you eat someone, get eaten or finish inside.'),
           i.adult.pregnancy.enabled && i.adult.pregnancy.plan.people ? null : el('p', { class: 'hint foot-note' }, 'To know theirs, turn on "Save who was there" in Pregnancy.')),
         card(toggle('Belly touches', 'A hand on your belly gets a little kick, from week 16.', n.belly, set('belly')),
-          el('p', { class: 'hint foot-note' }, 'Any avatar can fake these. None moves a shocker, and only Toy patterns moves a toy.'))].flatMap((c, at) => (at === 0 ? [c, meetCard(i), autoCard(i), i.nearby.meet && panelsCard(), patternCard(i)].filter(Boolean) : [c]));
+          el('p', { class: 'hint foot-note' }, 'Any avatar can fake these. None moves a shocker, and only Toy patterns moves a toy.'))].flatMap((c, at) => (at === 0 ? [c, meetCard(i), autoCard(i), i.nearby.meet && panelsCard(), patternCard(i), kinkCards.nearCard(i)].filter(Boolean) : [c]));
     } },
   // NSFW
   { id: 'openshock', name: 'OpenShock', adult: true,
@@ -1097,6 +1103,10 @@ const INTEGS = [
     on: (i) => i.adult.vore.enabled,
     state: vorePage.state,
     cards: vorePage.cards },
+  { id: 'kink', name: 'Kinks', adult: true, group: 'avatar',
+    on: (i) => !!i.adult.kink?.enabled,
+    state: kinkCards.state,
+    cards: kinkCards.cards },
 ].filter((x) => !(LINUX && x.windows));
 
 // A group without integrations on this system gets no filter.
@@ -1233,7 +1243,8 @@ function lockCards(service, i, live) {
 function integShape(live) {
   return JSON.stringify([live.vest, live.shockers_found ?? [], (live.toys ?? []).map((t) => t.id), live.locks ?? [], integSel === 'pregnancy' && [pregShape(live), speechShape(live)],
     integSel === 'speech' && speechShape(live), integSel === 'height' && [status?.experiment, live.height?.jackal], ['counters', 'sps'].includes(integSel) && [status?.avatar_id, (live.counters ?? []).map((c) => c.source)], integSel === 'robot' && [live.robot?.robot, live.robot?.light, live.robot?.color, status?.avatar_id], integSel === 'sps' && [live.sps?.effect, live.sps?.throb, live.sps?.erect, live.sps?.condom, status?.experiment, status?.avatar_id, live.body?.suggest, live.body?.balls?.[0]],
-    integSel === 'vore' && [live.vore?.me_sensor, live.vore?.systems, status?.avatar_id, (live.vore?.ways ?? []).map((w) => [w.slider, w.sensor, w.tell])]]);
+    integSel === 'vore' && [live.vore?.me_sensor, live.vore?.systems, status?.avatar_id, (live.vore?.ways ?? []).map((w) => [w.slider, w.sensor, w.tell])],
+    integSel === 'kink' && kinkCards.shape(live)]);
 }
 
 /** The list of tiles and the picked integration's settings. Rebuilt when the settings, the pick,
@@ -2087,6 +2098,7 @@ function voiceCards(i, live) {
     i.height.voice && openRow('height', i.height.enabled, 'Height'),
     captionSwitch(i),
     i.chatbox.captions && openRow('chatbox', i.chatbox.enabled, 'Chatbox'),
+    openRow('kink', !!(i.adult.kink?.enabled && i.adult.kink.words.on), 'Kinks', 'Trigger words are in Kinks.'),
     status?.experiment && speechSwitch(i.adult.pregnancy.speech ?? {}),
     status?.experiment && i.adult.pregnancy.speech?.enabled && openRow('pregnancy', i.adult.pregnancy.enabled && i.adult.pregnancy.plan.run && i.adult.pregnancy.plan.sps, 'Pregnancy', 'It needs "Run it from Nyamote" and "From SPS sockets" on in Pregnancy.')));
   return cards;
@@ -2244,6 +2256,7 @@ function renderLive() {
     auto.disabled = has == null;
     $('auto-hint').textContent = has != null ? 'The same switch is in your avatar\'s menu.' : status.avatar_id ? 'Update your avatar with our newest Unity package.' : 'Waiting for VRChat.';
   }
+  kinkCards.draw(live);
   set('live-caption', captionText(live.caption, live.speech));
   set('live-caption-text', live.caption?.text || 'Nothing');
   const h = live.height ?? {};

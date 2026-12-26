@@ -6,11 +6,12 @@ use nyamote_protocol::bridge::{LinkKind, VoreKind, VoreStage};
 use nyamote_protocol::value::{ParamKind, Value};
 use serde::Serialize;
 
+use super::kink::Near;
 use super::{Action, Engine, OscOut};
 use crate::depth::{Zone, ZoneKind};
 use crate::integrations::vest::VestCmd;
 use crate::integrations::xsoverlay::Topic;
-use crate::nearby::{code, Ear, NearbySettings, Signal, Voice, AT_MOUTH, AUTO, BELLY, HUG, IN, OPEN, OUT, PATTERN};
+use crate::nearby::{code, Ear, NearbySettings, Signal, Voice, AT_MOUTH, AUTO, BELLY, DO, HUG, IN, OPEN, OUT, PATTERN};
 use crate::vore::End;
 
 /// They were at the mouth, or between the breasts, this long ago at most when they got eaten.
@@ -120,6 +121,14 @@ impl Engine {
         }
         if name == PATTERN {
             return self.pattern_param(before, value, out);
+        }
+        if name == DO {
+            let n = value.as_f32();
+            // Letting go of the button is 0.
+            if n >= 1.0 && before.is_some_and(|b| b.as_f32() != n) {
+                self.kink_near(out, n as u8);
+            }
+            return;
         }
         if name == AUTO && value.as_f32() > 0.5 && before.is_some_and(|b| b.as_f32() <= 0.5) {
             return self.auto_pressed(out);
@@ -248,6 +257,7 @@ impl Engine {
             }
             Signal::Finish(ml) if cfg.finish => {
                 let who = self.near_who();
+                self.kink_told();
                 self.preg_told(out, f64::from(ml), who);
                 false
             }
@@ -273,6 +283,16 @@ impl Engine {
             }
             Signal::Pattern(n) => {
                 self.pattern_heard(out, n);
+                false
+            }
+            Signal::Milk | Signal::Treat | Signal::Command(_) if cfg.kinks => {
+                let what = match signal {
+                    Signal::Milk => Near::Milk,
+                    Signal::Command(n) => Near::Command(n),
+                    _ => Near::Treat,
+                };
+                let who = self.near_who();
+                self.kink_heard(out, &who, what);
                 false
             }
             _ => false,
@@ -319,6 +339,7 @@ mod tests {
     fn one(name: &str, others: &[&str], change: &dyn Fn(&mut IntegrationSettings)) -> One {
         let mut params: Vec<(String, ParamKind)> = (0..8).flat_map(|i| [(format!("{OUT}{i}"), Bool), (format!("{IN}{i}"), Bool)]).collect();
         params.extend([AT_MOUTH, OPEN, BELLY, HUG, "Nyamote/Vore/Oral/In", "Nyamote/Vore/Breast/In", "Pregnancy/AppHeartbeat"].map(|n| (n.to_owned(), Bool)));
+        params.push((DO.to_owned(), ParamKind::Int));
         params.extend(PREY.map(|n| (n.to_owned(), Bool)));
         params.extend(["Nyamote/Vore/Oral/Size", "Pregnancy/Stage", PLUG, SOCKET].map(|n| (n.to_owned(), Float)));
         let params: Vec<(&str, ParamKind)> = params.iter().map(|(n, k)| (n.as_str(), *k)).collect();
@@ -574,6 +595,44 @@ mod tests {
         open(&mut t);
         t.eat();
         assert_eq!(t.me().unwrap().0, "");
+    }
+
+    #[test]
+    fn milking_treats_and_commands_in_person() {
+        let on = |s: &mut IntegrationSettings| {
+            s.nearby.kinks = true;
+            s.adult.toys.enabled = true;
+            let k = &mut s.adult.kink;
+            (k.enabled, k.milk.on, k.pet.on, k.feel.on) = (true, true, true, true);
+        };
+        let kink = |t: &Two| serde_json::to_value(t.b.e.status().integrations.kink).unwrap();
+        let mut t = Two::new(&on, &on);
+        t.b.e.on_integration(crate::integrations::Event::Toys { source: crate::integrations::ToySource::Intiface, toys: vec![super::super::integ::vibe("bp:0")] }, std::time::Instant::now());
+        t.a.e.on_param(DO, Value::Int(0));
+        for n in [2, 4] {
+            t.a.e.on_param(DO, Value::Int(n));
+            t.a.e.on_param(DO, Value::Int(0));
+            t.run(8);
+        }
+        let k = kink(&t);
+        assert_eq!((k["treats"].as_u64(), k["commands"].as_u64(), k["doing"].as_str()), (Some(1), Some(1), Some("Kneel")), "{k}");
+        assert_eq!(k["last"][0], "Someone close says: Kneel");
+        assert!(!t.b.out.iter().any(|a| matches!(a, Action::Toy { .. } | Action::Shock { .. } | Action::Lock(_) | Action::Estim(_))), "never a device");
+        // Only for the collar, off, or in Safety mode: nothing.
+        let mut close = |f: &dyn Fn(&mut IntegrationSettings), safe: bool| {
+            let mut s = t.b.e.integrations().clone();
+            f(&mut s);
+            t.b.e.set_integrations(s);
+            t.b.e.set_safe_mode(safe);
+            t.a.e.kink_command(super::super::KinkCmd::Near { n: 2 });
+            t.run(8);
+            kink(&t)["treats"].as_u64().unwrap()
+        };
+        assert_eq!(close(&|_| (), false), 2);
+        assert_eq!(close(&|_| (), true), 2);
+        assert_eq!(close(&|s| s.adult.kink.pet.who = nyamote_protocol::kink::KinkWho::Collar, false), 2);
+        assert_eq!(close(&|s| (s.nearby.kinks, s.adult.kink.pet.who) = (false, nyamote_protocol::kink::KinkWho::Everyone), false), 2);
+        assert_eq!(close(&|s| s.nearby.kinks = true, false), 3);
     }
 
     fn finish(t: &mut Two) {

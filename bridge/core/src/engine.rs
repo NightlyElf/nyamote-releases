@@ -34,6 +34,7 @@ mod cum;
 mod hold;
 mod react;
 mod arousal;
+mod kink;
 mod robot;
 mod caption;
 mod nearby;
@@ -53,6 +54,7 @@ pub use cum::CumEffect;
 pub(crate) use cum::plain;
 pub use react::CockReacts;
 pub use arousal::{ArousalLive, ArousalSettings};
+pub use kink::{KinkCmd, KinkLive};
 pub use robot::{RobotLive, RobotSettings};
 pub use vore::{VoreBook, VoreCmd, VoreLive};
 pub use integ::LiveIntegrations;
@@ -106,6 +108,8 @@ pub enum Action {
     SaveSps(Box<crate::spstats::Book>),
     /// Write the vore file.
     SaveVore(Box<crate::vore::Book>),
+    /// Write the kinks file.
+    SaveKink(Box<crate::kink::Book>),
 }
 
 /// One OSC message for VRChat.
@@ -134,6 +138,8 @@ pub enum UiEvent {
     VoreAsk { name: String, part: &'static str },
     /// Someone (or an avatar close by, without a name) wants to share a panel or partner up.
     Meet { name: Option<String>, about: nyamote_protocol::bridge::LinkKind },
+    /// The wearer said their safeword: Safety mode stays on after a restart too.
+    Safeword,
     /// Open a panel that someone let the wearer on: the link part, and the pass for this browser.
     OpenPanel { slug: String, pass: String },
     /// Only for XSOverlay: news of an integration the wearer wants there. `quiet`: without a sound.
@@ -327,6 +333,7 @@ pub struct Engine {
     react: react::React,
     arousal: arousal::Arousal,
     robot: robot::Robot,
+    kink: kink::Kink,
     size: height::Size,
     caption: caption::Caption,
     status: Status,
@@ -367,6 +374,7 @@ impl Engine {
             react: react::React::default(),
             arousal: arousal::Arousal::default(),
             robot: robot::Robot::default(),
+            kink: kink::Kink::default(),
             size: height::Size::default(),
             caption: Default::default(),
             status: Status { sharing: true, safe_mode, ..Status::default() },
@@ -385,6 +393,7 @@ impl Engine {
         s.integrations.body = self.body_view();
         s.integrations.sps = self.sps.live.clone();
         s.integrations.vore = self.vore.live.clone();
+        s.integrations.kink = self.kink.live.clone();
         s.integrations.nearby = self.nearby.live.clone();
         s.integrations.meet = self.meet.live.clone();
         s.integrations.patterns = self.patterns.live.clone();
@@ -601,6 +610,7 @@ impl Engine {
         self.integ.sent = None;
         self.sps_unsent();
         self.vore_unsent();
+        self.kink_unsent();
         self.push_integrations(&mut out);
         let i = &self.status.integrations;
         out.push(Action::Server(BridgeMsg::HeartRate { bpm: i.heart_rate }));
@@ -666,6 +676,7 @@ impl Engine {
         self.avatar = Some(Avatar { id, name: desc.name, params, values });
         self.list_avatar();
         self.vore_loaded();
+        self.kink_loaded();
         self.cum_loaded();
         self.arousal_loaded();
         self.pending.clear();
@@ -757,6 +768,7 @@ impl Engine {
             }
         }
         out.extend(self.on_leash_param(name, value));
+        self.kink_param(name, value);
         if self.robot_param(name, value) || self.react_param(name, value) {
             return out;
         }
@@ -782,6 +794,7 @@ impl Engine {
         self.cum_param(name, value);
         self.arousal_param(name, before, value);
         self.near_param(name, before, value, &mut out);
+        self.kink_learn(name, before, value);
         if !is_blocked(name, &self.extra_blocklist) && !self.suppressed.contains(name) {
             self.pending.insert(name.to_owned(), value);
         }
@@ -874,6 +887,7 @@ impl Engine {
             ServerMsg::WombPlay { who, name, act } => out.extend(self.on_womb_play(&who, &name, &act)),
             ServerMsg::VoreAsk { who, name, kind } => out.extend(self.on_vore_ask(who, &name, kind)),
             ServerMsg::VoreStruggle { who, name } => out.extend(self.on_vore_struggle(&who, &name)),
+            ServerMsg::Kink { name, collar, act } => out.extend(self.on_kink(&name, collar, act, now)),
             ServerMsg::StopSharing => out.extend(self.set_sharing(false, StopReason::Dashboard)),
             ServerMsg::ToyLevel { toy, function, level } => out.extend(self.on_toy_level(toy, function, level)),
             ServerMsg::EstimStrength { channel, strength } => out.extend(self.on_estim_strength(channel, strength)),
@@ -913,7 +927,7 @@ impl Engine {
             out.push(Action::Osc(OscOut::Param { name, value: Value::Bool(on) }));
             return;
         }
-        if !self.accepts_remote() || is_reserved(&name) || self.blocked(&name) || self.vore_holds(&name) || self.robot_holds(&name) {
+        if !self.accepts_remote() || is_reserved(&name) || self.blocked(&name) || self.vore_holds(&name) || self.robot_holds(&name) || self.kink_holds(&name) {
             tracing::debug!(%name, "set refused");
             return;
         }

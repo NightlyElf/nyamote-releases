@@ -37,6 +37,7 @@ pub struct LiveIntegrations {
     pub preg: super::PregView,
     pub sps: super::SpsLive,
     pub vore: super::VoreLive,
+    pub kink: super::KinkLive,
     pub nearby: super::nearby::NearbyLive,
     pub meet: super::meet::MeetLive,
     pub patterns: super::pattern::PatternLive,
@@ -101,6 +102,8 @@ impl Engine {
         self.integ.settings = settings;
         self.set_streaming();
         self.fertile_sent = None;
+        // Before a lower maximum changes its levels, or it would no longer know them as its own.
+        self.kink_still(&mut out);
         let s = &self.integ.settings;
         let (toys_on, lovense_on) = (s.toys_on(), s.lovense_on());
         let keep = |id: &str| match ToySource::of(id) {
@@ -179,6 +182,7 @@ impl Engine {
             locks: self.locks_listed(),
             sps: s.adult.sps.enabled && s.adult.sps.show.any(),
             vore: s.adult.vore.enabled,
+            kinks: s.adult.kink.shown(),
         }
     }
 
@@ -366,7 +370,7 @@ impl Engine {
     }
 
     /// The locks as panels see them, with the wearer's limits.
-    fn locks_listed(&self) -> Vec<TimeLock> {
+    pub(super) fn locks_listed(&self) -> Vec<TimeLock> {
         let now = unix_now();
         let all = &self.status.integrations.locks;
         all.iter()
@@ -440,7 +444,7 @@ impl Engine {
     }
 
     /// The wearer's max for a channel, or `None` when viewers may not drive it now.
-    fn estim_cap(&self, channel: u8) -> Option<u8> {
+    pub(super) fn estim_cap(&self, channel: u8) -> Option<u8> {
         if !self.devices_allowed() || self.estim_listed().is_none() {
             return None;
         }
@@ -594,6 +598,7 @@ impl Engine {
         }
         self.vest_quiet(&mut out);
         self.vore_quiet(&mut out);
+        self.kink_quiet(&mut out);
         out
     }
 }

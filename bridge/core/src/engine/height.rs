@@ -143,9 +143,11 @@ impl Engine {
     pub(super) fn size_watch(&mut self, out: &mut Vec<Action>) {
         let s = &self.integ.settings;
         let (mine, others) = (self.size_voice() && s.height.mic, self.others_heard());
-        let want = (mine || others).then_some(Want { lang: s.speech.lang, second: s.speech.second(), mine, others, loud: s.height.loud.min(100) });
+        let words = self.kink_phrases();
+        let some = mine || others || words.iter().any(|w| !w.is_empty());
+        let want = some.then(|| Want { lang: s.speech.lang, second: s.speech.second(), mine, others, loud: s.height.loud.min(100), words });
         if self.size.want != want {
-            self.size.want = want;
+            self.size.want = want.clone();
             out.push(Action::SizeVoice(want));
         }
     }

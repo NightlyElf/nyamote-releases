@@ -720,8 +720,10 @@ impl Engine {
             self.vore.freed.clear();
             self.vore.size = [0.0; KINDS];
             self.vore.felt = 0.0;
-            if !self.vore.book.was.is_empty() || !self.vore.told.is_empty() {
-                self.vore_move(out, &VoreSettings::default(), now);
+            // Swelling and milk move the same sliders, and the wearer's own values are kept here.
+            let moves = !self.vore.book.was.is_empty() || !self.vore.told.is_empty() || self.kink_grows();
+            if moves && self.vore_move(out, &VoreSettings::default(), now) {
+                out.push(Action::SaveVore(Box::new(self.vore.book.clone())));
             }
             self.vore_send(out, now, None);
             let quiet = VoreLive { rev: self.vore.live.rev, ..VoreLive::default() };
@@ -837,6 +839,15 @@ impl Engine {
             let e = want.entry(name).or_insert((0.0, full));
             // Two kinds on one slider: the bigger one.
             *e = (e.0.max(v.size[i] + shake), e.1.max(full));
+        }
+        for (name, size, full) in self.kink_sizes(step) {
+            if taken && name == PREG_EXTRA {
+                continue;
+            }
+            let e = want.entry(name).or_insert((size, full));
+            if size * f64::from(full) > e.0 * f64::from(e.1) {
+                *e = (size, full);
+            }
         }
         if self.avatar.as_ref().is_none_or(|a| a.params.is_empty()) {
             return false;
@@ -1012,7 +1023,7 @@ impl Engine {
         self.vore.moved_at = 0;
         let now = self.vore.now;
         self.vore_move(&mut out, &VoreSettings::default(), now);
-        if self.vore_cfg().enabled {
+        if self.vore_cfg().enabled || self.kink.live != Default::default() {
             out.push(Action::SaveVore(Box::new(self.vore.book.clone())));
         }
         out

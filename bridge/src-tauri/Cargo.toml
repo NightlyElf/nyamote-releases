@@ -2,7 +2,7 @@
 name = "nyamote-bridge"
 description = "Nyamote desktop bridge: links VRChat on this PC to the Nyamote server"
 # The bridge has its own version: it is released on its own (NightlyElf/nyamote-releases).
-version = "0.23.0"
+version = "0.24.0"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true

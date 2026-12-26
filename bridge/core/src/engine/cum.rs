@@ -87,6 +87,23 @@ fn find<'a>(toggles: impl Iterator<Item = &'a str>, picked: &str) -> (Option<Str
     (Some(start.to_owned()), finish)
 }
 
+/// Which of Thicc Water's toggles drips from the breasts, or from below. With one group only, that one does.
+pub(super) fn drip(toggles: &[&str], picked: &str, breasts: bool) -> Option<String> {
+    let picked = picked.trim();
+    if !picked.is_empty() {
+        return toggles.iter().find(|n| **n == picked).or_else(|| toggles.iter().find(|n| plain(n) == plain(picked))).map(|n| (*n).to_owned());
+    }
+    let is = |group: &str, list: &[&str]| words(group).iter().any(|w| list.contains(&w.as_str()));
+    let top = |g: &str| is(g, &["breast", "breasts", "boob", "boobs", "tit", "tits", "nipple", "nipples", "chest", "milk"]);
+    let low = |g: &str| is(g, &["pussy", "vagina", "vag", "cock", "dick", "penis", "shaft", "pen", "plug", "crotch"]);
+    let effects: [&str; 2] = if breasts { ["WhiteDrip", "Drip"] } else { ["Drip", "WhiteDrip"] };
+    // A group of one is something else that drips.
+    let of = |group: &str| toggles.iter().filter(|n| parts(n).is_some_and(|p| p.0 == group)).count();
+    let all: Vec<_> = toggles.iter().filter_map(|n| parts(n).map(|(g, e)| (*n, g, e))).filter(|(_, g, e)| effects.contains(e) && of(g) > 1).collect();
+    let lone = all.iter().all(|a| a.1 == all[0].1) && !all.iter().any(|a| if breasts { low(a.1) } else { top(a.1) });
+    all.iter().filter(|(_, g, _)| lone || if breasts { top(g) } else { low(g) }).min_by_key(|(n, _, e)| (effects.iter().position(|x| x == e), *n)).map(|(n, ..)| (*n).to_owned())
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Cum {
     pub effect: Option<String>,

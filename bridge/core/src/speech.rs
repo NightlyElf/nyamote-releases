@@ -43,9 +43,11 @@ impl Lang {
 #[serde(default)]
 pub struct SpeechSettings {
     pub enabled: bool,
-    /// Comes from the Speech recognition integration. Before 0.10 it was picked here.
+    /// Comes from the Speech recognition integration, like `second`: neither is saved here.
+    #[serde(skip)]
     pub lang: Lang,
     /// A backup for people who speak two, from the same place. It has only its usual phrases.
+    #[serde(skip)]
     pub second: Option<Lang>,
     /// Listen to the wearer's own microphone too.
     pub mic: bool,

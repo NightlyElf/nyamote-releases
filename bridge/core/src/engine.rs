@@ -37,6 +37,7 @@ mod arousal;
 mod robot;
 mod caption;
 mod nearby;
+mod pattern;
 pub mod meet;
 mod vore;
 #[cfg(test)]
@@ -321,6 +322,7 @@ pub struct Engine {
     vore: vore::Vore,
     nearby: nearby::Nearby,
     meet: meet::Meet,
+    patterns: pattern::Patterns,
     cum: cum::Cum,
     react: react::React,
     arousal: arousal::Arousal,
@@ -360,6 +362,7 @@ impl Engine {
             vore: vore::Vore::default(),
             nearby: Default::default(),
             meet: Default::default(),
+            patterns: Default::default(),
             cum: cum::Cum::default(),
             react: react::React::default(),
             arousal: arousal::Arousal::default(),
@@ -384,6 +387,7 @@ impl Engine {
         s.integrations.vore = self.vore.live.clone();
         s.integrations.nearby = self.nearby.live.clone();
         s.integrations.meet = self.meet.live.clone();
+        s.integrations.patterns = self.patterns.live.clone();
         s.integrations.height = self.height_view();
         s.safety = (1..=self.safety_count())
             .map(|n| {
@@ -395,26 +399,39 @@ impl Engine {
             Some(a) => {
                 s.avatar_id = Some(a.id.clone());
                 s.avatar_name = a.name.clone();
-                s.param_count = a.params.keys().filter(|n| !self.blocked(n)).count();
-                s.systems = nyamote_protocol::prefabs::detect(a.params.keys().map(String::as_str))
-                    .iter()
-                    .map(|sys| sys.name)
-                    .collect();
-                s.blocked = a
-                    .params
-                    .keys()
-                    .filter_map(|n| self.blocked_why(n).map(|why| BlockedParam { name: n.clone(), why }))
-                    .collect();
             }
             None => {
                 s.avatar_id = None;
                 s.avatar_name = None;
-                s.param_count = 0;
-                s.systems.clear();
-                s.blocked.clear();
             }
         }
+        #[cfg(test)]
+        assert_eq!((s.param_count, s.systems.clone(), s.blocked.clone()), self.avatar_lists(), "list_avatar was not called");
         s
+    }
+
+    /// How many parameters the worn avatar shares, its systems, and what isn't shared.
+    fn avatar_lists(&self) -> (usize, Vec<&'static str>, Vec<BlockedParam>) {
+        let Some(a) = &self.avatar else { return Default::default() };
+        (
+            a.params.keys().filter(|n| !self.blocked(n)).count(),
+            nyamote_protocol::prefabs::detect(a.params.keys().map(String::as_str)).iter().map(|sys| sys.name).collect(),
+            a.params.keys().filter_map(|n| self.blocked_why(n).map(|why| BlockedParam { name: n.clone(), why })).collect(),
+        )
+    }
+
+    /// Works those out again. It goes over every parameter and pattern, so only when the avatar or a blocklist
+    /// changes: the status is made many times a second.
+    fn list_avatar(&mut self) {
+        (self.status.param_count, self.status.systems, self.status.blocked) = self.avatar_lists();
+    }
+
+    pub fn vrchat(&self) -> &Vrc {
+        &self.status.vrchat
+    }
+
+    pub fn has_avatar(&self) -> bool {
+        self.avatar.is_some()
     }
 
     /// The worn avatar's parameters an integration may use, by name. VRChat's own and Nyamote's are
@@ -531,6 +548,7 @@ impl Engine {
     /// The account's noisy list from the server, read when the wearer opens the Help page.
     pub fn set_account_blocked(&mut self, names: Vec<String>) {
         self.account_blocked = names.into_iter().collect();
+        self.list_avatar();
     }
 
     fn server(&self, out: &mut Vec<Action>, msg: BridgeMsg) {
@@ -604,6 +622,7 @@ impl Engine {
         self.status.asks.clear();
         self.status.looks.clear();
         self.pending.clear();
+        self.patterns_lost();
         // Nobody can steer the wearer or run a toy while the server is gone.
         let mut out = self.stop_toys();
         out.extend(self.release_movement());
@@ -613,6 +632,12 @@ impl Engine {
     /// A fresh avatar description (from OSCQuery or a config file).
     pub fn on_avatar(&mut self, desc: AvatarDesc) -> Vec<Action> {
         let Some(id) = desc.id.clone() else { return self.on_avatar_unloaded() };
+        let mut out = Vec::new();
+        if self.avatar.as_ref().is_some_and(|a| a.id != id) {
+            // VRChat's message about the change got lost. The old avatar's lock and leash end here too.
+            out = self.on_avatar_change(id.clone());
+            out.retain(|a| !matches!(a, Action::FetchAvatar { .. }));
+        }
         let mut values = BTreeMap::new();
         // Values that arrived over OSC before the description win over the description's own.
         let earlier = match &self.avatar {
@@ -639,6 +664,7 @@ impl Engine {
             self.size.reported(v.as_f32());
         }
         self.avatar = Some(Avatar { id, name: desc.name, params, values });
+        self.list_avatar();
         self.vore_loaded();
         self.cum_loaded();
         self.arousal_loaded();
@@ -646,7 +672,6 @@ impl Engine {
         self.fertile_sent = None;
         self.preg_loaded();
         self.refresh_counters();
-        let mut out = Vec::new();
         if self.panel_lock || self.safety != 0 {
             out.extend(self.stop_toys());
         }
@@ -661,6 +686,7 @@ impl Engine {
     pub fn on_avatar_unloaded(&mut self) -> Vec<Action> {
         self.preg_leaving();
         self.avatar = None;
+        self.list_avatar();
         self.size.forget();
         self.pending.clear();
         self.panel_lock = false;
@@ -693,6 +719,7 @@ impl Engine {
         // Keep the id at once so later parameter messages are not lost; the description follows.
         if self.avatar.as_ref().map(|a| &a.id) != Some(&id) {
             self.avatar = Some(Avatar { id: id.clone(), name: None, params: BTreeMap::new(), values: BTreeMap::new() });
+            self.list_avatar();
             self.panel_lock = false;
             self.size.forget();
             self.refresh_counters();
@@ -788,6 +815,7 @@ impl Engine {
             ServerMsg::Features { experiment } => self.status.experiment = experiment,
             ServerMsg::Config { blocklist, safety_names } => {
                 self.extra_blocklist = blocklist;
+                self.list_avatar();
                 self.safety_names = safety_names.into_iter().take(usize::from(MAX_SAFETY_TRIGGERS)).collect();
                 self.pending.retain(|n, _| !is_blocked(n, &self.extra_blocklist));
                 self.server(&mut out, self.snapshot());
@@ -806,6 +834,7 @@ impl Engine {
                     self.pending.remove(&n);
                     self.suppressed.insert(n);
                 }
+                self.list_avatar();
             }
             ServerMsg::ChangeAvatar { id } => {
                 if is_avatar_id(&id) {
@@ -858,6 +887,8 @@ impl Engine {
             ServerMsg::LinkCode { kind, code } => self.on_link_code(kind, code),
             ServerMsg::LinkAsk { id, kind, name, friend } => self.on_link_ask(&mut out, id, kind, &name, friend),
             ServerMsg::LinkDone { kind, yes, name, panel, pass } => self.on_link_done(&mut out, kind, yes, &name, panel, pass),
+            ServerMsg::PatternCode { code, name, on } => self.on_pattern_code(code, &name, &on),
+            ServerMsg::PatternPlays { by } => self.on_pattern_plays(&mut out, by),
             ServerMsg::Partners { names } => self.meet.live.partners = names.iter().map(|n| crate::vore::clean_name(n)).filter(|n| !n.is_empty()).take(50).collect(),
         }
         out
@@ -1204,6 +1235,16 @@ mod tests {
         let out = e.set_sharing(true, StopReason::Wearer);
         assert_eq!(out, [Action::Server(BridgeMsg::Sharing { on: true, reason: None })]);
         assert_eq!(set(&mut e, "Hat", Value::Bool(true)).len(), 1);
+    }
+
+    #[test]
+    fn another_avatar_without_the_change_message_leaves_nothing_behind() {
+        let mut e = Engine::new("0.1.0", false);
+        e.on_avatar(desc());
+        e.on_param(PANEL_LOCK, Value::Bool(true));
+        assert!(e.status().panel_lock);
+        e.on_avatar(AvatarDesc { id: Some(AV2.into()), name: None, params: vec![p("Hat", ParamKind::Bool, Value::Bool(false), Access::ReadWrite)] });
+        assert!(!e.status().panel_lock, "this avatar has no lock to switch off");
     }
 
     #[test]

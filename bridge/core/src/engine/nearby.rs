@@ -1,5 +1,6 @@
 //! What the wearer's avatar tells the avatars around it, and what comes of what they say. Every kind has its
-//! own switch. Nothing said here starts a shocker or a toy, or touches a lock.
+//! own switch. Nothing said here starts a shocker or a toy, or touches a lock. A toy pattern needs the server's
+//! yes (`pattern.rs`).
 
 use nyamote_protocol::bridge::{LinkKind, VoreKind, VoreStage};
 use nyamote_protocol::value::{ParamKind, Value};
@@ -9,7 +10,7 @@ use super::{Action, Engine, OscOut};
 use crate::depth::{Zone, ZoneKind};
 use crate::integrations::vest::VestCmd;
 use crate::integrations::xsoverlay::Topic;
-use crate::nearby::{code, Ear, NearbySettings, Signal, Voice, AT_MOUTH, AUTO, BELLY, HUG, IN, OPEN, OUT};
+use crate::nearby::{code, Ear, NearbySettings, Signal, Voice, AT_MOUTH, AUTO, BELLY, HUG, IN, OPEN, OUT, PATTERN};
 use crate::vore::End;
 
 /// They were at the mouth, or between the breasts, this long ago at most when they got eaten.
@@ -117,6 +118,9 @@ impl Engine {
         if super::meet::pressed(name, before, value) {
             return self.meet_param(name, out);
         }
+        if name == PATTERN {
+            return self.pattern_param(before, value, out);
+        }
         if name == AUTO && value.as_f32() > 0.5 && before.is_some_and(|b| b.as_f32() <= 0.5) {
             return self.auto_pressed(out);
         }
@@ -160,6 +164,7 @@ impl Engine {
             }
         }
         self.meet_tick(out, now);
+        self.pattern_tick(out, now);
         if let Some(byte) = self.nearby.voice.tick(now) {
             self.near_show(out, byte);
         }
@@ -216,7 +221,7 @@ impl Engine {
                 }
                 self.nearby.live.held = true;
                 let name = self.near_who();
-                self.vore.book.go_in(&name, false, now);
+                self.vore.book.go_in(&name, Some(kind), false, now);
                 self.vr(out, Topic::Vore, 5, "You got eaten", "You are inside someone.");
                 self.near_name();
                 true
@@ -264,6 +269,10 @@ impl Engine {
             }
             Signal::Partner(n) | Signal::AutoPartner(n) => {
                 self.meet_heard(out, LinkKind::Partner, n, matches!(signal, Signal::Partner(_)));
+                false
+            }
+            Signal::Pattern(n) => {
+                self.pattern_heard(out, n);
                 false
             }
             _ => false,
@@ -420,6 +429,11 @@ mod tests {
             t.run(10);
             assert_eq!(t.a.e.vore.book.inside[0].kind, VoreKind::Breast);
             assert_eq!(t.me().is_some(), there);
+            assert_eq!(t.b.e.vore.book.me.as_ref().and_then(|m| m.kind), there.then_some(VoreKind::Breast));
+            t.run(90);
+            let book = &t.b.e.vore.book;
+            assert_eq!(book.me_digested.get(&VoreKind::Breast).copied(), there.then_some(1));
+            assert_eq!((book.awards.contains_key("me_milk"), book.awards.contains_key("me_cum")), (there, false));
         }
     }
 

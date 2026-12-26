@@ -314,6 +314,7 @@ pub async fn start(opts: Options) -> Result<Handle> {
         locks_file: opts.locks_file.clone(),
         sps_file: opts.sps_file.clone(),
         vore_file: opts.vore_file.clone(),
+        unpublished: false,
     };
     rt.set_integrations(opts.integrations);
     rt.connect(opts.server_url, opts.token);
@@ -377,6 +378,8 @@ struct Runtime {
     locks_file: Option<PathBuf>,
     sps_file: Option<PathBuf>,
     vore_file: Option<PathBuf>,
+    /// Values came in that the window doesn't have yet.
+    unpublished: bool,
 }
 
 async fn next_link_event(link: &mut Option<LinkTask>) -> Option<LinkEvent> {
@@ -478,12 +481,14 @@ impl Runtime {
                     let (actions, new) = self.engine.sps_tick(unix_ms() as i64);
                     if new || !actions.is_empty() {
                         self.apply(actions);
+                    } else if self.unpublished {
+                        self.publish();
                     }
                 }
                 _ = probe.tick() => {
                     let actions = self.engine.on_clock((unix_ms() / 1000) as i64);
                     self.apply(actions);
-                    if self.engine.status().vrchat == Vrc::NotFound && self.query.is_some() && !self.fetching {
+                    if *self.engine.vrchat() == Vrc::NotFound && self.query.is_some() && !self.fetching {
                         self.start_fetch(None);
                     }
                 }
@@ -492,7 +497,8 @@ impl Runtime {
         self.shutdown().await;
     }
 
-    fn publish(&self) {
+    fn publish(&mut self) {
+        self.unpublished = false;
         let status = self.engine.status();
         self.status_tx.send_if_modified(|s| {
             if *s == status {
@@ -505,6 +511,11 @@ impl Runtime {
     }
 
     fn apply(&mut self, actions: Vec<Action>) {
+        self.perform(actions);
+        self.publish();
+    }
+
+    fn perform(&mut self, actions: Vec<Action>) {
         for a in actions {
             match a {
                 Action::Server(msg) => {
@@ -572,7 +583,6 @@ impl Runtime {
                 }
             }
         }
-        self.publish();
     }
 
     fn command(&mut self, cmd: Command) {
@@ -740,10 +750,10 @@ impl Runtime {
         if msgs.is_empty() {
             return;
         }
-        if self.engine.status().vrchat == Vrc::NotFound {
+        if *self.engine.vrchat() == Vrc::NotFound {
             // VRChat is talking even though its OSCQuery service was not found.
             self.engine.set_vrchat(Vrc::Files);
-            if self.engine.status().avatar_id.is_none() && !self.fetching {
+            if !self.engine.has_avatar() && !self.fetching {
                 self.start_fetch(None);
             }
         }
@@ -754,7 +764,9 @@ impl Runtime {
                 OscIn::AvatarChange(id) => actions.extend(self.engine.on_avatar_change(id)),
             }
         }
-        self.apply(actions);
+        // Hundreds of values can come in a second. What must happen happens now; the window hears of it at the next flush.
+        self.perform(actions);
+        self.unpublished = true;
     }
 
     /// `_ShockButton_Pressed` true, then false: to VRChat (the avatar's button) and, when mDNS found
@@ -829,7 +841,7 @@ impl Runtime {
             if let Some(q) = self.query {
                 self.engine.set_vrchat(Vrc::OscQuery { addr: q.to_string() });
             }
-        } else if matches!(self.engine.status().vrchat, Vrc::OscQuery { .. }) {
+        } else if matches!(self.engine.vrchat(), Vrc::OscQuery { .. }) {
             self.engine.set_vrchat(Vrc::NotFound);
         }
         let mut actions = self.engine.set_vrc_user(f.vrc_user);

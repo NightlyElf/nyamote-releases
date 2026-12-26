@@ -1,4 +1,4 @@
-//! Robot mode: the avatar's lights follow the wearer. They pulse with the heart rate, get brighter with a toy or
+//! Robot support: the avatar's lights follow the wearer. They pulse with the heart rate, get brighter with a toy or
 //! SPS depth, and blink when a viewer uses the panel. The wearer's own light and color come back when it ends.
 
 use nyamote_protocol::prefabs::words;
@@ -29,8 +29,6 @@ const DIM: f64 = 0.2;
 #[serde(default)]
 pub struct RobotSettings {
     pub enabled: bool,
-    /// Also on avatars that are no robot.
-    pub everywhere: bool,
     /// Empty: found by name.
     pub light_param: String,
     pub color_param: String,
@@ -48,7 +46,7 @@ pub struct RobotSettings {
 
 impl Default for RobotSettings {
     fn default() -> Self {
-        Self { enabled: false, everywhere: false, light_param: String::new(), color_param: String::new(), heart: true, toys: true, depth: true, arousal: true, blink: true, color: true, words: true }
+        Self { enabled: false, light_param: String::new(), color_param: String::new(), heart: true, toys: true, depth: true, arousal: true, blink: true, color: true, words: true }
     }
 }
 
@@ -164,7 +162,7 @@ impl Engine {
     /// Called every ~50 ms. True when the window has something new to show.
     pub(super) fn robot_tick(&mut self, out: &mut Vec<Action>, deepest: f32, now: i64) -> bool {
         let cfg = self.integ.settings.robot.clone();
-        let ready = cfg.enabled && (cfg.everywhere || self.robot.live.robot) && !self.safe_mode && self.safety == 0 && !self.preg.more.vrc_safe;
+        let ready = cfg.enabled && self.robot.live.robot && !self.safe_mode && self.safety == 0 && !self.preg.more.vrc_safe;
         let bpm = self.status.integrations.heart_rate.filter(|b| cfg.heart && *b > 0).map(f64::from);
         let toy = self.integ.toy_levels.values().copied().filter(|_| cfg.toys).fold(0.0, f32::max);
         let deep = if cfg.depth { deepest } else { 0.0 };
@@ -409,6 +407,27 @@ mod tests {
     }
 
     #[test]
+    fn no_single_second_has_more_than_three_flashes() {
+        for (bpm, wait) in (50..=240).step_by(7).flat_map(|b| (0..1000).step_by(250).map(move |w| (b, w))) {
+            let mut r = Rig::new(BAN, |_| ());
+            r.e.status.integrations.heart_rate = Some(bpm);
+            r.run(500 + wait, "ban_emission");
+            let (mut at, mut high) = (Vec::new(), false);
+            for i in 0..200_i64 {
+                r.e.robot_touched();
+                r.run(50, "ban_emission");
+                let x = r.e.avatar_value("ban_emission").unwrap().as_f32();
+                if x > 0.7 && !high {
+                    at.push(i * 50);
+                }
+                high = if x > 0.7 { true } else if x < 0.5 { false } else { high };
+            }
+            let most = at.iter().map(|t| at.iter().filter(|o| (*t..*t + 1000).contains(*o)).count()).max().unwrap_or(0);
+            assert!(most <= 3, "{bpm}, {wait}: {most} in one second");
+        }
+    }
+
+    #[test]
     fn echoes_are_ignored_and_the_wearers_new_choice_is_kept() {
         let mut r = Rig::new(BAN, |s| s.color = false);
         r.e.status.integrations.heart_rate = Some(60);
@@ -429,12 +448,15 @@ mod tests {
         let mut r = Rig::new(BAN, |_| ());
         r.e.robot_touched();
         assert_eq!(r.run(100, "ban_emission").first(), Some(&1.0));
-        for (everywhere, any) in [(false, false), (true, true)] {
-            let mut r = Rig::new(&[("Emission", Float)], |s| s.everywhere = everywhere);
-            r.e.status.integrations.heart_rate = Some(90);
-            assert_eq!(!r.run(1_000, "Emission").is_empty(), any);
-            assert!(!r.e.robot_words());
-        }
+        let mut r = Rig::new(&[("Emission", Float)], |_| ());
+        r.e.status.integrations.heart_rate = Some(90);
+        assert!(r.run(1_000, "Emission").is_empty() && !r.e.robot_words());
+        // The wearer says that it is one.
+        let mut s = r.e.integrations().clone();
+        let id = r.e.avatar.as_ref().unwrap().id.clone();
+        s.adult.bodies.insert(id, crate::species::Body { species: Some(crate::species::Species::Robot), ..Default::default() });
+        r.e.set_integrations(s);
+        assert!(!r.run(1_000, "Emission").is_empty() && r.e.robot_words());
     }
 
     #[test]

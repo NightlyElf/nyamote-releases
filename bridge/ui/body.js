@@ -7,6 +7,8 @@ const bodyPage = (() => {
   /** As the bridge calls them. */
   const SIZE = { chest: 'breasts', belly: 'belly', butt: 'butt', thighs: 'thighs', cock: 'cock', balls: 'balls' };
   const KIND = { chest: 'breast', belly: 'oral', balls: 'cock', butt: 'anal' };
+  /** The kinds of vore that make a part grow. */
+  const VORES = { chest: ['breast'], belly: ['oral', 'anal'], balls: ['cock'] };
   const SPOT = { chest: [120, 142], belly: [120, 202], butt: [80, 246], thighs: [92, 308], cock: [120, 238], balls: [120, 273] };
 
   let picked = '';
@@ -14,7 +16,7 @@ const bodyPage = (() => {
   let shape = '';
 
   const live = () => status?.integrations ?? {};
-  const has = (i) => i.adult.pregnancy.enabled || i.adult.vore.enabled || (i.adult.sps.enabled && i.adult.sps.cock);
+  const has = (i) => i.adult.pregnancy.enabled || i.adult.vore.enabled || !!i.robot?.enabled || (i.adult.sps.enabled && i.adult.sps.cock);
   const cock = (i) => i.adult.sps.enabled && i.adult.sps.cock;
   const worn = () => status?.avatar_id ?? '';
   const line = (k, v) => el('div', { class: 'row' }, el('span', { class: 'dim' }, k), el('span', { class: 'body-v' }, v));
@@ -109,8 +111,7 @@ const bodyPage = (() => {
     const v = i.adult.vore;
     if (!v.enabled || !v[KIND[id]].on) return [];
     const w = way(id), all = inside(id);
-    return [bar('Size', w?.size ?? 0), line('Vore slider', w?.slider ?? 'None on this avatar'),
-      line('Inside', all.length ? all.map((p) => (p.name ? pregBook.who(p.name) : 'Someone')).join(', ') : 'Nobody'),
+    return [bar('Size', w?.size ?? 0), line('Inside', all.length ? all.map((p) => (p.name ? pregBook.who(p.name) : 'Someone')).join(', ') : 'Nobody'),
       el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Vore'), el('button', { class: 'small', onclick: () => showTab('vore') }, 'Open Vore'))];
   }
 
@@ -140,17 +141,23 @@ const bodyPage = (() => {
 
   /** How big each part is on the avatar, and the slider that says so. */
   function sizesCard(i) {
-    const found = live().body?.shape ?? [], mine = i.adult.bodies[picked] ?? {};
+    const found = live().body?.shape ?? [], mine = i.adult.bodies[picked] ?? {}, vore = i.adult.vore;
+    let gone = false;
     return card(el('div', { class: 'row head' }, 'Sizes'), ...Object.keys(PARTS).map((id) => {
-      const s = found.find((x) => x.part === SIZE[id]), own = (id === 'balls' ? mine.balls_param : mine.sliders?.[SIZE[id]]) ?? '';
+      const s = found.find((x) => x.part === SIZE[id]), here = (id === 'balls' ? mine.balls_param : mine.sliders?.[SIZE[id]]) ?? '';
+      // Picked in the Vore settings before sliders were only picked here. A new pick takes its place.
+      const kinds = VORES[id] ?? [], old = kinds.map((k) => vore[k].slider).find((x) => x && x === s?.slider), own = here || old || '';
+      gone ||= !!here && !s;
       const save = (v) => saveInteg((n) => {
         const x = n.adult.bodies[picked] = { ...NEW_BODY, ...n.adult.bodies[picked], name: n.adult.bodies[picked]?.name || status?.avatar_name || '' };
         if (id === 'balls') x.balls_param = v.slice(0, 128);
         else x.sliders = { ...x.sliders, [SIZE[id]]: v.slice(0, 128) };
+        if (s && kinds.length) for (const k of kinds) n.adult.vore[k].slider = '';
       });
       return el('div', { class: `row body-size${part === id ? ' on' : ''}`, 'data-size': id }, el('span', { class: 'dim' }, PARTS[id]), el('b', {}, s ? `${s.pct}%` : '-'),
-        pickButton(own, s ? `Automatic: ${s.slider}` : 'Automatic: none found', { title: `Slider for your ${PARTS[id].toLowerCase()}`, auto: 'Find it on the avatar', fits: (p) => p.kind === 'float' }, save));
-    }), el('p', { class: 'hint foot-note' }, 'The figure follows these sliders.'));
+        pickButton(own, s ? `Automatic: ${s.slider}` : 'Automatic: none found', { title: `Slider for your ${PARTS[id].toLowerCase()}`, auto: 'Find it on the avatar', fits: (p) => p.kind === 'float' && (p.writable || !vore.enabled) }, save));
+    }), gone && el('p', { class: 'hint warn foot-note' }, 'A slider you picked is not on the avatar you wear.'),
+    el('p', { class: 'hint foot-note' }, vore.enabled ? 'The figure follows these, and vore moves them.' : 'The figure follows these sliders.'));
   }
 
   const ROWS = { butt: (i) => voreRows(i, 'butt'), chest: (i) => voreRows(i, 'chest'), belly: (i) => [...bellyRows(i), ...voreRows(i, 'belly')], balls: (i) => [...ballsRows(i), ...voreRows(i, 'balls')] };
@@ -198,6 +205,7 @@ const bodyPage = (() => {
     const about = card(el('div', { class: 'row head' }, 'About this avatar'),
       ...(picked ? bodyRows(i, l, cock(i), picked, name(picked), here) : [el('p', { class: 'hint foot-note' }, 'Put on an avatar to pick its species.')]),
       ...(picked ? figureRows(i, picked, name(picked)) : []),
+      picked && !here && bodies[picked] && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Not wearing it any more?'), el('button', { class: 'small', onclick: () => { const id = picked; picked = ''; saveInteg((n) => { delete n.adult.bodies[id]; }); } }, 'Remove')),
       here && l.sps?.tall && line('Height', `${num.format(l.sps.tall)} m`));
     const parts = here ? list.filter((s) => ROWS[s.id]?.(i).length).map((s) => {
       const c = card(el('div', { class: 'row head' }, PARTS[s.id]), ...ROWS[s.id](i));

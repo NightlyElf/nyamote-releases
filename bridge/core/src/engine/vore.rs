@@ -63,11 +63,15 @@ pub enum VoreCmd {
     Digest { id: u32 },
     Name { id: u32, name: String },
     /// The wearer got eaten, is out again, or it never happened.
-    In { #[serde(default)] name: String },
+    In { #[serde(default)] name: String, #[serde(default)] kind: Option<VoreKind> },
     Left,
+    /// It ended with them digested.
+    Melted,
     NotIn,
     /// Who has them.
     By { name: String },
+    /// Where they are.
+    Where { kind: Option<VoreKind> },
     /// Try it.
     Struggle,
     /// The wearer struggles in whoever has them, when their avatar hears that.
@@ -289,12 +293,12 @@ impl Engine {
         let found = VoreKind::ALL.map(|kind| {
             let a = self.avatar.as_ref().filter(|_| cfg.on(kind))?;
             let fits = |n: &str| a.params.get(n).is_some_and(|p| p.kind == ParamKind::Float && p.access.writable());
-            match cfg.way(kind).slider.trim() {
-                "" if fits(&own(kind, "Size")) => Some(own(kind, "Size")),
-                "" => vore::slider(kind, a.params.values().filter(|p| p.access.writable() && !is_reserved(&p.name)).map(|p| (p.name.as_str(), p.kind)))
+            match self.size_pick(crate::shape::Part::of(kind)) {
+                None if fits(&own(kind, "Size")) => Some(own(kind, "Size")),
+                None => vore::slider(kind, a.params.values().filter(|p| p.access.writable() && !is_reserved(&p.name)).map(|p| (p.name.as_str(), p.kind)))
                     // A pregnancy system's belly has a size beyond the pregnancy itself.
                     .or_else(|| (matches!(kind, VoreKind::Oral | VoreKind::Anal) && fits(PREG_EXTRA)).then(|| PREG_EXTRA.to_owned())),
-                own => named(own).map(|p| p.name.clone()).filter(|n| fits(n) && !is_reserved(n)),
+                Some(own) => own.filter(|n| fits(n) && !is_reserved(n)),
             }
         });
         // Killer Kobold's Vore System: `Prey` is on while its prey attachment is in the belly.
@@ -459,16 +463,16 @@ impl Engine {
                     self.vore_save(&mut out);
                 }
             }
-            VoreCmd::In { name } => {
+            VoreCmd::In { name, kind } => {
                 if self.vore_cfg().eaten.on && self.vore.book.me.is_none() {
-                    self.vore.book.go_in(&name, false, now);
+                    self.vore.book.go_in(&name, kind, false, now);
                     self.vore_save(&mut out);
                 }
             }
-            VoreCmd::Left => {
+            VoreCmd::Left | VoreCmd::Melted => {
                 if self.vore.book.me.is_some() {
                     self.eaten_over();
-                    self.vore.book.go_out(vore::End::Out, now);
+                    self.vore.book.go_out(if cmd == VoreCmd::Melted { vore::End::Digested } else { vore::End::Out }, now);
                     self.vore_save(&mut out);
                 }
             }
@@ -483,6 +487,12 @@ impl Engine {
             VoreCmd::By { name } => {
                 if let Some(me) = &mut self.vore.book.me {
                     me.name = clean_name(&name);
+                    self.vore_save(&mut out);
+                }
+            }
+            VoreCmd::Where { kind } => {
+                if let Some(me) = &mut self.vore.book.me {
+                    me.kind = kind;
                     self.vore_save(&mut out);
                 }
             }
@@ -512,6 +522,7 @@ impl Engine {
                 b.awards.clear();
                 b.boost = 0;
                 b.me_past.clear();
+                b.me_digested.clear();
                 b.me_sum = Sum { eaten: b.me.is_some().into(), ..Sum::default() };
                 b.most = b.inside.len() as u32;
                 for p in &b.inside {
@@ -1241,6 +1252,34 @@ mod tests {
         assert!(r.e.vore_holds("Vore/People"), "viewers can't set it");
         r.change(|v| v.enabled = false);
         assert_eq!(sent(&r.run(1), "Vore/People"), [Value::Int(0)]);
+    }
+
+    /// One pick for each part of an avatar, on the Body page. One made here before 0.23 still counts.
+    #[test]
+    fn the_slider_is_the_one_picked_for_the_body() {
+        use crate::shape::Part;
+        let mut r = Rig::on(&[("VF7_Tummy", ParamKind::Float), ("Belly", ParamKind::Float), ("Odd", ParamKind::Float)], |v| v.anal.on = true);
+        let ways = |r: &Rig| r.e.vore.live.ways.iter().map(|w| (w.kind, w.slider.clone())).collect::<Vec<_>>();
+        let all = |n: Option<&str>| [VoreKind::Oral, VoreKind::Anal].map(|k| (k, n.map(String::from))).to_vec();
+        let id = r.e.avatar.as_ref().unwrap().id.clone();
+        let pick = |r: &mut Rig, own: &str, old: &str| {
+            let mut s = r.e.integrations().clone();
+            s.adult.vore.oral.slider = old.into();
+            s.adult.bodies.insert(id.clone(), crate::species::Body { sliders: [(Part::Belly, own.to_owned())].into(), ..Default::default() });
+            r.e.set_integrations(s);
+            r.run(2);
+            assert_eq!(r.e.body_view().shape.iter().find(|p| p.part == Part::Belly).map(|p| p.slider.clone()), ways(r)[0].1, "the figure follows the same one");
+        };
+        assert_eq!(ways(&r), all(Some("Belly")));
+        pick(&mut r, "", "Odd");
+        assert_eq!(ways(&r), all(Some("Odd")));
+        pick(&mut r, "", "Other avatar's");
+        assert_eq!(ways(&r), all(Some("Belly")), "found by itself again");
+        // VRCFury's number changes with every upload.
+        pick(&mut r, "VF12_Tummy", "Odd");
+        assert_eq!(ways(&r), all(Some("VF7_Tummy")));
+        pick(&mut r, "Gone", "Odd");
+        assert_eq!(ways(&r), all(None));
     }
 
     /// The names of Killer Kobold's Vore System Advanced 4.0, as VRCFury uploads them: only some keep theirs.

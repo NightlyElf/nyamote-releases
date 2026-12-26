@@ -12,6 +12,7 @@
   <script src="vore.js" defer></script>
   <script src="figures.js" defer></script>
   <script src="body.js" defer></script>
+  <script src="icons.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -25,7 +26,7 @@
     </div>
 
     <button id="share" class="share" hidden>
-      <span id="share-title">Stop sharing</span>
+      <span class="share-top"><span id="share-title">Stop sharing</span></span>
       <span id="share-sub" class="sub">Viewers can change your avatar</span>
     </button>
 
@@ -100,7 +101,7 @@
 
         <div class="grid2">
           <section class="card pad">
-            <div class="ch"><span>Avatar</span><button id="refetch-home" class="link">Read again</button></div>
+            <div class="ch"><span>Avatar</span></div>
             <div id="s-avatar" class="av-name">-</div>
             <div class="av-id"><span id="s-avatar-id" class="mono dim ellipsis">-</span><button id="copy-id" class="link" hidden>Copy</button></div>
             <div id="s-systems" class="chips"></div>
@@ -518,6 +519,8 @@
           <div class="card">
             <div class="card-h">Look<span class="hint">Colours for this window. The dashboard keeps its own.</span></div>
             <div id="themes" class="themes"></div>
+            <div class="row look-row"><span>Menu icons</span>
+              <select id="icon-look" aria-label="Menu icons"><option value="soft">Filled</option><option value="line">Outline</option></select></div>
           </div>
         </div>
         <div class="row foot"><span class="dim">Version <span id="version" class="mono">-</span><span id="version-update" class="warn" hidden> · update available</span> · <button id="open-source" class="link">View the source</button> · <button id="licenses" class="link">Open-source licences</button></span><button id="quit" class="link dim-link">Quit Nyamote</button></div>

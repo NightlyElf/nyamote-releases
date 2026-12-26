@@ -122,7 +122,7 @@ const pregFamily = (() => {
   function joinIn(n) {
     const join = integ?.adult.pregnancy.plan?.join ?? {}, save = (names) => preg({ do: 'names', names });
     if (!join.pat && !join.guess && !join.vote) {
-      return pregBook.section(['Viewers join in', pregBook.button('Set it up', () => { goTo('pregnancy'); })], el('p', { class: 'hint' }, 'Viewers can pat your belly, guess or vote on names. It is off.'));
+      return pregBook.section(['Viewers join in', pregBook.button('Set it up', () => { goTo('pregnancy'); showTab('integrations'); })], el('p', { class: 'hint' }, 'Viewers can pat your belly, guess or vote on names. It is off.'));
     }
     const parts = [];
     if (join.vote) {

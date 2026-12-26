@@ -107,6 +107,14 @@ pub enum BridgeMsg {
     },
     /// The wearer's answer to [`ServerMsg::LinkAsk`].
     LinkAnswer { id: u64, yes: bool },
+    /// The wearer sends one of their saved toy patterns to whoever is close, by its button in the avatar's menu
+    /// (1 to [`PATTERN_SLOTS`]). `None` ends it. Older servers ignore these three.
+    PatternSend { slot: Option<u8> },
+    /// An avatar close by plays this one. Sent again while it is heard; without that it stops. `secs` is the
+    /// longest the wearer lets one run.
+    PatternHeard { code: u16, secs: u16 },
+    /// The wearer ends what others play on their toys.
+    PatternStop,
 }
 
 /// Who "Auto share" is for.
@@ -128,6 +136,11 @@ pub enum LinkKind {
     /// They become partners.
     Partner,
 }
+
+/// Toy patterns that have a button in the avatar's menu.
+pub const PATTERN_SLOTS: u8 = 6;
+/// How long someone else's pattern may run, in seconds.
+pub const PATTERN_SECS: std::ops::RangeInclusive<u16> = 10..=1800;
 
 /// A number works this long, in seconds.
 pub const LINK_SECS: u64 = 60;
@@ -717,6 +730,23 @@ pub enum ServerMsg {
     },
     /// The wearer's partners by display name, on connect and when they change.
     Partners { names: Vec<String> },
+    /// The number the avatar says while the wearer's pattern plays, with its name and who feels it now. Without a
+    /// number it is over. Older bridges ignore these two.
+    PatternCode {
+        code: Option<u16>,
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        on: Vec<String>,
+    },
+    /// Someone the wearer allowed plays a pattern on their toys. `None`: it stopped.
+    PatternPlays { by: Option<PatternBy> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PatternBy {
+    pub name: String,
+    pub pattern: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

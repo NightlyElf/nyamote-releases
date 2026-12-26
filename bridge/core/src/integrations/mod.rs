@@ -259,7 +259,6 @@ pub struct ChatboxSettings {
 #[serde(default)]
 pub struct HeightSettings {
     pub enabled: bool,
-    pub system: HeightSystem,
     /// It never goes past these, in metres.
     pub min: f32,
     pub max: f32,
@@ -275,19 +274,9 @@ pub struct HeightSettings {
     pub loud: u8,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum HeightSystem {
-    /// VRChat's own avatar scaling.
-    #[default]
-    Vrchat,
-    /// The Jackal Scaling System on the avatar, with its OSC program.
-    Jackal,
-}
-
 impl Default for HeightSettings {
     fn default() -> Self {
-        Self { enabled: false, system: HeightSystem::Vrchat, min: 0.2, max: 5.0, step: 10, voice: false, mic: true, others: false, loud: 50 }
+        Self { enabled: false, min: 0.2, max: 5.0, step: 10, voice: false, mic: true, others: false, loud: 50 }
     }
 }
 

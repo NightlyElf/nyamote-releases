@@ -2,7 +2,9 @@
 
 use serde::Serialize;
 
-use super::Engine;
+use nyamote_protocol::bridge::VoreKind;
+
+use super::{plain, Engine};
 use crate::depth::{self, ZoneKind};
 use crate::shape::{Part, PartSize};
 use crate::species::{self, Body, Hint, Species};
@@ -32,10 +34,25 @@ pub(super) struct Found {
 }
 
 impl Engine {
+    /// The size slider the wearer picked for this part, as it is called on the avatar worn: `Some(None)` when it isn't
+    /// there. Picks from before 0.23, made in the Vore settings, count where the avatar has them.
+    pub(super) fn size_pick(&self, part: Part) -> Option<Option<String>> {
+        let params = &self.avatar.as_ref()?.params;
+        // By its name, or without the number VRCFury puts in front, which changes with uploads.
+        let named = |n: &str| params.get(n).or_else(|| params.values().find(|p| plain(&p.name) == plain(n))).map(|p| p.name.clone());
+        let own = self.body().and_then(|b| if part == Part::Balls { Some(&b.balls_param) } else { b.sliders.get(&part) }).map_or("", |n| n.trim());
+        if !own.is_empty() {
+            return Some(named(own));
+        }
+        let vore = &self.integ.settings.adult.vore;
+        VoreKind::ALL.into_iter().filter(|k| Part::of(*k) == part).map(|k| vore.way(k).slider.trim()).filter(|n| !n.is_empty()).find_map(named).map(Some)
+    }
+
     /// The avatar or the settings changed: look at the names on it.
     pub(super) fn refresh_body(&mut self) {
-        let (cock, wanted) = (self.sps_cock(), self.sps_cock() || self.integ.settings.pregnancy_on() || self.integ.settings.adult.vore.enabled);
+        let (cock, wanted) = (self.sps_cock(), self.sps_cock() || self.integ.settings.pregnancy_on() || self.integ.settings.adult.vore.enabled || self.integ.settings.robot.enabled);
         let body = self.body().cloned().unwrap_or_default();
+        let picks = Part::ALL.map(|part| (part, self.size_pick(part)));
         let f = &mut self.found;
         (f.hints, f.balls, f.shape) = (Vec::new(), None, Vec::new());
         let Some(a) = self.avatar.as_ref().filter(|_| wanted) else { return };
@@ -43,22 +60,10 @@ impl Engine {
         let zones = depth::zones(a.params.keys().map(String::as_str));
         let plugs = zones.iter().filter(|z| z.kind == ZoneKind::Plug).map(|z| z.name.as_str());
         f.hints = species::hints(a.name.as_deref(), plugs, params());
-        f.balls = match body.balls_param.trim() {
-            _ if !body.balls || !cock => None,
-            "" => crate::shape::balls(params()),
-            own => a.params.contains_key(own).then(|| own.to_owned()),
-        };
-        f.shape = Part::ALL
-            .into_iter()
-            .filter_map(|part| {
-                let own = if part == Part::Balls { Some(&body.balls_param) } else { body.sliders.get(&part) };
-                let name = match own.map(|n| n.trim()).unwrap_or_default() {
-                    "" => part.slider(params()),
-                    own => a.params.contains_key(own).then(|| own.to_owned()),
-                };
-                Some((part, name?))
-            })
-            .collect();
+        f.shape = picks.into_iter().filter_map(|(part, pick)| Some((part, pick.unwrap_or_else(|| part.slider(params()))?))).collect();
+        if body.balls && cock {
+            f.balls = f.shape.iter().find(|(p, _)| *p == Part::Balls).map(|(_, n)| n.clone());
+        }
     }
 
     /// What the wearer said about the avatar they wear, or wore last.

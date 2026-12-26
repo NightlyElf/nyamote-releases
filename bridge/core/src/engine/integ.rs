@@ -39,6 +39,7 @@ pub struct LiveIntegrations {
     pub vore: super::VoreLive,
     pub nearby: super::nearby::NearbyLive,
     pub meet: super::meet::MeetLive,
+    pub patterns: super::pattern::PatternLive,
     pub body: super::BodyLive,
     pub robot: super::RobotLive,
     pub arousal: super::ArousalLive,

@@ -81,6 +81,7 @@ async fn run(data: &std::path::Path, mut args: Vec<String>) -> Result<()> {
     }
     if take_flag(&mut args, "--no-files") {
         opts.osc_dir = None;
+        opts.vrchat_log_dir = None;
     }
     if !args.is_empty() {
         bail!("unknown arguments: {args:?}");

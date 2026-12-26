@@ -101,7 +101,7 @@ impl Default for VoreSettings {
 #[serde(default)]
 pub struct Way {
     pub on: bool,
-    /// The avatar's slider for the size; empty: found by name.
+    /// Before 0.23 the size slider was picked here; now it is in [`crate::species::Body`], per avatar.
     pub slider: String,
     /// How far that slider goes, in percent, 10–100.
     pub max: u8,
@@ -240,6 +240,9 @@ pub struct Trip {
     /// Who has them. Empty: not known.
     #[serde(default)]
     pub name: String,
+    /// Where they are. Avatar Comms tells, or the wearer says.
+    #[serde(default)]
+    pub kind: Option<VoreKind>,
     pub at: i64,
     /// How far they are digested, 0–100.
     #[serde(default)]
@@ -253,6 +256,8 @@ pub struct Trip {
 pub struct PastTrip {
     #[serde(default)]
     pub name: String,
+    #[serde(default)]
+    pub kind: Option<VoreKind>,
     pub at: i64,
     pub until: i64,
     pub end: End,
@@ -285,6 +290,8 @@ pub struct Book {
     pub me: Option<Trip>,
     pub me_past: VecDeque<PastTrip>,
     pub me_sum: Sum,
+    /// How often the wearer was digested, by where.
+    pub me_digested: BTreeMap<VoreKind, u32>,
     /// Got, by id, and when.
     pub awards: BTreeMap<String, i64>,
     /// The avatars' sliders that are moved now, and where the wearer had them: by avatar, then name.
@@ -375,9 +382,9 @@ impl Book {
     }
 
     /// The wearer gets eaten.
-    pub fn go_in(&mut self, name: &str, sensor: bool, now: i64) {
+    pub fn go_in(&mut self, name: &str, kind: Option<VoreKind>, sensor: bool, now: i64) {
         if self.me.is_none() {
-            self.me = Some(Trip { name: clean_name(name), at: now, digest: 0, sensor });
+            self.me = Some(Trip { name: clean_name(name), kind, at: now, digest: 0, sensor });
             self.me_sum.eaten += 1;
         }
     }
@@ -386,10 +393,15 @@ impl Book {
         let Some(t) = self.me.take() else { return };
         match end {
             End::Out => self.me_sum.out += 1,
-            End::Digested => self.me_sum.digested += 1,
+            End::Digested => {
+                self.me_sum.digested += 1;
+                if let Some(k) = t.kind {
+                    *self.me_digested.entry(k).or_default() += 1;
+                }
+            }
         }
         self.me_sum.longest_ms = self.me_sum.longest_ms.max(now - t.at);
-        self.me_past.push_back(PastTrip { name: t.name, at: t.at, until: now, end });
+        self.me_past.push_back(PastTrip { name: t.name, kind: t.kind, at: t.at, until: now, end });
         while self.me_past.len() > MAX_PAST {
             self.me_past.pop_front();
         }
@@ -487,6 +499,8 @@ pub const AWARDS: &[Award] = &[
     Award { id: "me", name: "Swallow me whole", hint: "Get eaten.", got: |b, _| b.me_sum.eaten > 0 },
     Award { id: "me_hour", name: "Warm, wet and tight", hint: "Stay inside someone for an hour.", got: |b, now| b.me_sum.longest_ms >= HOUR || b.me.as_ref().is_some_and(|t| now - t.at >= HOUR) },
     Award { id: "me_gone", name: "All yours now", hint: "Get digested.", got: |b, _| b.me_sum.digested > 0 },
+    Award { id: "me_cum", name: "Shot out in one load", hint: "Get digested into cum.", got: |b, _| b.me_digested.contains_key(&VoreKind::Cock) },
+    Award { id: "me_milk", name: "Milk me dry", hint: "Get digested into breast milk.", got: |b, _| b.me_digested.contains_key(&VoreKind::Breast) },
 ];
 
 /// How far a struggle pushes the slider, `ms` after it began: to and fro, and it fades.

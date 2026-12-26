@@ -323,6 +323,10 @@ pub fn describe_out(msg: &BridgeMsg) -> Option<Entry> {
         BridgeMsg::LinkOffer { kind, .. } => entry(Viewers, "Meeting in game", match kind { Some(k) => format!("showing a number, {k:?}").to_lowercase(), None => "stopped".into() }),
         BridgeMsg::LinkHeard { kind, .. } => entry(Viewers, "Meeting in game", format!("yes to someone close, {kind:?}").to_lowercase()),
         BridgeMsg::LinkAnswer { yes, .. } => entry(Viewers, "Meeting in game", if *yes { "you said yes" } else { "you said no" }),
+        BridgeMsg::PatternSend { slot } => entry(Viewers, "Toy pattern", match slot { Some(n) => format!("sending number {n}"), None => "stopped".into() }),
+        // Said every few seconds while one plays.
+        BridgeMsg::PatternHeard { .. } => return None,
+        BridgeMsg::PatternStop => entry(Viewers, "Toy pattern", "you stopped theirs"),
         BridgeMsg::VoreAnswer { yes, .. } => entry(Viewers, if *yes { "Eaten: yes" } else { "Eaten: no" }, "to a viewer who asked"),
     })
 }
@@ -381,6 +385,11 @@ pub fn describe_in(msg: &ServerMsg) -> Option<Entry> {
         ServerMsg::LinkCode { kind, .. } => entry(Viewers, "Meeting in game", format!("got a number, {kind:?}").to_lowercase()),
         ServerMsg::LinkAsk { name, kind, .. } => entry(Viewers, format!("{name} asks"), format!("{kind:?}").to_lowercase()).private(),
         ServerMsg::LinkDone { yes, name, .. } => entry(Viewers, "Meeting in game", if *yes { format!("yes from {name}") } else { "it didn't work out".into() }).private(),
+        ServerMsg::PatternCode { code, name, on } => entry(Viewers, "Toy pattern", if code.is_none() { "over".into() } else { format!("{name}, felt by {}", on.len()) }),
+        ServerMsg::PatternPlays { by } => match by {
+            Some(b) => entry(Viewers, format!("{} plays on your toys", b.name), b.pattern.clone()).private(),
+            None => entry(Viewers, "Toy pattern", "their pattern stopped"),
+        },
         ServerMsg::Partners { names } => entry(Viewers, "Partners", names.len().to_string()),
         ServerMsg::StopSharing => entry(Connection, "Stop sharing", "from the dashboard or the app"),
         ServerMsg::Notice { level, title, body } => entry(Connection, format!("Notice: {title}"), if body.is_empty() { format!("{level:?}").to_lowercase() } else { body.clone() }).private(),

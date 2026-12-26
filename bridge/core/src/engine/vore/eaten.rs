@@ -3,6 +3,8 @@
 //! Avatar Comms says how digestion goes, the wearer can have it shown on that attachment too.
 
 use nyamote_protocol::bridge::{VoreEaten, VoreStage};
+#[cfg(test)]
+use nyamote_protocol::bridge::VoreKind;
 use nyamote_protocol::value::ParamKind;
 
 use super::{plain, time, Action, Engine, LOAD_GRACE};
@@ -109,7 +111,7 @@ impl Engine {
             if !in_now {
                 return false;
             }
-            self.vore.book.go_in("", true, now);
+            self.vore.book.go_in("", None, true, now);
             self.vr(out, Topic::Vore, 5, "You got eaten", "You are inside someone.");
             return true;
         };
@@ -255,16 +257,35 @@ mod tests {
     }
 
     #[test]
+    fn where_the_wearer_melted_earns_its_own() {
+        let mut r = Rig::on(&[("Hat", Bool)], |_| ());
+        let got = |r: &Rig, id: &str| r.e.vore.book.awards.contains_key(id);
+        // Let out, or melted without saying where: neither.
+        r.e.vore_command(VoreCmd::In { name: String::new(), kind: Some(VoreKind::Cock) });
+        r.e.vore_command(VoreCmd::Left);
+        r.e.vore_command(VoreCmd::In { name: String::new(), kind: None });
+        r.e.vore_command(VoreCmd::Melted);
+        assert!(got(&r, "me_gone") && !got(&r, "me_cum") && !got(&r, "me_milk"));
+        // Said later, while still inside.
+        r.e.vore_command(VoreCmd::In { name: String::new(), kind: None });
+        r.e.vore_command(VoreCmd::Where { kind: Some(VoreKind::Cock) });
+        r.e.vore_command(VoreCmd::Melted);
+        assert!(got(&r, "me_cum") && !got(&r, "me_milk"));
+        r.e.vore_command(VoreCmd::Melted);
+        assert_eq!((r.e.vore.book.me_sum.digested, r.e.vore.book.me_past.back().unwrap().kind), (2, Some(VoreKind::Cock)));
+    }
+
+    #[test]
     fn the_wearer_can_say_it_and_nothing_goes_to_the_avatar() {
         let mut r = Rig::on(&[("Hat", Bool)], |_| ());
-        r.e.vore_command(VoreCmd::In { name: " Luna\n".into() });
+        r.e.vore_command(VoreCmd::In { name: " Luna\n".into(), kind: None });
         let out = r.run(60);
         assert_eq!(r.e.vore.book.me.as_ref().unwrap().name, "Luna");
         assert!(sent(&out, "Hat").is_empty() && !out.iter().any(|a| matches!(a, Action::Osc(_))));
         r.e.vore_command(VoreCmd::Left);
         r.run(1);
         assert_eq!((r.e.vore.book.me_past[0].name.as_str(), r.e.vore.book.me_past[0].end), ("Luna", End::Out));
-        r.e.vore_command(VoreCmd::In { name: String::new() });
+        r.e.vore_command(VoreCmd::In { name: String::new(), kind: None });
         r.e.vore_command(VoreCmd::NotIn);
         assert_eq!((&r.e.vore.book.me, r.e.vore.book.me_sum.eaten), (&None, 1));
 
@@ -281,7 +302,7 @@ mod tests {
         for show in [true, false] {
             let mut r = Rig::on(PREY, |v| v.eaten.show = show);
             r.e.set_sharing(true, nyamote_protocol::bridge::StopReason::Wearer);
-            r.e.vore_command(VoreCmd::In { name: "Luna".into() });
+            r.e.vore_command(VoreCmd::In { name: "Luna".into(), kind: None });
             let out = r.run(3);
             let last = out.iter().rev().find_map(|a| match a { Action::Server(m @ nyamote_protocol::bridge::BridgeMsg::Vore { status: Some(s) }) => Some((serde_json::to_string(m).unwrap(), s.eaten)), _ => None });
             assert_eq!(last.as_ref().and_then(|l| l.1).is_some(), show);

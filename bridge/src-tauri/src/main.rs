@@ -17,6 +17,8 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 const MINIMIZED: &str = "--minimized";
+/// The window hears of changes at most this often.
+const WINDOW_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
 
 struct App {
     data_dir: PathBuf,
@@ -591,11 +593,34 @@ fn fit_window(app: &AppHandle) {
     let _ = w.center();
 }
 
+/// Ask the web view to let go of the memory it can spare while the window is in the tray.
+fn save_memory(w: &tauri::WebviewWindow, on: bool) {
+    #[cfg(windows)]
+    let _ = w.with_webview(move |view| {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        };
+        use windows_core::Interface;
+        let level = if on { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL };
+        // An older WebView2 doesn't know this; then nothing changes.
+        if let Ok(v) = unsafe { view.controller().CoreWebView2() }.and_then(|v| v.cast::<ICoreWebView2_19>()) {
+            let _ = unsafe { v.SetMemoryUsageTargetLevel(level) };
+        }
+    });
+    #[cfg(not(windows))]
+    let _ = (w, on);
+}
+
 fn show_window(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
+        save_memory(&w, false);
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
+        // It heard nothing while it was in the tray.
+        if let Some(state) = app.try_state::<App>() {
+            let _ = app.emit("status", state.bridge.status());
+        }
     }
 }
 
@@ -693,13 +718,22 @@ fn main() {
             let handle = app.handle().clone();
             let toggle_item = toggle;
             tauri::async_runtime::spawn(async move {
+                let mut shown = (String::new(), "");
                 loop {
                     let status = watch.borrow_and_update().clone();
-                    let _ = toggle_item.set_text(tray_label(&status));
-                    if let Some(tray) = handle.tray_by_id("main") {
-                        let _ = tray.set_tooltip(Some(tray_tooltip(&status)));
+                    let now = (tray_tooltip(&status), tray_label(&status));
+                    if now != shown {
+                        let _ = toggle_item.set_text(now.1);
+                        if let Some(tray) = handle.tray_by_id("main") {
+                            let _ = tray.set_tooltip(Some(&now.0));
+                        }
+                        shown = now;
                     }
-                    let _ = handle.emit("status", &status);
+                    // In the tray there is nothing to draw; `show_window` sends the newest one.
+                    if handle.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(true)) {
+                        let _ = handle.emit("status", &status);
+                    }
+                    tokio::time::sleep(WINDOW_EVERY).await;
                     if watch.changed().await.is_err() {
                         break;
                     }
@@ -733,6 +767,8 @@ fn main() {
             // Starting with Windows and starting in the tray are separate settings.
             if !start_in_tray {
                 show_window(app.handle());
+            } else if let Some(w) = app.get_webview_window("main") {
+                save_memory(&w, true);
             }
             Ok(())
         })
@@ -743,6 +779,9 @@ fn main() {
                 api.prevent_close();
                 let _ = window.hide();
                 let app = window.app_handle();
+                if let Some(w) = app.get_webview_window("main") {
+                    save_memory(&w, true);
+                }
                 if app.state::<App>().settings.lock().unwrap().quit_on_close {
                     shutdown_and_exit(app.clone());
                 }

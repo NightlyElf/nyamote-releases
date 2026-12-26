@@ -1,5 +1,6 @@
 //! The size sliders of an avatar's body, found by name, so the Body page can show how big each part is.
 
+use nyamote_protocol::bridge::VoreKind;
 use nyamote_protocol::ParamKind;
 use serde::{Deserialize, Serialize};
 
@@ -14,6 +15,17 @@ pub enum Part {
     Thighs,
     Cock,
     Balls,
+}
+
+impl Part {
+    /// The part that grows with someone inside.
+    pub fn of(kind: VoreKind) -> Self {
+        match kind {
+            VoreKind::Oral | VoreKind::Anal => Self::Belly,
+            VoreKind::Cock => Self::Balls,
+            VoreKind::Breast => Self::Breasts,
+        }
+    }
 }
 
 /// Sizes in packs of cocks whose names don't say of what.

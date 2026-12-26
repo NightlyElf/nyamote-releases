@@ -271,7 +271,7 @@ const pregPage = (() => {
     const n = (x) => new Intl.NumberFormat('en', { maximumSignificantDigits: x < 1 ? 1 : 2, notation: x < 10000 ? 'standard' : 'compact' }).format(x);
     return ml < 0.01 ? 'less than 0.01 ml' : ml < 995 ? `${n(ml)} ml` : `${n(ml / 1000)} L`;
   }
-  /** On a robot, with Robot mode's words on: the same list as in engine/robot.rs. */
+  /** On a robot, with Robot support's words on: the same list as in engine/robot.rs. */
   const robot = () => !!status?.integrations?.robot?.words;
   const SAYS = {
     'Not pregnant': 'No build running', 'No pregnancy': 'No build system', 'Waiting to find out': 'Checking compatibility', Born: 'Unit deployed', 'The eggs are laid': 'Eggs deployed', Laid: 'Deployed',

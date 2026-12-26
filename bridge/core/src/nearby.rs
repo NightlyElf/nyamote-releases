@@ -1,6 +1,7 @@
 //! Avatars that are close together tell each other something, such as "you got eaten": eight contacts on one
 //! that go on and off, felt by eight on the other. No server and no VRChat API, only the avatars. Anyone can
-//! build an avatar that says anything, so nothing here may start a shocker or a toy, or touch a lock.
+//! build an avatar that says anything, so nothing here may start a shocker or a toy, or touch a lock. A toy pattern
+//! is only a number that the server has to accept (see `engine/pattern.rs`).
 //!
 //! A message is 30 bits: one that flips, the kind (5), a number (16) and a check (8). It goes in five steps of
 //! six bits. The two other contacts say which step it is, so that two equal steps are told apart.
@@ -24,6 +25,8 @@ pub const HUG: &str = "Nyamote/Touch/Hug";
 pub const SHARE: &str = "Nyamote/Near/Share";
 pub const PARTNER: &str = "Nyamote/Near/Partner";
 pub const YES: &str = "Nyamote/Near/Yes";
+/// A number from the menu: which saved toy pattern to play for whoever is close, or stop.
+pub const PATTERN: &str = "Nyamote/Near/Pattern";
 /// The switch in the menu: share and accept by itself.
 pub const AUTO: &str = "Nyamote/Near/Auto";
 
@@ -62,6 +65,10 @@ pub struct NearbySettings {
     pub auto_panel: bool,
     pub auto_partner: bool,
     pub auto_who: LinkWho,
+    /// Send toy patterns, and feel those of people the wearer allowed on the website.
+    pub patterns: bool,
+    /// One runs this many minutes at most.
+    pub pattern_min: u8,
 }
 
 fn yes() -> bool {
@@ -82,6 +89,8 @@ impl Default for NearbySettings {
             auto_panel: true,
             auto_partner: false,
             auto_who: LinkWho::Friends,
+            patterns: false,
+            pattern_min: 2,
         }
     }
 }
@@ -106,6 +115,8 @@ pub enum Signal {
     /// The same two from "Auto share". Only an avatar that has it on too listens.
     AutoShare(u16),
     AutoPartner(u16),
+    /// The server's number for a toy pattern that plays, said for as long as it does.
+    Pattern(u16),
 }
 
 impl Signal {
@@ -122,6 +133,7 @@ impl Signal {
             Self::Partner(n) => (9, n),
             Self::AutoShare(n) => (10, n),
             Self::AutoPartner(n) => (11, n),
+            Self::Pattern(n) => (12, n),
         }
     }
 
@@ -139,6 +151,7 @@ impl Signal {
             9 => Self::Partner(value),
             10 => Self::AutoShare(value),
             11 => Self::AutoPartner(value),
+            12 => Self::Pattern(value),
             _ => return None,
         })
     }
@@ -276,7 +289,7 @@ impl Ear {
 mod tests {
     use super::*;
 
-    const ALL: [Signal; 9] = [
+    const ALL: [Signal; 10] = [
         Signal::Finish(0),
         Signal::Finish(u16::MAX),
         Signal::Eat { kind: VoreKind::Breast, digests: true },
@@ -286,6 +299,7 @@ mod tests {
         Signal::Gone,
         Signal::Struggle,
         Signal::Name(0x1234),
+        Signal::Pattern(0xbeef),
     ];
 
     /// Two avatars: what one shows, the other sees `late` ms later, and not all contacts at once.

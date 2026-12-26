@@ -6,7 +6,7 @@
 //! "Auto share", a switch in the avatar's menu, is that yes given beforehand, for what and whom the wearer
 //! picked. The server keeps the same rule, and brings nobody back who was refused or sent away.
 
-use nyamote_protocol::bridge::{BridgeMsg, LinkKind, LinkWho, NoticeLevel, LINK_SECS};
+use nyamote_protocol::bridge::{BridgeMsg, LinkKind, LinkWho, NoticeLevel, LINK_SECS, PATTERN_SLOTS};
 use nyamote_protocol::value::Value;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -47,6 +47,10 @@ pub enum MeetCmd {
     Open { id: u32 },
     /// The same switch as in the avatar's menu.
     Auto { on: bool },
+    /// Play a saved toy pattern for whoever is close, or stop it.
+    Pattern { slot: Option<u8> },
+    /// End what someone plays on the wearer's toys.
+    PatternStop,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -143,6 +147,11 @@ impl Engine {
             self.meet_auto(&mut out, false);
             return out;
         }
+        match cmd {
+            MeetCmd::PatternStop => self.pattern_refuse(&mut out),
+            MeetCmd::Pattern { slot } => self.pattern_send(&mut out, slot.filter(|s| (1..=PATTERN_SLOTS).contains(s))),
+            _ => {}
+        }
         if !self.meets() {
             return out;
         }
@@ -161,6 +170,7 @@ impl Engine {
             }
             MeetCmd::Open { id } => self.meet_open(&mut out, id),
             MeetCmd::Auto { on } => self.meet_auto(&mut out, on),
+            MeetCmd::Pattern { .. } | MeetCmd::PatternStop => {}
         }
         out
     }
@@ -420,7 +430,7 @@ impl Engine {
 
 impl Engine {
     /// Names stay off the screen while the wearer streams.
-    fn meet_name(&self, name: &str) -> String {
+    pub(super) fn meet_name(&self, name: &str) -> String {
         if self.streaming() || name.is_empty() { "Someone".into() } else { name.into() }
     }
 

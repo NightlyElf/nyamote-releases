@@ -33,7 +33,8 @@ impl Settings {
         dir.join(FILE)
     }
 
-    /// Missing or unreadable settings start fresh. A token stored in plain text by an older version
+    /// Missing settings start fresh. Unreadable ones are kept beside it, and the pairing and Safety mode stay when
+    /// only the integrations can't be read, for example after going back to an older version. A token stored in plain text by an older version
     /// is sealed and written back at once.
     pub fn load(dir: &Path) -> Self {
         let Ok(text) = std::fs::read_to_string(Self::path(dir)) else { return Self::default() };
@@ -41,13 +42,16 @@ impl Settings {
             Ok(s) => s,
             Err(e) => {
                 tracing::warn!("settings unreadable: {e}");
-                return Self::default();
+                let _ = std::fs::copy(Self::path(dir), Self::path(dir).with_extension("broken.json"));
+                let Ok(serde_json::Value::Object(mut all)) = serde_json::from_str(&text) else { return Self::default() };
+                all.remove("integrations");
+                return serde_json::from_value(all.into()).unwrap_or_default();
             }
         };
         // Speech recognition was a part of the pregnancy's speech test before it had its own switch.
         let i = &mut settings.integrations;
         if i.adult.pregnancy.speech.enabled && !has(&text, "/integrations/speech") {
-            i.speech = crate::integrations::VoiceSettings { enabled: true, lang: i.adult.pregnancy.speech.lang, second: None };
+            i.speech = crate::integrations::VoiceSettings { enabled: true, lang: at(&text, "/integrations/adult/pregnancy/speech/lang").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default(), second: None };
         }
         // The lines in the chatbox worked on their own before the chatbox had its own switch.
         let plan = &i.adult.pregnancy.plan;
@@ -84,8 +88,12 @@ impl Settings {
 }
 
 /// Whether the file says anything about this; an older version's doesn't.
-fn has(text: &str, at: &str) -> bool {
-    serde_json::from_str::<serde_json::Value>(text).is_ok_and(|v| v.pointer(at).is_some())
+fn has(text: &str, path: &str) -> bool {
+    at(text, path).is_some()
+}
+
+fn at(text: &str, path: &str) -> Option<serde_json::Value> {
+    serde_json::from_str::<serde_json::Value>(text).ok()?.pointer(path).cloned()
 }
 
 /// Whether the file still holds a secret written in plain text by an older version.
@@ -119,6 +127,18 @@ mod tests {
         assert!(!raw.contains("tok-round-trip"), "token is sealed on disk: {raw}");
         std::fs::write(Settings::path(&dir), "{broken").unwrap();
         assert_eq!(Settings::load(&dir), Settings::default());
+        assert_eq!(std::fs::read_to_string(dir.join("bridge.broken.json")).unwrap(), "{broken");
+    }
+
+    #[test]
+    fn an_unreadable_integration_keeps_the_pairing_and_safety_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = r#"{"server_url":"https://x","token":"abc","safe_mode":true,"integrations":{"speech":{"lang":"klingon"}}}"#;
+        std::fs::write(Settings::path(dir.path()), text).unwrap();
+        let s = Settings::load(dir.path());
+        assert!(s.paired() && s.safe_mode);
+        assert_eq!(s.integrations, Default::default());
+        assert!(dir.path().join("bridge.broken.json").exists());
     }
 
     #[test]
@@ -144,7 +164,19 @@ mod tests {
         assert!(s.integrations.speech.enabled && s.integrations.speech.lang == crate::speech::Lang::De);
         s.integrations.speech.enabled = false;
         s.save(dir.path()).unwrap();
+        let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(Settings::path(dir.path())).unwrap()).unwrap();
+        assert!(raw.pointer("/integrations/adult/pregnancy/speech/lang").is_none(), "the language is only in one place");
         assert!(!Settings::load(dir.path()).integrations.speech.enabled, "turned off later stays off");
+    }
+
+    #[test]
+    fn choices_that_are_gone_are_no_problem() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = r#"{"safe_mode":true,"integrations":{"height":{"enabled":true,"system":"jackal"},"robot":{"enabled":true,"everywhere":true}}}"#;
+        std::fs::write(Settings::path(dir.path()), text).unwrap();
+        let s = Settings::load(dir.path());
+        assert!(s.safe_mode && s.integrations.height.enabled && s.integrations.robot.enabled);
+        assert!(!dir.path().join("bridge.broken.json").exists());
     }
 
     #[test]

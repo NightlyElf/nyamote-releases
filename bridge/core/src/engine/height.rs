@@ -4,11 +4,11 @@
 use std::time::{Duration, Instant};
 
 use nyamote_protocol::rules::{JACKAL_HEIGHTS, JACKAL_SCALE};
-use nyamote_protocol::Value;
+use nyamote_protocol::{ParamInfo, Value};
 use serde::Serialize;
 
 use super::{Action, Engine, OscOut};
-use crate::integrations::{HeightSettings, HeightSystem};
+use crate::integrations::HeightSettings;
 use crate::speech::size::{Want, Way};
 use crate::speech::State;
 
@@ -26,8 +26,6 @@ pub enum Did {
     Limit,
     /// VRChat hasn't told the height yet.
     NoHeight,
-    /// The avatar has no Jackal Scaling System.
-    NoJackal,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -53,7 +51,7 @@ pub enum Paused {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct HeightLive {
     pub meters: Option<f32>,
-    /// The avatar has Jackal's parameter.
+    /// The avatar has the Jackal Scaling System, so that one is used.
     pub jackal: bool,
     pub paused: Option<Paused>,
     pub state: State,
@@ -171,26 +169,30 @@ impl Engine {
         out
     }
 
+    /// The Jackal Scaling System on this avatar, if there is one. Its OSC program does the scaling.
+    fn jackal(&self) -> Option<&ParamInfo> {
+        self.avatar.as_ref()?.params.get(JACKAL_SCALE).filter(|p| p.access.writable())
+    }
+
     fn resize(&mut self, way: Way, out: &mut Vec<Action>) -> Did {
         let s = self.integ.settings.height.clone();
         let now = Instant::now();
         let cur = self.size.now(now);
-        match s.system {
-            HeightSystem::Vrchat => {
+        match self.jackal().map(|p| p.kind) {
+            None => {
                 let Some(cur) = cur else { return Did::NoHeight };
                 let Some(to) = next(cur, way, &s) else { return Did::Limit };
                 self.size.sent = Some((to, now));
                 out.push(Action::Osc(OscOut::Height(to)));
             }
-            HeightSystem::Jackal => {
-                let Some(a) = self.avatar.as_mut() else { return Did::NoJackal };
-                let Some(p) = a.params.get(JACKAL_SCALE).filter(|p| p.access.writable()) else { return Did::NoJackal };
+            Some(kind) => {
+                let Some(a) = self.avatar.as_mut() else { return Did::NoHeight };
                 // 0 is the avatar's own size, which only VRChat knows.
                 let preset = a.values.get(JACKAL_SCALE).map_or(0, |v| v.as_f32() as usize);
                 let cur = preset.checked_sub(1).and_then(|i| JACKAL_HEIGHTS.get(i)).copied().or(cur);
                 let Some(cur) = cur else { return Did::NoHeight };
                 let Some(i) = next_jackal(cur, way, &s) else { return Did::Limit };
-                let value = Value::Int(i32::from(i)).coerce(p.kind);
+                let value = Value::Int(i32::from(i)).coerce(kind);
                 // VRChat's echo is then not a change.
                 a.values.insert(JACKAL_SCALE.to_owned(), value);
                 out.push(Action::Osc(OscOut::Param { name: JACKAL_SCALE.to_owned(), value }));
@@ -206,7 +208,7 @@ impl Engine {
         HeightLive {
             // Rounded, so the window isn't redrawn for a hair.
             meters: self.size.meters.map(|m| (m * 100.0).round() / 100.0),
-            jackal: self.avatar.as_ref().is_some_and(|a| a.params.contains_key(JACKAL_SCALE)),
+            jackal: self.jackal().is_some(),
             paused: self.size_paused().filter(|_| self.integ.settings.height.others),
             ..self.status.integrations.height.clone()
         }
@@ -269,9 +271,9 @@ mod tests {
 
     #[test]
     fn jackal_goes_to_its_next_size() {
-        let mut e = rig(|h| h.system = HeightSystem::Jackal);
-        assert!(say(&mut e, Way::Bigger, true).is_empty());
-        assert_eq!(e.height_view().last.unwrap().did, Did::NoJackal);
+        let mut e = rig(|_| ());
+        assert!(!e.height_view().jackal);
+        // Found by itself on the avatar.
         e.on_avatar(desc_with(&[(JACKAL_SCALE, ParamKind::Int), (HEIGHT_PARAM, ParamKind::Float)]));
         e.on_param(HEIGHT_PARAM, Value::Float(1.5));
         let set = |i| [OscOut::Param { name: JACKAL_SCALE.into(), value: Value::Int(i) }];

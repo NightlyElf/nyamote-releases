@@ -48,6 +48,9 @@ pub enum ViewerMsg {
     /// plays it until the viewer sends a level or another pattern for that function, stops all, or
     /// leaves. Needs the panel's 18+ switch.
     ToyPattern { toy: String, function: u8, steps: Vec<f32>, step_ms: u16 },
+    /// Play one of the wearer's saved patterns on a toy, by its id. The server looks it up and picks the
+    /// functions. `strength` is 5–100, `speed` 50–200, both in percent. It ends like `ToyPattern`.
+    ToySaved { toy: String, pattern: i64, strength: u8, speed: u16 },
     /// Press the wearer's VRC Shock Button. Needs the panel's 18+ switch.
     ShockButton,
     /// E-stim strength for one channel, 0–200 (the box's own scale). The server caps it to the
@@ -207,6 +210,9 @@ pub struct PanelView {
     pub shockers: Vec<crate::bridge::Shocker>,
     #[serde(default)]
     pub toys: Vec<crate::bridge::Toy>,
+    /// The wearer's own patterns for them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub patterns: Vec<PatternView>,
     /// The VRC Shock Button can be pressed (18+ panels only).
     #[serde(default)]
     pub shock_button: bool,
@@ -398,6 +404,20 @@ pub struct ControlView {
     pub hide_label: bool,
 }
 
+/// A saved toy pattern, for the viewer's list. They start it with [`ViewerMsg::ToySaved`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PatternView {
+    pub id: i64,
+    pub name: String,
+    /// A small picture of it: levels 0–100.
+    pub shape: Vec<u8>,
+    /// One round takes this long.
+    pub ms: u64,
+    pub looped: bool,
+    /// The functions it drives, per toy id.
+    pub on: BTreeMap<String, Vec<u8>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LookView {
     pub id: i64,
@@ -476,6 +496,7 @@ mod tests {
             music: false,
             shockers: vec![],
             toys: vec![],
+            patterns: vec![PatternView { id: 3, name: "Slow burn".into(), shape: vec![0, 100], ms: 5000, looped: true, on: [("bp:0".to_string(), vec![0])].into() }],
             shock_button: false,
             estim: None,
             vest: None,

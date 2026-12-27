@@ -624,9 +624,11 @@ fn open_panel(state: State<'_, App>, id: i64) -> CmdResult<()> {
     open_link(&link)
 }
 
+/// The licences file among the window's own files. The window shows it as text, not as a page in a frame.
 #[tauri::command]
-fn quit(app: AppHandle) {
-    shutdown_and_exit(app);
+fn licenses(app: AppHandle) -> CmdResult<String> {
+    let file = app.asset_resolver().get("licenses.txt".into()).ok_or("The licences are missing.")?;
+    Ok(String::from_utf8_lossy(&file.bytes).into_owned())
 }
 
 /// The window opens at 1200 × 880 so every page fits without scrolling; on a smaller screen it is made to fit.
@@ -733,6 +735,7 @@ pub fn run(context: tauri::Context, extra: Extra) {
                 vore_file: Some(data_dir.join("vore.json")),
                 kink_file: Some(data_dir.join("kinks.json")),
                 bodies_file: Some(data_dir.join("bodies.json")),
+                last_file: Some(data_dir.join("last-avatar.json")),
                 voice_file: Some(data_dir.join("voice.json")),
                 speech_dir: Some(data_dir.join("speech")),
                 ..Options::default()
@@ -914,7 +917,7 @@ pub fn run(context: tauri::Context, extra: Extra) {
             list_blocked,
             open_source,
             ask_param_review,
-            quit
+            licenses
         ])
         .build(context)
         .expect("could not start the Nyamote bridge");

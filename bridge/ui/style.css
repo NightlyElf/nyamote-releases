@@ -316,8 +316,9 @@ button.danger.solid { background: var(--danger); border-color: var(--danger); co
 .sharebar { display: flex; align-items: center; gap: 16px; padding: 16px 20px; }
 .sharebar .grow { flex: 1; min-width: 0; }
 .sharebar.on { background: color-mix(in srgb, var(--ok) 7%, var(--s1)); }
-.sharebar.on .dot { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
-.sharebar.paused .dot { background: var(--warn); }
+.sharebar.on { --c: var(--ok); }
+.sharebar.paused { --c: var(--warn); }
+.sharebar:is(.on, .paused) .dot { background: var(--c); animation: stat-pulse 2s ease-out infinite; }
 .hb-title { font-size: 19px; font-weight: 600; }
 .sharebar .dim { font-size: 13px; }
 .asks:empty { display: none; }
@@ -384,7 +385,7 @@ button.danger.solid { background: var(--danger); border-color: var(--danger); co
 /* Stats */
 .stat-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 :is(#stats-came, #stats-taken) .stat-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-:is(#stats-came, #stats-taken) .stat-tiles div { display: grid; }
+:is(#stats-came, #stats-taken, #stats-pussy) .stat-tiles div { display: grid; }
 .stat-tiles b { font-size: 24px; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .stat-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .stat-cards b { display: block; font-size: 24px; line-height: 1.3; }
@@ -417,7 +418,6 @@ button.danger.solid { background: var(--danger); border-color: var(--danger); co
 /* Settings */
 .warn-dot { width: 9px; height: 9px; background: var(--warn); }
 .banner.update { border-color: var(--warn); }
-button.link.dim-link { color: var(--dim); }
 #notices .t { width: auto; white-space: nowrap; }
 .console-card .card-h .num { display: flex; align-items: center; gap: 14px; }
 .console-card label.check { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; margin: 0; font-size: 12.5px; }
@@ -477,7 +477,7 @@ button.link.dim-link { color: var(--dim); }
 
 /* Open-source licences */
 .ask.licenses { width: min(760px, calc(100vw - 48px)); }
-.licenses iframe { width: 100%; height: 60vh; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.licenses pre { height: 60vh; margin: 0; padding: 12px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 
 /* The Pregnancy page's other parts (pregbook.js). */
 .stack-page { display: grid; gap: 16px; }
@@ -682,7 +682,7 @@ main > .view { animation: ic-rise .24s backwards; }
 @keyframes ic-pop { 40% { transform: scale(1.4); } }
 @keyframes ic-rise { from { opacity: 0; transform: translateY(8px); } }
 @media (prefers-reduced-motion: reduce) {
-  .ic, .ic *, .count.pop, main > .view, .stat .dot { animation: none !important; }
+  .ic, .ic *, .count.pop, main > .view, .stat .dot, .sharebar .dot { animation: none !important; }
   .tabs .mark { transition: none; }
 }
 .num .small { white-space: nowrap; }

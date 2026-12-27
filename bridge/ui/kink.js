@@ -26,7 +26,7 @@ const kinkCards = (() => {
   }
 
   /** What changes the cards, not only their numbers. */
-  const shape = (l) => [status?.avatar_id, (l.kink?.swell ?? []).map((s) => s.slider), l.kink?.marks_on, l.kink?.heat, l.kink?.unknown, l.kink?.finds, l.kink?.learning, l.kink?.learned, l.kink?.leak_milk, l.kink?.leak_heat, (l.kink?.bonds ?? []).map((b) => b.id), l.speech?.pack?.is];
+  const shape = (l) => [avId(), (l.kink?.swell ?? []).map((s) => s.slider), l.kink?.marks_on, l.kink?.heat, l.kink?.unknown, l.kink?.finds, l.kink?.learning, l.kink?.learned, l.kink?.leak_milk, l.kink?.leak_heat, (l.kink?.bonds ?? []).map((b) => b.id), l.speech?.pack?.is];
 
   /** One entry of a list, folded to its name. */
   function entry(key, name, ...rows) {
@@ -66,7 +66,7 @@ const kinkCards = (() => {
   function swellCard(k, l) {
     const s = k.swell, set = (f) => put('swell', f);
     const sliders = Object.fromEntries((l.swell ?? []).map((x) => [x.part, x.slider]));
-    const none = status?.avatar_id && SWELLS.filter(([p]) => s[p] && !sliders[p]).map(([, name]) => name.toLowerCase());
+    const none = avId() && SWELLS.filter(([p]) => s[p] && !sliders[p]).map(([, name]) => name.toLowerCase());
     return card(toggle('Inflation', 'You swell up, then slowly go down.', s.on, set('on')),
       s.on && selectRow(['Who can', 'Pump you up.'], s.who, WHO, set('who')),
       ...(s.on ? SWELLS.map(([p, name]) => toggle(name, '', s[p], set(p))) : []),
@@ -84,7 +84,7 @@ const kinkCards = (() => {
   function leakRows(part, x, found, hint) {
     const set = (f) => put(part, f);
     return [toggle('Leaking', hint, x.leak, set('leak')),
-      x.leak && advanced(`kink-${part}-leak`, status?.avatar_id && !found, foundRow('Drips', x.leak_param, found, { title: 'What drips', fits: (p) => p.writable && p.kind === 'bool' }, set('leak_param')))];
+      x.leak && advanced(`kink-${part}-leak`, avId() && !found, foundRow('Drips', x.leak_param, found, { title: 'What drips', fits: (p) => p.writable && p.kind === 'bool' }, set('leak_param')))];
   }
 
   function milkCard(k, l) {
@@ -226,8 +226,8 @@ const kinkCards = (() => {
       u.on && toggle('Show on panels', 'Viewers see the number.', u.show, set('show')),
       u.on && row('So far', el('span', { id: 'live-kink-uses', class: 'ellipsis' }, '-')),
       u.on && el('div', { class: 'row wrap' }, btn('One more', () => send({ do: 'use' })), btn('Wash off', () => send({ do: 'wash' }))),
-      u.on && status?.avatar_id && !marks.length && note('No marks found on this avatar. It still counts.'),
-      u.on && advanced('kink-uses', status?.avatar_id && !marks.length,
+      u.on && avId() && !marks.length && note('No marks found on this avatar. It still counts.'),
+      u.on && advanced('kink-uses', avId() && !marks.length,
         foundRow('Marks', u.param, found, { title: 'Marks on your avatar', fits: (p) => p.writable }, set('param')),
         numberRow(['Slider max', 'The number that fills the slider.'], u.full, 1, 1000, set('full')),
         note('For numbered toggles, pick the first one.')));

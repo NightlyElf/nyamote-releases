@@ -28,11 +28,13 @@ pub struct Body {
     pub build: crate::shape::Build,
     /// The figure's sizes go much further.
     pub hyper: bool,
+    /// Holes that are a pussy although their name doesn't say so. For the stats and the figure; the pregnancy has its own picks.
+    pub pussy: std::collections::BTreeSet<String>,
 }
 
 impl Default for Body {
     fn default() -> Self {
-        Self { name: String::new(), species: None, eggs: None, balls: true, balls_param: String::new(), sliders: Default::default(), build: Default::default(), hyper: false }
+        Self { name: String::new(), species: None, eggs: None, balls: true, balls_param: String::new(), sliders: Default::default(), build: Default::default(), hyper: false, pussy: Default::default() }
     }
 }
 

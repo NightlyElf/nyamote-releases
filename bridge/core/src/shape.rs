@@ -92,6 +92,12 @@ impl Build {
         let by = if matches!(self, Self::Auto | Self::Plain) { found } else { self };
         matches!(by, Self::Male | Self::Both)
     }
+
+    /// The same for a pussy.
+    pub fn pussy(self, found: Self) -> bool {
+        let by = if matches!(self, Self::Auto | Self::Plain) { found } else { self };
+        matches!(by, Self::Female | Self::Both)
+    }
 }
 
 /// Plugs that are something else.

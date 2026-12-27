@@ -518,7 +518,7 @@ impl Fuzz {
             72 => {
                 let d = self.avatar();
                 self.log.push(format!("avatar {:?} with {}", d.id, d.params.len()));
-                self.e.on_avatar(d)
+                if self.r.gen_bool(0.2) { self.e.on_avatar_unloaded() } else { self.e.on_avatar(d) }
             }
             73 => {
                 self.log.push("other avatar".into());

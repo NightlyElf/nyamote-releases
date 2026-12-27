@@ -39,6 +39,7 @@ mod hold;
 mod react;
 mod arousal;
 mod kink;
+mod last;
 mod robot;
 mod caption;
 mod nearby;
@@ -66,6 +67,7 @@ pub use robot::{RobotLive, RobotSettings};
 pub use teach::{TeachCmd, TeachLive};
 pub use vore::{VoreBook, VoreCmd, VoreLive};
 pub use integ::LiveIntegrations;
+pub use last::LastView;
 pub use check::Check;
 pub use preg::{PregCmd, PregView};
 pub use pregmore::PregBook;
@@ -124,6 +126,8 @@ pub enum Action {
     SaveKink(Box<crate::kink::Book>),
     /// Write what each avatar looked like.
     SaveBodies(Box<crate::seen::Book>),
+    /// Write which avatar was worn last.
+    SaveLast(Box<crate::seen::LastAvatar>),
 }
 
 /// One OSC message for VRChat.
@@ -228,6 +232,8 @@ pub struct Status {
     pub suspended: Option<nyamote_protocol::bridge::SuspendedNotice>,
     /// Parameters on the avatar worn now that are never sent to the server, by name.
     pub blocked: Vec<BlockedParam>,
+    /// The avatar worn last, while none is. Only for the window.
+    pub last_avatar: Option<LastView>,
 }
 
 /// A parameter of the worn avatar that the bridge does not share, and why.
@@ -321,6 +327,7 @@ pub struct Engine {
     /// Names the server saved as noisy for this account, as last read on the Help page.
     account_blocked: HashSet<String>,
     avatar: Option<Avatar>,
+    last: last::Last,
     /// Changes waiting for the next flush.
     pending: BTreeMap<String, Value>,
     /// Safety triggers that are on, bit `n - 1` for `Nyamote/Safety/<n>`.
@@ -373,6 +380,7 @@ impl Engine {
             suppressed: HashSet::new(),
             account_blocked: HashSet::new(),
             avatar: None,
+            last: Default::default(),
             pending: BTreeMap::new(),
             safety: 0,
             safety_names: Vec::new(),
@@ -442,6 +450,7 @@ impl Engine {
             None => {
                 s.avatar_id = None;
                 s.avatar_name = None;
+                s.last_avatar = self.show_last(&mut s.integrations);
             }
         }
         #[cfg(test)]
@@ -451,11 +460,15 @@ impl Engine {
 
     /// How many parameters the worn avatar shares, its systems, and what isn't shared.
     fn avatar_lists(&self) -> (usize, Vec<&'static str>, Vec<BlockedParam>) {
-        let Some(a) = &self.avatar else { return Default::default() };
+        self.avatar.as_ref().map(|a| self.lists_of(a.params.values())).unwrap_or_default()
+    }
+
+    fn lists_of<'a>(&self, params: impl IntoIterator<Item = &'a ParamInfo, IntoIter: Clone>) -> (usize, Vec<&'static str>, Vec<BlockedParam>) {
+        let params = params.into_iter();
         (
-            a.params.keys().filter(|n| !self.blocked(n)).count(),
-            systems::found(a.params.values()),
-            a.params.keys().filter_map(|n| self.blocked_why(n).map(|why| BlockedParam { name: n.clone(), why })).collect(),
+            params.clone().filter(|p| !self.blocked(&p.name)).count(),
+            systems::found(params.clone()),
+            params.filter_map(|p| self.blocked_why(&p.name).map(|why| BlockedParam { name: p.name.clone(), why })).collect(),
         )
     }
 
@@ -463,6 +476,7 @@ impl Engine {
     /// changes: the status is made many times a second.
     fn list_avatar(&mut self) {
         (self.status.param_count, self.status.systems, self.status.blocked) = self.avatar_lists();
+        self.list_last();
     }
 
     pub fn vrchat(&self) -> &Vrc {
@@ -473,12 +487,11 @@ impl Engine {
         self.avatar.is_some()
     }
 
-    /// The worn avatar's parameters an integration may use, by name. VRChat's own and Nyamote's are
+    /// The parameters an integration may use, by name, of the avatar worn now or last. VRChat's own and Nyamote's are
     /// left out. Blocked ones stay: integrations use them on this PC and never share them.
     pub fn pick_params(&self) -> Vec<PickParam> {
-        let Some(a) = &self.avatar else { return Vec::new() };
-        a.params
-            .values()
+        self.known_params()
+            .into_iter()
             .filter(|p| !is_reserved(&p.name) && !DEFAULT_BLOCKLIST.contains(&p.name.as_str()))
             .map(|p| PickParam {
                 name: p.name.clone(),
@@ -721,6 +734,7 @@ impl Engine {
             self.size.reported(v.as_f32());
         }
         self.avatar = Some(Avatar { id, name: desc.name, params, values });
+        self.remember_avatar(&mut out);
         self.list_avatar();
         self.vore_loaded();
         self.kink_loaded();
@@ -746,6 +760,7 @@ impl Engine {
         self.pending.clear();
         self.panel_lock = false;
         self.refresh_counters();
+        self.refresh_last();
         let mut out = self.drop_leash();
         self.server(&mut out, BridgeMsg::AvatarUnload);
         self.push_apps(&mut out);
@@ -1270,7 +1285,7 @@ mod tests {
         assert!(find("Secret").is_some(), "the wearer's blocklist only stops sharing");
         assert!(find("IsLocal").is_none() && find(PANEL_LOCK).is_none(), "{list:?}");
         e.on_avatar_unloaded();
-        assert!(e.pick_params().is_empty());
+        assert_eq!(e.pick_params(), list, "of the one worn last");
     }
 
     #[test]
@@ -1352,7 +1367,7 @@ mod tests {
             name: Some("Fox".into()),
             params: vec![p("Glasses", ParamKind::Bool, Value::Bool(false), Access::ReadWrite)],
         });
-        let [Action::Server(BridgeMsg::Avatar { id, params, .. })] = &out[..] else { panic!("{out:?}") };
+        let [Action::SaveLast(_), Action::Server(BridgeMsg::Avatar { id, params, .. })] = &out[..] else { panic!("{out:?}") };
         assert_eq!(id, AV2);
         assert_eq!(params[0].value, Some(Value::Bool(true)), "the newer OSC value wins");
         assert_eq!(e.status().avatar_name.as_deref(), Some("Fox"));

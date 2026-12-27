@@ -181,7 +181,6 @@ const bodyPage = (() => {
     const all = i.adult.sps.enabled && sums?.[id];
     if (!all) return [];
     const { today: d, total: t } = all, pussy = id === 'pussy';
-    if (!t.last && !t.thrusts && !t.ms) return [line('SPS stats', 'Nothing yet')];
     const both = (now, ever, none) => (ever ? `${now} today, ${ever} in all` : none);
     return [line('Today', d.ms || d.thrusts ? `${count(d.thrusts, 'thrust', 'thrusts')}, ${span(d.ms)}` : 'Nothing so far'),
       line('All time', `${count(t.thrusts, 'thrust', 'thrusts')}, ${span(t.ms)}, ${count(t.sessions, 'session', 'sessions')}`),
@@ -193,7 +192,17 @@ const bodyPage = (() => {
       pussy && t.creampies > 0 && line('Cum taken', both(d.creampies ? pregPage.volume(d.taken) : 'None', pregPage.volume(t.taken))),
       pussy && t.creampies > 0 && line('Fullest session', pregPage.volume(t.fullest)),
       pussy && sums.total.both_ms > 0 && line('Both holes', `${span(sums.total.both_ms)} at once`),
-      t.last > 0 && line('Last used', ago(t.last))].filter(Boolean);
+      line('Last used', t.last ? ago(t.last) : 'Never'), ...(pussy ? holeRows(i) : [])].filter(Boolean);
+  }
+
+  /** A hole counts as the pussy by its name; the wearer can say so for the others. Only for the stats and the figure. */
+  function holeRows(i) {
+    const odd = picked === avId() ? status.integrations?.body?.holes ?? [] : [];
+    if (!odd.length) return [];
+    return [advanced('body-pussy', false, ...odd.map(([hole, on]) => toggle(hole, 'This is my pussy.', on, (n, v) => {
+      const x = n.adult.bodies[picked] = { ...NEW_BODY, ...n.adult.bodies[picked], name: n.adult.bodies[picked]?.name || avatarNow()?.name || '' };
+      x.pussy = [...(x.pussy ?? []).filter((h) => h !== hole), ...(v ? [hole] : [])];
+    })))];
   }
 
   /** Between the legs, with or without a cock. */
@@ -248,13 +257,13 @@ const bodyPage = (() => {
       const kinds = VORES[id] ?? [], old = kinds.map((k) => vore[k].slider).find((x) => x && x === s?.slider), own = pick || old || '';
       gone ||= here && !!pick && !s;
       const save = (v) => saveInteg((n) => {
-        const x = n.adult.bodies[picked] = { ...NEW_BODY, ...n.adult.bodies[picked], name: n.adult.bodies[picked]?.name || status?.avatar_name || '' };
+        const x = n.adult.bodies[picked] = { ...NEW_BODY, ...n.adult.bodies[picked], name: n.adult.bodies[picked]?.name || avatarNow()?.name || '' };
         if (id === 'balls') x.balls_param = v.slice(0, 128);
         else x.sliders = { ...x.sliders, [SIZE[id]]: v.slice(0, 128) };
         if (s && kinds.length) for (const k of kinds) n.adult.vore[k].slider = '';
       });
       return el('div', { class: `row body-size${part === id ? ' on' : ''}`, 'data-size': id }, el('span', { class: 'dim' }, PARTS[id]), el('b', {}, s ? `${s.pct}%` : '-'),
-        here && pickButton(own, s ? `Automatic: ${s.slider}` : 'Automatic: none found', { title: `Slider for your ${PARTS[id].toLowerCase()}`, auto: 'Find it on the avatar', fits: (p) => p.kind === 'float' && (p.writable || !vore.enabled) }, save));
+        picked === avId() && pickButton(own, s ? `Automatic: ${s.slider}` : 'Automatic: none found', { title: `Slider for your ${PARTS[id].toLowerCase()}`, auto: 'Find it on the avatar', fits: (p) => p.kind === 'float' && (p.writable || !vore.enabled) }, save));
     }), gone && el('p', { class: 'hint warn foot-note' }, 'A slider you picked is not on the avatar you wear.'),
     ...clashes.of('body'), el('p', { class: 'hint foot-note' }, !here ? 'As they were when you last wore it.' : vore.enabled ? 'The figure follows these, and vore moves them.' : 'The figure follows these sliders.'));
   }
@@ -300,13 +309,13 @@ const bodyPage = (() => {
     if (!on) return showTab('integrations');
     if (i.adult.sps.enabled) loadSums();
     loadSeen(i);
-    const bodies = i.adult.bodies, all = [...new Set([worn(), ...seen.keys(), ...Object.keys(bodies)].filter(Boolean))];
+    const bodies = i.adult.bodies, all = [...new Set([avId(), ...seen.keys(), ...Object.keys(bodies)].filter(Boolean))];
     if (!all.includes(picked)) picked = all[0] ?? '';
     // Known: worn now, or seen before.
     const here = !!picked && picked === worn(), old = before(), known = here || !!old, l = live(), list = spots(i, known);
     if (part && !list.some((s) => s.id === part)) part = '';
     const key = JSON.stringify([picked, part, all, bodies, i.adult.sps, i.adult.vore, i.adult.pregnancy.enabled, list, i.robot, i.counters, i.adult.kink, i.adult.arousal, old && [old.name, ago(old.at)], known && [sums?.today, sums?.total, sums?.pussy, sums?.cock, l.kink?.milk_ml, l.kink?.milked_ml, l.kink?.heat, l.kink?.heat_until && Math.round((l.kink.heat_until - Date.now()) / 6e4), l.kink?.used, l.preg?.times, l.sps?.shot, l.sps?.tall, l.sps?.full, l.body, l.vore?.ways, l.vore?.boost,
-      (l.vore?.inside ?? []).map((p) => [p.kind, p.name]), preg()?.pregnant, l.preg?.ml, l.preg?.others], pregBook.streaming(), status?.avatar_name]);
+      (l.vore?.inside ?? []).map((p) => [p.kind, p.name]), preg()?.pregnant, l.preg?.ml, l.preg?.others, status?.integrations?.body?.holes], pregBook.streaming(), status?.avatar_name]);
     // A redraw would close a list that is open.
     if (key === shape || (!now && listOpen($('tab-body')))) return;
     shape = key;
@@ -316,7 +325,7 @@ const bodyPage = (() => {
   function redraw(i, l, all, here, known, list) {
     const bodies = i.adult.bodies, old = before();
 
-    const name = (id) => (id === worn() && status?.avatar_name) || bodies[id]?.name || seen.get(id)?.name || 'Unnamed avatar';
+    const name = (id) => (id === avId() && avatarNow().name) || bodies[id]?.name || seen.get(id)?.name || 'Unnamed avatar';
     const pick = el('select', { id: 'body-pick', 'aria-label': 'Avatar', onchange: (e) => { picked = e.target.value; part = ''; e.target.blur(); draw(true); } },
       ...all.map((id) => el('option', { value: id }, id === worn() ? `${name(id)} (worn now)` : name(id))));
     pick.value = picked;

@@ -1,8 +1,12 @@
 //! What each avatar looked like when it was last worn, so the Body page can show it any time. Kept on this PC only.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+
+use nyamote_protocol::ParamInfo;
 
 use crate::shape::{Build, PartSize};
 
@@ -32,15 +36,53 @@ pub struct Book {
     pub avatars: BTreeMap<String, Seen>,
 }
 
-impl Book {
-    pub fn load(path: &std::path::Path) -> Self {
-        let Ok(text) = std::fs::read_to_string(path) else { return Self::default() };
-        let mut b: Self = serde_json::from_str(&text).unwrap_or_else(|e| {
-            tracing::warn!("the bodies file is unreadable: {e}");
+/// The avatar worn last, as VRChat described it, without values. In its own file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LastAvatar {
+    pub id: String,
+    pub name: Option<String>,
+    pub params: Vec<ParamInfo>,
+}
+
+impl LastAvatar {
+    pub fn load(path: &Path) -> Option<Self> {
+        read(path)
+    }
+
+    pub fn save(&self, path: &Path) -> anyhow::Result<()> {
+        write(self, path)
+    }
+}
+
+fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {
+    let text = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str(&text)
+        .inspect_err(|e| {
+            tracing::warn!("{} is unreadable: {e}", path.display());
             // Keep what is there for a look, instead of writing over it.
             let _ = std::fs::rename(path, path.with_extension("broken.json"));
-            Self::default()
-        });
+        })
+        .ok()
+}
+
+fn write(what: &impl Serialize, path: &Path) -> anyhow::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, serde_json::to_vec(what)?)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+    }
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+impl Book {
+    pub fn load(path: &Path) -> Self {
+        let mut b: Self = read(path).unwrap_or_default();
         for s in b.avatars.values_mut() {
             s.tall = s.tall.filter(|m| m.is_finite() && *m > 0.0);
             s.arousal = s.arousal.map(|p| p.min(100));
@@ -51,19 +93,8 @@ impl Book {
         b
     }
 
-    pub fn save(&self, path: &std::path::Path) -> anyhow::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, serde_json::to_vec(self)?)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
-        }
-        std::fs::rename(&tmp, path)?;
-        Ok(())
+    pub fn save(&self, path: &Path) -> anyhow::Result<()> {
+        write(self, path)
     }
 
     /// Room for the newest ones only.
@@ -99,5 +130,18 @@ mod tests {
         let a = Book::load(&f).avatars["a"].clone();
         assert_eq!((a.tall, a.arousal, a.shape[0].pct), (None, Some(100), 100));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_last_avatar_is_kept_between_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("last-avatar.json");
+        assert_eq!(LastAvatar::load(&f), None);
+        let a = LastAvatar { id: "avtr_1".into(), name: Some("Fox".into()), params: vec![ParamInfo { name: "Hat".into(), kind: nyamote_protocol::ParamKind::Bool, value: None, access: nyamote_protocol::Access::ReadWrite }] };
+        a.save(&f).unwrap();
+        assert_eq!(LastAvatar::load(&f), Some(a));
+        std::fs::write(&f, "{").unwrap();
+        assert_eq!(LastAvatar::load(&f), None);
+        assert!(dir.path().join("last-avatar.broken.json").exists());
     }
 }

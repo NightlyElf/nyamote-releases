@@ -172,7 +172,9 @@ impl Engine {
     }
 
     pub fn sps_view(&self, now: i64) -> View {
-        View::of(&self.sps.book, now)
+        // The stats go by the names of the holes, over all avatars.
+        let picked = self.integ.settings.adult.bodies.values().flat_map(|b| b.pussy.iter().cloned()).collect();
+        View::of(&self.sps.book, now, &picked)
     }
 
     /// Everything back to zero, the session going on too.
@@ -212,6 +214,7 @@ impl Engine {
             self.taken.forget_holes();
         }
         s.shown_at = 0;
+        self.sps.tracker.pussy = self.body().map(|b| b.pussy.clone()).unwrap_or_default();
         self.refresh_body();
         self.refresh_vore();
         self.refresh_kink();

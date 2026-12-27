@@ -5,9 +5,9 @@ use serde::Serialize;
 use nyamote_protocol::bridge::{PregnancySource, VoreKind};
 
 use super::{plain, Action, Engine};
-use crate::depth::{self, ZoneKind};
+use crate::depth::{self, Zone, ZoneKind};
 use crate::seen::{Book, Seen};
-use crate::pregnancy::vaginal;
+use crate::pregnancy::{anal, vaginal};
 use crate::shape::{is_cock, Build, Part, PartSize};
 use crate::species::{self, Body, Hint, Species};
 
@@ -19,6 +19,10 @@ pub struct BodyLive {
     pub who: Option<(String, Option<Species>)>,
     /// They have a cock: by the figure picked, or found on the avatar.
     pub cock: bool,
+    /// And whether they have a pussy, in the same way.
+    pub pussy: bool,
+    /// The holes on the avatar whose name doesn't say pussy or ass, and whether the wearer says it's a pussy.
+    pub holes: Vec<(String, bool)>,
     /// What the avatar has, for an automatic figure.
     pub found: Build,
     /// They leave eggs in others.
@@ -119,7 +123,7 @@ impl Engine {
         f.hints = species::hints(a.name.as_deref(), plugs, params());
         f.shape = picks.into_iter().filter_map(|(part, pick)| Some((part, pick.unwrap_or_else(|| part.slider(params()))?))).collect();
         let cock = zones.iter().any(|z| z.kind == ZoneKind::Plug && is_cock(&z.name)) || f.shape.iter().any(|(p, _)| *p == Part::Cock);
-        f.has = Build::found(cock, zones.iter().any(|z| z.kind == ZoneKind::Socket && vaginal(&z.name)));
+        f.has = Build::found(cock, zones.iter().any(|z| z.kind == ZoneKind::Socket && (vaginal(&z.name) || body.pussy.contains(&z.name))));
         if body.balls && self.integ.settings.adult.sps.enabled && body.build.cock(f.has) {
             f.balls = f.shape.iter().find(|(p, _)| *p == Part::Balls).map(|(_, n)| n.clone());
         }
@@ -190,6 +194,8 @@ impl Engine {
             species: body.map(Body::kind).unwrap_or_default(),
             who: self.who(),
             cock: self.has_cock(),
+            pussy: body.map(|b| b.build).unwrap_or_default().pussy(self.has()),
+            holes: self.odd_holes(body),
             found: self.has(),
             eggs: body.is_some_and(|b| b.lays(self.tune())),
             balls: self.last_balls(),
@@ -197,6 +203,11 @@ impl Engine {
             shape: self.found.shape.iter().map(|(part, slider)| PartSize { part: *part, slider: slider.clone(), pct: self.slider_pct(slider) }).collect(),
             rev: self.keep.rev,
         }
+    }
+
+    fn odd_holes(&self, body: Option<&Body>) -> Vec<(String, bool)> {
+        let odd = |z: &&Zone| z.kind == ZoneKind::Socket && !vaginal(&z.name) && !anal(&z.name);
+        self.sps.zones.iter().filter(odd).map(|z| (z.name.clone(), body.is_some_and(|b| b.pussy.contains(&z.name)))).collect()
     }
 
     pub fn set_seen(&mut self, book: Book) {

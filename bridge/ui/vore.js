@@ -50,10 +50,10 @@ const vorePage = (() => {
     // As found on this avatar: VRCFury can change the start of a name.
     const own = (l.vore?.ways ?? []).find((x) => x.kind === kind) ?? {}, auto = (name) => name ? `Automatic: ${name}` : 'None';
     const systems = (l.vore?.found?.kinds?.[KINDS.indexOf(kind)] ?? []).join(', ');
-    const note = status?.avatar_id && ['sensor', 'tell'].some((f) => w[f] && !own[f]) ? 'Not on the avatar you wear.' : '';
+    const note = avId() && ['sensor', 'tell'].some((f) => w[f] && !own[f]) ? notOn() : '';
     return card(toggle(NAME[kind], `They end up in your ${WHERE[kind]}.`, w.on, set('on')),
-      status?.avatar_id && (w.on || systems) && systemRow(systems),
-      w.on && status?.avatar_id && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Size slider'),
+      avId() && (w.on || systems) && systemRow(systems),
+      w.on && avId() && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Size slider'),
         el('span', { class: 'num' }, el('span', { class: `ellipsis${found ? ' mono' : ' warn'}`, title: found ?? '' }, found ?? 'None found'), btn(found ? 'Change' : 'Pick one', () => showTab('body')))),
       w.on && numberRow(['Biggest', 'How far your size slider goes.'], w.max, 10, 100, set('max'), '%'),
       w.on && !own.system && (w.sensor || own.sensor) && toggle('Auto let out', 'When the sensor or toggle goes off again.', w.follow, set('follow')),
@@ -86,10 +86,10 @@ const vorePage = (() => {
         v.viewers_ask && (l.vore?.opens || v.open_seat) && toggle('Open seat', 'Your vore system goes on when you say yes, and off again after.', v.open_seat, set('open_seat')),
         el('p', { class: 'hint foot-note' }, 'Only on panels with the Vore widget on. They never see names.')),
       card(toggle('Get eaten', 'Notices it from PreyThing, or another sensor.', v.eaten.on, eset('on')),
-        status?.avatar_id && systemRow((l.vore?.found?.eaten ?? []).join(', ')),
+        avId() && systemRow((l.vore?.found?.eaten ?? []).join(', ')),
         v.eaten.on && toggle('Show on panels', 'Never who.', v.eaten.show, eset('show')),
         v.eaten.on && (l.vore?.shows || v.eaten.prey_thing) && toggle('Move PreyThing', 'Shows your digestion, when Avatar Comms tells how far you are.', v.eaten.prey_thing, eset('prey_thing')),
-        v.eaten.on && advanced('eaten', status?.avatar_id && !l.vore?.me_sensor,
+        v.eaten.on && advanced('eaten', avId() && !l.vore?.me_sensor,
           foundRow('Sensor', v.eaten.sensor, l.vore?.me_sensor, { title: 'Sensor that feels you got eaten', fits: (p) => p.kind !== 'int' }, eset('sensor')))),
       chatboxLink('How many are inside, and for how long.')];
   }
@@ -162,7 +162,7 @@ const vorePage = (() => {
     if ($('tab-vore').hidden) return;
     if (!v?.enabled) return showTab('integrations');
     const l = live(), inside = l.inside ?? [], on = KINDS.filter((k) => v[k].on);
-    const now = JSON.stringify([on, v.digest, pregBook.streaming(), inside.map((p) => [p.id, p.name, p.stage]), (l.ways ?? []).map((w) => w.slider), status?.avatar_id]);
+    const now = JSON.stringify([on, v.digest, pregBook.streaming(), inside.map((p) => [p.id, p.name, p.stage]), (l.ways ?? []).map((w) => w.slider), avId()]);
     // Nobody's typing is interrupted, except when a stream starts: names go at once.
     const at = document.activeElement?.closest('input') ?? null, hides = hidden !== pregBook.streaming();
     hidden = pregBook.streaming();
@@ -178,7 +178,7 @@ const vorePage = (() => {
       $('vore-sizes').replaceChildren(...on.map((k) => {
         const slider = (l.ways ?? []).find((w) => w.kind === k)?.slider;
         return el('div', { class: 'size', 'data-kind': k }, el('span', {}, WHERE[k][0].toUpperCase() + WHERE[k].slice(1)),
-          el('span', { class: `hint ellipsis${slider || !status?.avatar_id ? '' : ' warn'}`, title: slider ?? '' }, slider ?? (status?.avatar_id ? 'No slider on this avatar' : 'No avatar yet')),
+          el('span', { class: `hint ellipsis${slider || !avId() ? '' : ' warn'}`, title: slider ?? '' }, slider ?? (avId() ? 'No slider on this avatar' : 'No avatar yet')),
           el('b', {}), el('div', { class: 'meter' }, el('span', {})));
       }));
     }

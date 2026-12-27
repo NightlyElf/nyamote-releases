@@ -170,6 +170,7 @@ impl Engine {
             self.preg_toys(&mut out);
         }
         self.refresh_counters();
+        self.refresh_last();
         self.push_apps(&mut out);
         out.extend(self.drive_leash());
         out

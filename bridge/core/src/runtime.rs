@@ -68,6 +68,8 @@ pub struct Options {
     pub kink_file: Option<PathBuf>,
     /// Where what each avatar looked like is kept; `None` keeps it in memory only.
     pub bodies_file: Option<PathBuf>,
+    /// Which avatar was worn last.
+    pub last_file: Option<PathBuf>,
     /// Where what the wearer taught the speech recogniser is kept, as text.
     pub voice_file: Option<PathBuf>,
     /// Where speech recognition keeps its language packs; `None` turns it off.
@@ -97,6 +99,7 @@ impl Default for Options {
             vore_file: None,
             kink_file: None,
             bodies_file: None,
+            last_file: None,
             voice_file: None,
             speech_dir: None,
             integrations: IntegrationSettings::default(),
@@ -311,6 +314,9 @@ pub async fn start(opts: Options) -> Result<Handle> {
     if let Some(f) = &opts.bodies_file {
         engine.set_seen(crate::seen::Book::load(f));
     }
+    if let Some(f) = &opts.last_file {
+        engine.set_last(crate::seen::LastAvatar::load(f));
+    }
     if let Some(f) = &opts.voice_file {
         engine.set_voice_book(crate::speech::teach::Book::load(f));
     }
@@ -349,6 +355,7 @@ pub async fn start(opts: Options) -> Result<Handle> {
         vore_file: opts.vore_file.clone(),
         kink_file: opts.kink_file.clone(),
         bodies_file: opts.bodies_file.clone(),
+        last_file: opts.last_file.clone(),
         voice_file: opts.voice_file.clone(),
         unpublished: false,
     };
@@ -416,6 +423,7 @@ struct Runtime {
     vore_file: Option<PathBuf>,
     kink_file: Option<PathBuf>,
     bodies_file: Option<PathBuf>,
+    last_file: Option<PathBuf>,
     voice_file: Option<PathBuf>,
     /// Values came in that the window doesn't have yet.
     unpublished: bool,
@@ -632,6 +640,13 @@ impl Runtime {
                     if let Some(f) = &self.bodies_file {
                         if let Err(e) = book.save(f) {
                             tracing::warn!("saving the bodies file: {e:#}");
+                        }
+                    }
+                }
+                Action::SaveLast(last) => {
+                    if let Some(f) = &self.last_file {
+                        if let Err(e) = last.save(f) {
+                            tracing::warn!("saving the last avatar: {e:#}");
                         }
                     }
                 }

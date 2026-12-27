@@ -11,7 +11,7 @@ const clashes = (() => {
 
   /** Every pick that is in use: where it is set, what for, and whether Nyamote moves it. */
   function picks(i) {
-    const out = [], a = i.adult, k = a.kink ?? {}, r = a.sps.reacts ?? {}, b = a.bodies[status?.avatar_id] ?? {};
+    const out = [], a = i.adult, k = a.kink ?? {}, r = a.sps.reacts ?? {}, b = a.bodies[avId()] ?? {};
     const add = (page, name, param, on, moves, part) => { if (on && param?.trim()) out.push({ page, name, param: plain(param), moves, part }); };
     add('counters', 'Headpats', i.counters.headpat.param, i.counters.headpat.enabled);
     add('counters', 'Boops', i.counters.boop.param, i.counters.boop.enabled);

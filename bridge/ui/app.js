@@ -227,18 +227,21 @@ function render() {
     : suspended ? 'Your account is suspended.' : 'Press Start sharing to let viewers in.';
 
   // avatar
-  $('s-avatar').textContent = s.avatar_name || (s.avatar_id ? 'Unnamed avatar' : 'No avatar');
-  $('s-avatar-id').textContent = s.avatar_id || (vrcFound ? 'Waiting for VRChat' : 'VRChat is not running');
-  $('s-avatar-id').title = s.avatar_id || '';
-  $('copy-id').hidden = !s.avatar_id;
-  $('s-systems').replaceChildren(...(s.systems ?? []).map((n) => el('span', { class: 'chip' }, n)));
-  $('s-params').textContent = s.avatar_id ? String(s.param_count) : '-';
+  // Without one: the one worn last. Before that was kept, the Body page still knew its name.
+  const av = avatarNow(), lastName = s.integrations?.body?.who?.[0];
+  $('s-avatar').textContent = av?.name || (!s.avatar_id && lastName) || (av ? 'Unnamed avatar' : 'No avatar');
+  $('s-last').hidden = !!s.avatar_id || !(av || lastName);
+  $('s-avatar-id').textContent = av?.id || (vrcFound ? 'Waiting for VRChat' : 'VRChat is not running');
+  $('s-avatar-id').title = av?.id || '';
+  $('copy-id').hidden = !av;
+  $('s-systems').replaceChildren(...(av?.systems ?? []).map((n) => el('span', { class: 'chip' }, n)));
+  $('s-params').textContent = av ? String(av.param_count) : '-';
   const sleepOn = !!integ?.sleep?.enabled && !LINUX;
   $('sleep-row').hidden = !sleepOn;
   $('s-sleep').textContent = !s.integrations?.oyasumi ? 'OyasumiVR not running' : s.integrations.asleep ? 'Asleep' : 'Awake';
   $('s-sleep').className = s.integrations?.asleep ? 'warn' : '';
-  const blocked = s.blocked ?? [];
-  $('s-blocked').textContent = s.avatar_id ? `${blocked.length}, see Help` : '-';
+  const blocked = av?.blocked ?? [];
+  $('s-blocked').textContent = av ? `${blocked.length}, see Help` : '-';
   renderSafety(s.safety ?? []);
   $('lock-row').hidden = !s.panel_lock;
   $('safe').checked = s.safe_mode;
@@ -416,9 +419,9 @@ $('dismiss').addEventListener('click', () => invoke('dismiss_notices'));
 $('stream-mode').addEventListener('change', (e) => saveInteg((n) => { n.stream = e.target.value; }));
 $('refetch').addEventListener('click', () => invoke('refetch'));
 $('copy-id').addEventListener('click', async () => {
-  if (!status?.avatar_id) return;
+  if (!avId()) return;
   try {
-    await navigator.clipboard.writeText(status.avatar_id);
+    await navigator.clipboard.writeText(avId());
     $('copy-id').textContent = 'Copied';
     setTimeout(() => { $('copy-id').textContent = 'Copy'; }, 1500);
   } catch { /* the id stays selectable */ }
@@ -433,16 +436,17 @@ $('side-update').addEventListener('click', () => showTab('settings'));
 $('licenses').addEventListener('click', () => {
   const close = () => { scrim.remove(); document.removeEventListener('keydown', onKey, true); };
   const onKey = (e) => { if (e.key === 'Escape') close(); };
+  const text = el('pre', { tabindex: '0', 'aria-label': 'Licences' }, 'Loading');
+  invoke('licenses').then((t) => { text.textContent = t; }, (err) => { text.textContent = String(err); });
   const scrim = el('div', { class: 'ask-scrim', onclick: (e) => { if (e.target === scrim) close(); } },
     el('div', { class: 'card ask licenses', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Open-source licences' },
       el('h2', {}, 'Open-source licences'),
-      el('iframe', { src: 'licenses.txt', title: 'Licences' }),
+      text,
       el('div', { class: 'acts' }, el('button', { onclick: close }, 'Close'))));
   document.addEventListener('keydown', onKey, true);
   document.body.append(scrim);
 });
 $('open-source').addEventListener('click', () => invoke('open_source').catch((err) => ask(String(err), { title: 'Could not open the source', cancel: false })));
-$('quit').addEventListener('click', () => invoke('quit'));
 if (LINUX) $('autostart-label').textContent = 'Start on sign-in';
 $('autostart').addEventListener('change', async (e) => {
   try { e.target.checked = await invoke('set_autostart', { on: e.target.checked }); }
@@ -635,13 +639,13 @@ function pulsoidRows(hr) {
 }
 
 // --- parameter picker -------------------------------------------------------
-// The worn avatar's parameters, asked from the bridge (never the server) when Integrations opens,
+// The parameters of the avatar worn now or last, asked from the bridge (never the server) when Integrations opens,
 // when the avatar changes while it is open, and when the picker opens.
 
 const PICK_SHOWN = 200;
 let avatarParams = []; // { name, kind, writable, sensor }
 let paramsKey = '';
-const avatarKey = () => JSON.stringify([status?.avatar_id ?? null, status?.param_count ?? 0]);
+const avatarKey = () => JSON.stringify([avId(), avatarNow()?.param_count ?? 0]);
 
 async function loadParams() {
   paramsKey = avatarKey();
@@ -680,15 +684,15 @@ async function pickParam({ title, value = '', auto = '', fits = () => true, sens
         auto && !q && row(auto, 'Automatic', '', !value),
         ...found.slice(0, PICK_SHOWN).map((p) => row(p.name, `${sensor && p.sensor === sensor ? 'Suggested · ' : ''}${p.kind}`, p.name, p.name === value)),
         found.length > PICK_SHOWN && el('p', { class: 'hint' }, `${found.length - PICK_SHOWN} more. Search to find them.`),
-        typed && !known && row(`Use "${typed}"`, status?.avatar_id ? 'Not on this avatar' : '', typed, false),
-        !found.length && !typed && el('p', { class: 'hint' }, status?.avatar_id ? 'No parameters on this avatar fit.' : 'Put on an avatar to see its parameters, or type a name.'),
+        typed && !known && row(`Use "${typed}"`, avId() ? 'Not on this avatar' : '', typed, false),
+        !found.length && !typed && el('p', { class: 'hint' }, avId() ? 'No parameters on this avatar fit.' : 'Put on an avatar to see its parameters, or type a name.'),
         !found.length && typed && known && el('p', { class: 'hint' }, 'That parameter can\'t be used here.'),
       ].filter(Boolean));
     };
     const scrim = el('div', { class: 'ask-scrim', onclick: (e) => { if (e.target === scrim) done(null); } },
       el('div', { class: 'card ask pick', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
         el('h2', {}, title),
-        status?.avatar_id && el('p', {}, `Parameters on ${status.avatar_name || 'the avatar you wear'}`),
+        avId() && el('p', {}, `Parameters on ${avatarNow().name || (status.avatar_id ? 'the avatar you wear' : 'the avatar you wore last')}`),
         search, list,
         el('div', { class: 'acts' }, el('button', { onclick: () => done(null) }, 'Cancel'))));
     scrim.addEventListener('cancel', () => done(null));
@@ -744,7 +748,7 @@ function pickButton(value, empty, opts, set) {
 
 /** Why a chosen parameter does nothing right now, or ''. */
 function paramNote(name) {
-  return name && status?.avatar_id && avatarParams.length && !avatarParams.some((p) => p.name === name) ? 'Not on the avatar you wear.' : '';
+  return name && avId() && avatarParams.length && !avatarParams.some((p) => p.name === name) ? notOn() : '';
 }
 
 const HR_SHOW = [
@@ -845,6 +849,12 @@ function renderPiShock(ps) {
 const toysOf = (live, prefix) => (live.toys ?? []).filter((t) => t.id.startsWith(prefix));
 const counterLive = (live, kind) => (live.counters ?? []).find((c) => c.kind === kind);
 /** What to say about something that isn't there: with nothing worn, no avatar is missing it. */
+/** The avatar worn now, or else the one worn last: to show, and to set things up. What moves the avatar needs status.avatar_id. */
+const avatarNow = () => (status?.avatar_id
+  ? { id: status.avatar_id, name: status.avatar_name, param_count: status.param_count, systems: status.systems, blocked: status.blocked } : status?.last_avatar ?? null);
+const avId = () => avatarNow()?.id ?? null;
+const notOn = () => (status?.avatar_id ? 'Not on the avatar you wear.' : 'Not on the avatar you wore last.');
+
 const unworn = (text) => (status?.avatar_id ? text : 'Waiting for VRChat');
 
 function counterState(cfg, live, kind) {
@@ -1132,7 +1142,7 @@ const INTEGS = [
     state: (i, live) => {
       if (!i.adult.sps.enabled) return counterState(i.adult.thrust, live, 'thrust');
       const s = live.sps ?? {};
-      if (!s.zones) return ['warn', unworn('No SPS on this avatar')];
+      if (!s.zones || !status?.avatar_id) return ['warn', unworn('No SPS on this avatar')];
       return ['ok', s.session ? `${count(s.session[0], 'thrust', 'thrusts')} this session` : plural(s.zones, 'zone', 'zones')];
     },
     cards: (i, live) => folded('sps', spsCards(i, live)) },
@@ -1291,8 +1301,8 @@ function lockCards(service, i, live) {
 /** What the settings pane is built from besides the settings. */
 function integShape(live) {
   return JSON.stringify([live.body?.who, live.body?.cock, live.vest, live.shockers_found ?? [], (live.toys ?? []).map((t) => t.id), live.locks ?? [], integSel === 'pregnancy' && pregShape(live),
-    integSel === 'speech' && speechShape(live), integSel === 'height' && [live.height?.jackal, live.height?.jackal_speed, live.height?.jackal_fine], ['counters', 'sps'].includes(integSel) && [status?.avatar_id, (live.counters ?? []).map((c) => c.source)], integSel === 'robot' && [live.robot?.robot, live.robot?.light, live.robot?.color, status?.avatar_id], integSel === 'sps' && [live.arousal?.found, live.sps?.effect, live.sps?.throb, live.sps?.erect, live.sps?.condom, status?.avatar_id, live.body?.suggest, live.body?.balls?.[0]],
-    integSel === 'vore' && [live.vore?.me_sensor, live.vore?.found, status?.avatar_id, (live.vore?.ways ?? []).map((w) => [w.slider, w.sensor, w.tell])],
+    integSel === 'speech' && speechShape(live), integSel === 'height' && [live.height?.jackal, live.height?.jackal_speed, live.height?.jackal_fine], ['counters', 'sps'].includes(integSel) && [status?.avatar_id, avId(), (live.counters ?? []).map((c) => c.source)], integSel === 'robot' && [live.robot?.robot, live.robot?.light, live.robot?.color, avId()], integSel === 'sps' && [live.arousal?.found, live.sps?.effect, live.sps?.throb, live.sps?.erect, live.sps?.condom, status?.avatar_id, live.body?.suggest, live.body?.balls?.[0]],
+    integSel === 'vore' && [live.vore?.me_sensor, live.vore?.found, avId(), (live.vore?.ways ?? []).map((w) => [w.slider, w.sensor, w.tell])],
     integSel === 'kink' && kinkCards.shape(live)]);
 }
 
@@ -1415,6 +1425,9 @@ const SPS_SHOW = [
 /** SPS stats is on, and they have a cock on the avatar worn now or last: by their figure on the Body page, or found on it. */
 const spsCock = (i) => !!i?.adult.sps.enabled && !!status?.integrations?.body?.cock;
 
+/** The same for a pussy. */
+const spsPussy = (i) => !!i?.adult.sps.enabled && !!status?.integrations?.body?.pussy;
+
 function spsCards(i, live) {
   const s = i.adult.sps, cock = spsCock(i);
   const counter = counterCard('thrust', 'Thrust counter', 'Your total, on panels with the Thrust counter widget on.', i.adult.thrust, (n) => n.adult.thrust, live);
@@ -1446,26 +1459,26 @@ function spsCards(i, live) {
 function effectCard(i, found) {
   const c = i.adult.sps.effect, set = (f) => (n, v) => { n.adult.sps.effect[f] = v; };
   return card(toggle('Cum effect', 'Starts Thicc Water, or another toggle, when you finish.', c.on, set('on')),
-    c.on && c.param && !found && status?.avatar_id && el('p', { class: 'hint warn foot-note' }, 'Not on the avatar you wear.'),
+    c.on && c.param && !found && avId() && el('p', { class: 'hint warn foot-note' }, notOn()),
     c.on && numberRow(['Lasts', 'How long the effect stays on.'], c.secs, 1, 60, set('secs'), 's'),
     c.on && cumRow(i, 'Cum effect'),
     c.on && toggle('By movement', 'A guess from how you move. It can be wrong.', c.auto, set('auto')),
     c.on && toggle('From my menu', 'Starting it there counts as one time, during a session.', c.count, set('count')),
-    c.on && advanced('effect', status?.avatar_id && !found,
+    c.on && advanced('effect', avId() && !found,
       foundRow('Toggle', c.param, found, { title: 'Toggle of the cum effect', auto: 'Find Thicc Water', fits: (p) => p.kind === 'bool' && p.writable }, set('param'))));
 }
 
 /** A row to pick a parameter, with what was found by itself. */
 function foundRow(name, value, found, opts, set) {
   return el('div', { class: 'row' }, el('span', { class: 'dim' }, name),
-    pickButton(value, found ? `Automatic: ${found}` : status?.avatar_id ? 'Automatic: none found' : 'Automatic', { auto: 'Find it on the avatar', ...opts }, (v) => saveInteg((n) => set(n, v.slice(0, 128)))));
+    pickButton(value, found ? `Automatic: ${found}` : avId() ? 'Automatic: none found' : 'Automatic', { auto: 'Find it on the avatar', ...opts }, (v) => saveInteg((n) => set(n, v.slice(0, 128)))));
 }
 
 /** What the cock does by itself: throb, and fill a condom. */
 function reactCard(i, live) {
   const r = i.adult.sps.reacts ?? {}, set = (f) => (n, v) => { n.adult.sps.reacts = { ...n.adult.sps.reacts, [f]: v }; };
   const moves = (p) => p.kind !== 'int' && p.writable;
-  const gone = (own, found) => own && !found && status?.avatar_id && el('p', { class: 'hint warn foot-note' }, 'Not on the avatar you wear.');
+  const gone = (own, found) => own && !found && avId() && el('p', { class: 'hint warn foot-note' }, notOn());
   return card(toggle('Get hard', 'While someone touches or uses you, or a viewer runs your toy.', !!r.hard, set('hard')),
     r.hard && gone(r.hard_param, live.erect),
     r.hard && el('p', { class: 'hint foot-note' }, i.adult.arousal?.enabled && status?.integrations?.arousal?.found ? 'Z Arousal does this by itself on this avatar.' : 'Soft again after a minute of nothing.'),
@@ -1476,7 +1489,7 @@ function reactCard(i, live) {
     r.condom && gone(r.condom_param, live.condom),
     r.condom && numberRow(['Full after', 'How often you finish in it.'], r.loads ?? 3, 1, 20, set('loads'), 'times'),
     r.condom && el('p', { class: 'hint foot-note' }, 'A bigger load fills it sooner.'),
-    (r.hard || r.throb || r.condom) && advanced('react', status?.avatar_id && ((r.hard && !live.erect) || (r.throb && !live.throb) || (r.condom && !live.condom)),
+    (r.hard || r.throb || r.condom) && advanced('react', avId() && ((r.hard && !live.erect) || (r.throb && !live.throb) || (r.condom && !live.condom)),
       r.hard && foundRow('Erection', r.hard_param ?? '', live.erect, { title: 'Slider or toggle that makes it hard', fits: moves }, set('hard_param')),
       r.throb && foundRow('Throb', r.throb_param ?? '', live.throb, { title: 'What makes it throb', fits: moves }, set('throb_param')),
       r.condom && foundRow('Condom', r.condom_param ?? '', live.condom, { title: 'What fills the condom', fits: moves }, set('condom_param'))));
@@ -1486,7 +1499,7 @@ function robotCards(i, live) {
   const r = i.robot ?? {}, l = live.robot ?? {}, set = (f) => (n, v) => { n.robot = { ...n.robot, [f]: v }; };
   const slider = (p) => p.kind === 'float' && p.writable;
   const main = card(toggle('Robot support', 'Your robot\'s lights follow you. Works best with Torinyan\'s robots.', !!r.enabled, set('enabled')),
-    r.enabled && status?.avatar_id && !l.robot && speciesRow(i, 'Only works on a robot. Is this one? Pick that species.'),
+    r.enabled && avId() && !l.robot && speciesRow(i, 'Only works on a robot. Is this one? Pick that species.'),
     r.enabled && advanced('robot', l.robot && !l.light,
       foundRow('Light', r.light_param ?? '', l.light, { title: 'Slider for the light', fits: slider }, set('light_param')),
       foundRow('Color', r.color_param ?? '', l.color, { title: 'Slider for the color', fits: slider }, set('color_param'))));
@@ -1542,7 +1555,7 @@ const speciesOptions = (unset) => [...(unset ? [['', 'Not picked']] : []), ...Ob
 /** The ones that usually lay eggs when pregnant. */
 const LAYS = ['insectoid', 'reptile', 'dragon', 'avian'];
 
-const NEW_BODY = { species: null, eggs: null, balls: true, balls_param: '', sliders: {}, build: 'auto', hyper: false };
+const NEW_BODY = { species: null, eggs: null, balls: true, balls_param: '', sliders: {}, build: 'auto', hyper: false, pussy: [] };
 
 /** What one avatar is, to edit. What its parts look like only shows for the one worn now. */
 function bodyRows(i, live, cock, id, name, worn) {
@@ -1635,7 +1648,7 @@ function renderStatsLive() {
   const s = status?.integrations?.sps ?? {};
   const [thrusts, secs] = s.session ?? [0, 0];
   $('stats-live-title').textContent = s.active ? 'Active now' : s.session ? 'Session paused' : 'Between sessions';
-  $('stats-live-sub').textContent = s.zones ? `${plural(s.zones, 'zone', 'zones')} on this avatar` : unworn('No SPS on this avatar');
+  $('stats-live-sub').textContent = s.zones ? `${plural(s.zones, 'zone', 'zones')} on ${status.avatar_id ? 'this avatar' : 'the avatar you wore last'}` : unworn('No SPS on this avatar');
   $('stats-thrusts').textContent = num.format(thrusts);
   $('stats-time').textContent = secs >= 3600 ? new Date(secs * 1000).toISOString().slice(11, 19) : `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
   $('stats-pace').textContent = String(s.pace ?? 0);
@@ -1661,7 +1674,14 @@ function drawStats(v) {
   $('stats-came-sums').replaceChildren(...[['Today', v.today], ['Last 7 days', v.week], ['All time', v.total]].map(([t, s]) =>
     el('div', {}, el('span', { class: 'hint' }, t), el('b', {}, s.came ? pregPage.volume(s.ml) : '0 ml'), el('span', { class: 'hint' }, `${count(s.came, 'time', 'times')}${s.eggs ? ` · ${count(s.eggs, 'egg', 'eggs')}` : ''}`))));
 
-  $('stats-taken').hidden = !v.total.creampies;
+  const pussy = spsPussy(integ), p = v.pussy;
+  $('stats-pussy').hidden = !pussy && !p.total.last && !p.total.ms;
+  $('stats-pussy-last').textContent = p.total.last ? `Last used ${when(p.total.last / 1000)}` : 'Not used yet';
+  $('stats-pussy-sums').replaceChildren(...[['Thrusts', num.format(p.total.thrusts), `${num.format(p.today.thrusts)} today`], ['Time', span(p.total.ms), `${span(p.today.ms)} today`],
+    ['Deepest', pct(p.total.deepest), `${pct(p.average)} on average`], ['Creampies', num.format(p.total.creampies), `${num.format(p.today.creampies)} today`]].map(([t, x, more]) =>
+    el('div', {}, el('span', { class: 'hint' }, t), el('b', {}, x), el('span', { class: 'hint' }, more))));
+
+  $('stats-taken').hidden = !pussy && !v.total.creampies;
   $('stats-taken-sums').replaceChildren(...[['Today', v.today], ['Last 7 days', v.week], ['All time', v.total]].map(([t, s]) =>
     el('div', {}, el('span', { class: 'hint' }, t), el('b', {}, s.creampies ? pregPage.volume(s.taken) : '0 ml'), el('span', { class: 'hint' }, count(s.creampies, 'creampie', 'creampies')))));
 
@@ -1723,7 +1743,7 @@ const preg = (cmd) => invoke('pregnancy', { cmd }).catch(showIntegError);
 /** Which buttons fit now: rebuilt only when this changes, so typing is never interrupted. */
 function pregShape(live) {
   const p = live?.pregnancy, v = live?.preg ?? {};
-  return JSON.stringify([!!p?.pregnant, !!p?.paused, !!p?.waiting, !!p?.labor, p?.clutch ?? 0, v.system, v.companion, v.running, v.buttons, v.hiding, v.holes, live?.ogb, live?.streaming, status?.avatar_id, live?.body?.suggest, p?.week10 >= 370]);
+  return JSON.stringify([!!p?.pregnant, !!p?.paused, !!p?.waiting, !!p?.labor, p?.clutch ?? 0, v.system, v.companion, v.running, v.buttons, v.hiding, v.holes, live?.ogb, live?.streaming, avId(), live?.body?.suggest, p?.week10 >= 370]);
 }
 
 function pregnancyCards(i, live) {
@@ -1835,9 +1855,9 @@ function timeRow(title, minutes, set) {
   return el('div', { class: 'row' }, el('span', { class: 'dim' }, title), input);
 }
 
-/** Each socket of the worn avatar: counts or not, until the wearer goes back to the usual rule. */
+/** Each socket of the avatar worn now or last: counts or not, until the wearer goes back to the usual rule. */
 function holeRows(v) {
-  const id = status?.avatar_id, holes = v.holes ?? [];
+  const id = avId(), holes = v.holes ?? [];
   if (!id || !holes.length) return [];
   const rows = holes.map((h) => toggle(h.name, h.picked ? 'Your pick' : '', h.counts, (n, on) => {
     const all = n.adult.pregnancy.plan.holes;
@@ -1860,7 +1880,7 @@ function sireCard(plan, set) {
 
 /** Avatars that share one pregnancy, apart from all the others. */
 function groupsCard(plan) {
-  const id = status?.avatar_id, name = status?.avatar_name || 'Unnamed avatar', groups = plan.groups ?? [];
+  const id = avId(), name = avatarNow()?.name || 'Unnamed avatar', groups = plan.groups ?? [];
   const edit = (f) => saveInteg((n) => f(n.adult.pregnancy.plan.groups, n));
   const mine = groups.findIndex((g) => id in g.avatars);
   const rows = groups.map((g, k) => {
@@ -1870,7 +1890,7 @@ function groupsCard(plan) {
       el('div', { class: 'row' }, title, el('button', { class: 'small danger', onclick: async () => {
         if (await ask('The group\'s pregnancy ends. Its avatars go back to their own or the shared one.', { title: `Delete ${g.name}?`, ok: 'Delete', danger: true })) edit((gs) => { gs.splice(k, 1); });
       } }, 'Delete')),
-      ...Object.entries(g.avatars).map(([a, n]) => el('div', { class: 'row' }, el('span', { class: 'ellipsis' }, n, a === id && el('span', { class: 'hint' }, 'You wear it now')),
+      ...Object.entries(g.avatars).map(([a, n]) => el('div', { class: 'row' }, el('span', { class: 'ellipsis' }, n, a === id && el('span', { class: 'hint' }, status.avatar_id ? 'You wear it now' : 'You wore it last')),
         el('button', { class: 'small', onclick: () => edit((gs) => { delete gs[k].avatars[a]; }) }, 'Take out'))),
       id && mine !== k && el('div', { class: 'row' }, el('span', { class: 'dim ellipsis' }, name), el('button', { class: 'small', onclick: () => edit((gs) => {
         gs.forEach((x) => { delete x.avatars[id]; });
@@ -2521,12 +2541,12 @@ let blockedKey = '';
 
 function renderBlocked(force = false) {
   const list = status?.blocked ?? [];
-  const key = JSON.stringify([status?.avatar_id ?? null, list, [...serverBlocked.values()]]);
+  const key = JSON.stringify([avId(), list, [...serverBlocked.values()]]);
   if (!force && key === blockedKey) return;
   blockedKey = key;
-  $('blocked-n').textContent = status?.avatar_id ? `· ${list.length}` : '';
+  $('blocked-n').textContent = avId() ? `· ${list.length}` : '';
   $('blocked-empty').hidden = list.length > 0;
-  $('blocked-empty').textContent = status?.avatar_id ? 'Nothing on this avatar is blocked.' : 'Put on an avatar to see what is blocked.';
+  $('blocked-empty').textContent = avId() ? 'Nothing on this avatar is blocked.' : 'Put on an avatar to see what is blocked.';
   $('blocked').replaceChildren(...BLOCKED_GROUPS.map(([why, title, hint]) => {
     const names = list.filter((p) => p.why === why).map((p) => p.name);
     if (!names.length) return null;

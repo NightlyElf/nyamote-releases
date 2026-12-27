@@ -430,6 +430,8 @@ pub struct Tracker {
     pub rhythm: bool,
     /// Pairs that did, so holding still afterwards doesn't part them.
     same: BTreeSet<(ZoneId, ZoneId)>,
+    /// Holes of this avatar that are a pussy although their name doesn't say so.
+    pub pussy: BTreeSet<String>,
 }
 
 impl Tracker {
@@ -441,7 +443,7 @@ impl Tracker {
     }
 
     pub fn clear(&mut self) {
-        *self = Self::default();
+        *self = Self { pussy: std::mem::take(&mut self.pussy), ..Self::default() };
     }
 
     /// Whoever is with the wearer next is someone new.
@@ -534,7 +536,7 @@ impl Tracker {
             f.stay = Some((since, now));
             let pace = if f.recent.len() >= PACE_RECORD { pace_of(&f.recent, now) } else { 0 };
             if r.kind == ZoneKind::Socket {
-                both[0] |= vaginal(r.name);
+                both[0] |= vaginal(r.name) || self.pussy.contains(r.name);
                 both[1] |= anal(r.name);
             }
             self.depth = self.depth.max(depth);
@@ -642,7 +644,8 @@ pub struct View {
 }
 
 impl View {
-    pub fn of(book: &Book, now: i64) -> Self {
+    /// `picked`: holes that are a pussy although their name doesn't say so.
+    pub fn of(book: &Book, now: i64, picked: &BTreeSet<String>) -> Self {
         let b = book.with_now();
         let today = day_of(now);
         let date = |d| NaiveDate::from_num_days_from_ce_opt(d).map(|d| d.to_string()).unwrap_or_default();
@@ -656,7 +659,7 @@ impl View {
             zones,
             // The one going on has its own place on the page.
             sessions: book.sessions.iter().rev().map(|s| (s.clone(), s.sum.average())).collect(),
-            pussy: Part::of(&b, now, |z| z.kind == ZoneKind::Socket && vaginal(&z.name)),
+            pussy: Part::of(&b, now, |z| z.kind == ZoneKind::Socket && (vaginal(&z.name) || picked.contains(&z.name))),
             cock: Part::of(&b, now, |z| z.kind == ZoneKind::Plug && is_cock(&z.name)),
             total: b.total,
             records: b.records,
@@ -768,7 +771,7 @@ mod tests {
         r.thrusts(10, "A", false);
         r.rest(IDLE + 1000);
         r.thrusts(6, "A", false);
-        let v = View::of(&r.book, r.now);
+        let v = View::of(&r.book, r.now, &BTreeSet::new());
         assert_eq!((v.today.thrusts, v.week.thrusts, v.total.thrusts, v.total.sessions), (16, 16, 16, 2));
         assert_eq!((v.days.len(), v.sessions.len(), v.zones[0].0.sum.thrusts), (14, 1, 16));
         assert_eq!(r.book.total.thrusts, 10, "looking changes nothing");
@@ -870,7 +873,7 @@ mod tests {
         for i in 0..400 {
             r.at(&[cock(if i % 20 < 10 { 0.9 } else { 0.3 })]);
         }
-        let v = View::of(&r.book, r.now);
+        let v = View::of(&r.book, r.now, &BTreeSet::new());
         let (p, c) = (&v.pussy.total, &v.cock.total);
         assert_eq!((p.thrusts, c.thrusts, v.pussy.today.thrusts, v.cock.today.thrusts), (40, 20, 40, 20));
         assert_eq!((p.pace, c.pace, p.deepest, c.deepest), (120, 60, 0.8, 0.9));
@@ -879,7 +882,7 @@ mod tests {
         assert_eq!((p.last, c.last, p.sessions), (r.now - 400 * 50, r.now, 1));
         // Tomorrow, today is empty and the rest is still there.
         r.rest(IDLE + 1000);
-        let v = View::of(&r.book, r.now + 86_400_000);
+        let v = View::of(&r.book, r.now + 86_400_000, &BTreeSet::new());
         assert_eq!((v.pussy.today.clone(), v.pussy.total.thrusts), (Sum::default(), 40));
         // Out for long starts a new stay, a slip doesn't.
         let mut r = Rig::new();
@@ -899,7 +902,7 @@ mod tests {
         let start = r.book.now.as_ref().unwrap().start;
         assert!(r.book.inside(start, "Pussy", 1, 80.0));
         assert!(r.book.inside(start, "Pussy", 0, -30.0));
-        let v = View::of(&r.book, r.now);
+        let v = View::of(&r.book, r.now, &BTreeSet::new());
         assert_eq!((v.today.creampies, v.week.taken, v.pussy.total.taken, v.pussy.total.fullest), (1, 50.0, 50.0, 50.0));
         // Short, but kept for that; and the answer comes after it closed.
         assert!(r.rest(IDLE + 1000));
@@ -924,7 +927,7 @@ mod tests {
         let day = day_of(T0);
         std::fs::write(&path, format!(r#"{{"total":{{{sum}}},"records":{{"longest_ms":9000,"most_thrusts":12,"fastest":90}},"zones":[{{"kind":"socket","name":"Pussy",{sum}}}],"days":{{"{day}":{{{sum}}}}},"sessions":[{{"start":{T0},"end":{},{sum},"fastest":90,"zones":[{{"kind":"socket","name":"Pussy",{sum}}}]}}]}}"#, T0 + 9000)).unwrap();
         let b = Book::load(&path);
-        let v = View::of(&b, T0 + 10_000);
+        let v = View::of(&b, T0 + 10_000, &BTreeSet::new());
         assert_eq!((v.total.thrusts, v.pussy.today.thrusts, v.pussy.total.last, v.pussy.total.creampies), (12, 12, T0 + 9000, 0));
         b.save(&path).unwrap();
         assert_eq!(Book::load(&path), b);

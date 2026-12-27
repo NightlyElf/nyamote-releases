@@ -36,11 +36,11 @@ flowchart LR
 | 🎛️ **Panels** | Sliders, toggles, buttons and presets, with themes and animated backgrounds |
 | 🎵 **Music and heart rate** | Show your song and your pulse on your panel |
 | 💬 **Chatbox and live captions** | Write lines or what you say in VRChat's chatbox |
-| 📏 **Height** | Grow and shrink by slider or by voice |
+| 📏 **Height** | Grow and shrink by slider or by voice, at once or slowly |
 | 🐾 **Counters and leash** | Headpats, boops, and OSCLeash avatars |
 | 🤖 **Robot support** | Your avatar's lights follow your heart and your viewers |
 | 🦺 **Haptic vests** | bHaptics and OWO |
-| 📡 **Avatar Comms** | Nyamote avatars that stand close can talk to each other |
+| 📡 **Avatar Comms** | Nyamote avatars that stand close can talk to each other, and linked partners get a crystal |
 | 🥽 **Headset** | XSOverlay notifications and OyasumiVR sleep (Windows) |
 
 <details>
@@ -107,9 +107,9 @@ CF:E6:95:5D:30:F9:F9:2F:91:C6:ED:43:A9:C4:80:E3:DA:56:15:01:82:97:6A:E9:A0:F7:07
 - **Avatar:** for each avatar you wear while connected, its id, its name and the names and types of its parameters go to the server, so that you can put them on a panel. Your VRChat user id, which the bridge finds on your PC, does too.
 - **VRChat's log:** the bridge reads it to notice VRChat's Safe Mode, whether you are in a public instance, your own name, and who joins and leaves your instance. The log, the instance and the list of names are never sent anywhere.
 - **Who was there:** when someone finishes inside, or a pregnancy starts, the names of the people in your instance are saved in a file on your PC, so you can pick the other parent. Picking one, or "I don't know", erases them. "Save who was there" is on by default with that integration, and you can turn it off. A parent you confirmed is sent only if you show it on your panels.
-- **Speech:** off until you turn it on. It turns sound into text on your PC only, from your microphone or, if you choose that, VRChat's sound. The sound is never saved or sent. Trigger words use only your microphone, and the words you typed never leave your PC. Live captions write what you say in VRChat's chatbox. The speech recogniser and its language packs are downloaded from github.com and alphacephei.com when you ask for them, and checked against fixed SHA-256 sums.
+- **Speech:** off until you turn it on. It turns sound into text on your PC only, from your microphone or, if you choose that, VRChat's sound. The sound is never saved or sent. Trigger words use only your microphone, and the words you typed never leave your PC. "Teach it" saves how the recogniser spelled what you said, as text on your PC only, and you can delete it. Live captions write what you say in VRChat's chatbox. The speech recogniser and its language packs are downloaded from github.com and alphacephei.com when you ask for them, and checked against fixed SHA-256 sums.
 - **Chatbox:** everyone near you in VRChat can read the lines you turn on.
-- **Avatar Comms:** what your avatar tells avatars close to it goes through VRChat, and people nearby with a matching avatar could read it. Meeting in game sends the short numbers avatars show to the Nyamote server, so that two people can find each other. A toy pattern does the same, and the server then tells the two of you each other's names. Each kind is off until you turn it on.
+- **Avatar Comms:** what your avatar tells avatars close to it goes through VRChat, and people nearby with a matching avatar could read it. Meeting in game sends the short numbers avatars show to the Nyamote server, so that two people can find each other. A toy pattern does the same, and the server then tells the two of you each other's names. While a partner of yours is online too, your avatar shows a random number that changes every 10 minutes, and the bridge sends the numbers it hears to the server, which only uses them to see which partners are close to each other and doesn't store them. With "Tell my name" on, your avatar shows a number made from your VRChat name, so that someone who was with you can tell who it was. That goes from avatar to avatar, never through the server. Each kind is off until you turn it on.
 - **Media Detection:** sends the playing track's title, artist and a small copy of its album art to your panels. It reads Windows' own media controls, or MPRIS on Linux.
 - **Locks:** each lock's name, its time left (if you show it) and your limits go to your panels. Unlocking is a button in the bridge window, sent straight to Chaster. The combination is shown once and never kept or sent anywhere else.
 - **Body page:** the last numbers of each avatar are kept in a file on your PC, `bodies.json`, so you can see them without wearing it. They are never sent.

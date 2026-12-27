@@ -122,7 +122,7 @@ const pregFamily = (() => {
   function joinIn(n) {
     const join = integ?.adult.pregnancy.plan?.join ?? {}, save = (names) => preg({ do: 'names', names });
     if (!join.pat && !join.guess && !join.vote) {
-      return pregBook.section(['Viewers join in', pregBook.button('Set it up', () => { goTo('pregnancy'); showTab('integrations'); })], el('p', { class: 'hint' }, 'Viewers can pat your belly, guess or vote on names. It is off.'));
+      return pregBook.section(['Viewers join in', pregBook.button('Set it up', () => { goTo('pregnancy'); showTab('integrations'); })], el('p', { class: 'hint' }, 'Viewers can pat your belly, guess or vote on names.'));
     }
     const parts = [];
     if (join.vote) {
@@ -158,7 +158,7 @@ const pregFamily = (() => {
     if (!list || Date.now() - checkedAt > 2000) look();
     const v = status?.integrations?.preg ?? {}, bad = list?.filter((c) => c.state === 'bad').length, warn = list?.filter((c) => c.state === 'warn').length;
     const sum = !list ? 'Checking' : bad ? `${count(bad, 'thing doesn\'t', 'things don\'t')} work` : warn ? `It works. ${count(warn, 'thing', 'things')} to look at` : 'Everything works';
-    const test = v.running && pregBook.button(v.trying ? 'Watch your belly' : v.can_try ? 'Test the belly' : 'Try a kick', () => preg({ do: v.can_try ? 'trial' : 'kick' }), 'small primary');
+    const test = v.running && pregBook.button(v.trying ? 'Watch your belly' : v.can_try ? 'Test the belly' : 'Try it', () => preg({ do: v.can_try ? 'trial' : 'kick' }), 'small primary');
     if (test && v.trying) test.disabled = true;
     return [pregBook.section([sum, test], el('ul', { class: 'checks' }, ...(list ?? []).map((c) => el('li', { class: c.state }, el('span', { class: 'state' }, c.id === 'contact' && c.state === 'off' ? 'Not tested' : STATE[c.state]), el('span', {}, el('b', {}, c.title), el('span', { class: 'hint' }, c.text))))),
       v.running && el('p', { class: 'hint' }, v.can_try || v.trying ? 'Grows your belly for 8 seconds. Look in a mirror.' : 'You\'re pregnant, so the test is only a kick.'))];

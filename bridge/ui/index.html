@@ -213,7 +213,7 @@
               <div class="hint">They're live now. Edit them on the dashboard.</div>
               <ul id="rec-skipped" class="hint rec-skipped" hidden></ul>
             </div>
-            <button id="rec-open" class="link">Open in dashboard</button>
+            <button id="rec-open" class="link">Open dashboard</button>
             <button id="rec-again">Record again</button>
           </div>
         </section>
@@ -323,7 +323,7 @@
             <div id="vore-inside"></div>
             <div class="vore-acts">
               <button id="vore-try" class="small" hidden>Struggle</button>
-              <button id="vore-out" class="small" hidden>Let everyone out</button>
+              <button id="vore-out" class="small" title="Everyone inside you gets out." hidden>Let all out</button>
             </div>
           </section>
           <section class="card pad">
@@ -369,10 +369,10 @@
             <span id="preg-away" class="hint" hidden>It goes on. This avatar has no pregnancy system, or VRChat is closed.</span>
           </section>
           <section class="card pad">
-            <label class="row switch"><span>Anime Style<span class="hint">Off: the womb cut open, like in a medical book.</span></span><input type="checkbox" id="preg-anime"><span class="knob"></span></label>
+            <label class="row switch"><span>Anime Style<span class="hint">Instead of a womb cut open, like in a medical book.</span></span><input type="checkbox" id="preg-anime"><span class="knob"></span></label>
             <div class="row"><span>Womb Color<span class="hint">Only in this window. Panels keep the usual pink.</span></span><span class="acts"><button id="preg-color-reset" class="small" hidden>Reset</button><input type="color" id="preg-color" aria-label="Womb Color"></span></div>
-            <label class="row switch"><span>Realistic Amounts<span class="hint">Off: fantasy amounts. Also changes them on the Stats page.</span></span><input type="checkbox" id="preg-real"><span class="knob"></span></label>
-            <div class="ch">Details <button id="preg-settings" class="small">Settings and controls</button></div>
+            <label class="row switch"><span>Realistic Amounts<span class="hint">Instead of fantasy ones. Also changes the Stats page.</span></span><input type="checkbox" id="preg-real"><span class="knob"></span></label>
+            <div class="ch">Details <button id="preg-settings" class="small" title="All pregnancy settings and buttons.">Settings</button></div>
             <div id="preg-facts"></div>
           </section>
         </div>
@@ -484,7 +484,7 @@
             <div class="row"><span class="dim">Account</span><span id="set-user">-</span></div>
             <div class="row"><span class="dim">Device</span><span id="set-device">-</span></div>
             <div class="row"><span class="dim">Server</span><span id="set-server" class="ellipsis">-</span></div>
-            <div class="row"><span></span><button id="unpair" class="danger">Unpair this PC</button></div>
+            <div class="row"><span></span><button id="unpair" class="danger" title="This PC stops being linked to your account.">Unpair</button></div>
           </div>
           <div class="card rows">
             <div class="card-h">VRChat</div>
@@ -524,7 +524,7 @@
               <select id="icon-look" aria-label="Menu icons"><option value="soft">Filled</option><option value="line">Outline</option></select></div>
           </div>
         </div>
-        <div class="row foot"><span class="dim">Version <span id="version" class="mono">-</span><span id="version-update" class="warn" hidden> · update available</span> · <button id="open-source" class="link">View the source</button> · <button id="licenses" class="link">Open-source licences</button></span><button id="quit" class="link dim-link">Quit Nyamote</button></div>
+        <div class="row foot"><span class="dim">Version <span id="version" class="mono">-</span><span id="version-update" class="warn" hidden> · update available</span> · <button id="open-source" class="link">Source code</button> · <button id="licenses" class="link">Open-source licences</button></span><button id="quit" class="link dim-link">Quit Nyamote</button></div>
       </section>
     </main>
   </div>

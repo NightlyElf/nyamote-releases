@@ -50,9 +50,9 @@ const vorePage = (() => {
     return card(toggle(NAME[kind], `They end up in your ${WHERE[kind]}.`, w.on, set('on')),
       w.on && status?.avatar_id && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Size slider'),
         el('span', { class: 'num' }, el('span', { class: `ellipsis${found ? ' mono' : ' warn'}`, title: found ?? '' }, found ?? 'None found'), btn(found ? 'Change' : 'Pick one', () => showTab('body')))),
-      w.on && numberRow('Biggest', w.max, 10, 100, set('max'), '%'),
-      w.on && !own.system && (w.sensor || own.sensor) && toggle('Let out when it goes off', 'For a toggle that stays on while someone is inside.', w.follow, set('follow')),
-      w.on && kind === 'cock' && toggle('Eats from SPS', 'Whoever is all the way on your plug for 3 seconds.', w.sps, set('sps')),
+      w.on && numberRow(['Biggest', 'How far your size slider goes.'], w.max, 10, 100, set('max'), '%'),
+      w.on && !own.system && (w.sensor || own.sensor) && toggle('Auto let out', 'When the sensor or toggle goes off again.', w.follow, set('follow')),
+      w.on && kind === 'cock' && toggle('SPS eats', 'Whoever is all the way on your plug for 3 seconds.', w.sps, set('sps')),
       w.on && kind === 'cock' && el('p', { class: 'hint foot-note' }, `Digest someone and you cum 3x as much, 3 times.${integ.adult.sps.enabled && integ.adult.sps.cock ? '' : ' Needs "I have a cock" in SPS stats.'}`),
       note && el('p', { class: 'hint warn foot-note' }, note),
       w.on && advanced(`vore-${kind}`, false,
@@ -70,20 +70,20 @@ const vorePage = (() => {
     if (!v.enabled) return [main];
     return [main, ...KINDS.map((k) => wayCard(v, k, l)),
       card(el('div', { class: 'row head' }, 'How it goes'),
-        numberRow('Going down takes', v.swallow_s, 3, 600, set('swallow_s'), 's'),
-        numberRow('Biggest at', v.full_at, 1, 20, set('full_at'), 'people'),
+        numberRow(['Swallowing takes', 'Until they are all the way in.'], v.swallow_s, 3, 600, set('swallow_s'), 's'),
+        numberRow(['Biggest at', 'How many inside make you that big.'], v.full_at, 1, 20, set('full_at'), 'people'),
         toggle('They struggle', 'Now and then, by themselves.', v.struggle, set('struggle')),
-        toggle('Digestion', 'Off: they stay until you let them out.', v.digest, set('digest')),
-        v.digest && numberRow('Starts after', v.hold_min, 0, 1440, set('hold_min'), 'min'),
-        v.digest && numberRow('Takes', v.digest_min, 1, 1440, set('digest_min'), 'min')),
+        toggle('Digestion', 'Whoever is inside gets digested after a while.', v.digest, set('digest')),
+        v.digest && numberRow(['Starts after', 'How long they are safe first.'], v.hold_min, 0, 1440, set('hold_min'), 'min'),
+        v.digest && numberRow(['Takes', 'Until nothing is left of them.'], v.digest_min, 1, 1440, set('digest_min'), 'min')),
       card(el('div', { class: 'row head' }, 'What viewers can do'),
-        toggle('Make them struggle', '', v.viewers_struggle, set('viewers_struggle')),
-        toggle('Ask to be eaten', 'You answer each time.', v.viewers_ask, set('viewers_ask')),
-        v.viewers_ask && (l.vore?.opens || v.open_seat) && toggle('Open a seat for them', 'Your vore system goes on when you say yes, and off again after.', v.open_seat, set('open_seat')),
+        toggle('Struggles', 'They make whoever is inside struggle.', v.viewers_struggle, set('viewers_struggle')),
+        toggle('Requests', 'They ask to be eaten, and you answer each time.', v.viewers_ask, set('viewers_ask')),
+        v.viewers_ask && (l.vore?.opens || v.open_seat) && toggle('Open seat', 'Your vore system goes on when you say yes, and off again after.', v.open_seat, set('open_seat')),
         el('p', { class: 'hint foot-note' }, 'Only on panels with the Vore widget on. They never see names.')),
-      card(toggle('I can get eaten', 'Notices it from PreyThing, or another sensor.', v.eaten.on, eset('on')),
-        v.eaten.on && toggle('Show it on panels', 'Never who.', v.eaten.show, eset('show')),
-        v.eaten.on && (l.vore?.shows || v.eaten.prey_thing) && toggle('Show digestion on PreyThing', 'When Avatar Comms tells how far you are.', v.eaten.prey_thing, eset('prey_thing')),
+      card(toggle('Get eaten', 'Notices it from PreyThing, or another sensor.', v.eaten.on, eset('on')),
+        v.eaten.on && toggle('Show on panels', 'Never who.', v.eaten.show, eset('show')),
+        v.eaten.on && (l.vore?.shows || v.eaten.prey_thing) && toggle('Move PreyThing', 'Shows your digestion, when Avatar Comms tells how far you are.', v.eaten.prey_thing, eset('prey_thing')),
         v.eaten.on && advanced('eaten', status?.avatar_id && !l.vore?.me_sensor,
           foundRow('Sensor', v.eaten.sensor, l.vore?.me_sensor, { title: 'Sensor that feels you got eaten', fits: (p) => p.kind !== 'int' }, eset('sensor')))),
       chatboxLink('How many are inside, and for how long.')];
@@ -94,7 +94,7 @@ const vorePage = (() => {
     return card(toggle('Vore', 'Shows while someone is inside.', v.chatbox, (n, x) => { n.adult.vore.chatbox = x; }),
       v.chatbox && textRow('Text', v.chat_text, (n, x) => { n.adult.vore.chat_text = x || LINE; }, { maxlength: '144', 'aria-label': 'Vore text' }),
       v.chatbox && el('p', { class: 'hint foot-note' }, 'Use {inside}, {time}, {stage} or {total}.'),
-      v.chatbox && v.eaten.on && textRow('When you\'re inside', v.eaten.chat_text, (n, x) => { n.adult.vore.eaten.chat_text = x || EATEN_LINE; }, { maxlength: '144', 'aria-label': 'Eaten text' }),
+      v.chatbox && v.eaten.on && textRow(['Inside someone', 'Written while you are eaten.'], v.eaten.chat_text, (n, x) => { n.adult.vore.eaten.chat_text = x || EATEN_LINE; }, { maxlength: '144', 'aria-label': 'Eaten text' }),
       v.chatbox && v.eaten.on && el('p', { class: 'hint foot-note' }, 'Use {time} or {stage}.'),
       v.chatbox && !v.enabled && openRow('vore', false, 'Vore'));
   }
@@ -138,7 +138,7 @@ const vorePage = (() => {
     if (!me) {
       const by = el('input', { type: 'text', maxlength: '32', spellcheck: 'false', placeholder: 'Who, if you like', 'aria-label': 'Who ate you' });
       const at = whereSelect(null);
-      return [by, el('div', { class: 'vore-acts' }, at, btn('Someone ate me', () => send({ do: 'in', name: by.value.trim(), kind: at.value || null }), 'primary'))];
+      return [by, el('div', { class: 'vore-acts' }, at, tip(btn('Got eaten', () => send({ do: 'in', name: by.value.trim(), kind: at.value || null }), 'primary'), 'Someone ate you, and Nyamote didn\'t notice.'))];
     }
     const hide = pregBook.streaming();
     const name = hide ? el('b', {}, me.name ? 'Name hidden' : 'Someone')
@@ -146,7 +146,7 @@ const vorePage = (() => {
     if (!hide) name.value = me.name;
     return [el('div', { class: 'prey' }, el('div', { class: 'top' }, name, el('span', { class: 'hint' })),
       me.digest > 0 && el('div', { class: 'meter', role: 'progressbar', 'aria-label': 'Progress', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(me.digest) }, el('span', { style: `width: ${me.digest}%` })),
-      el('div', { class: 'acts' }, whereSelect(me.kind, (e) => send({ do: 'where', kind: e.target.value || null })), status?.integrations?.nearby?.held && btn('Struggle', () => send({ do: 'squirm' })), btn('I got out', () => send({ do: 'left' }), 'primary'), btn('I was digested', () => send({ do: 'melted' })), btn('Never happened', () => send({ do: 'not_in' }))))];
+      el('div', { class: 'acts' }, whereSelect(me.kind, (e) => send({ do: 'where', kind: e.target.value || null })), status?.integrations?.nearby?.held && btn('Struggle', () => send({ do: 'squirm' })), tip(btn('Got out', () => send({ do: 'left' }), 'primary'), 'They let you go.'), tip(btn('Got digested', () => send({ do: 'melted' })), 'Nothing is left of you.'), btn('Never happened', () => send({ do: 'not_in' }))))];
   }
 
   /** Redrawn when someone comes, goes or gets further; the rest only changes its text, so a click always lands. */

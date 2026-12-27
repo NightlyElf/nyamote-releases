@@ -76,7 +76,7 @@ impl Engine {
         } else if plan.run {
             add("runs", Ok, "Run by", "Nyamote runs it.");
         } else {
-            add("runs", Bad, "Run by", "Nothing runs it. Turn on \"Run it from Nyamote\" in the settings.");
+            add("runs", Bad, "Run by", "Nothing runs it. Turn on \"Use Nyamote\" in the settings.");
         }
 
         let has = |n: &str| self.avatar_has(n);

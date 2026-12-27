@@ -1650,6 +1650,15 @@ mod tests {
             assert_eq!(moves(&stop(&mut r)), [0.0]);
         }
         assert!(moves(&r.act(tug(Way::Back), true)).is_empty(), "not sharing");
+        r.e.set_sharing(true, StopReason::Wearer);
+        for name in ["Nyamote/PanelLock", "Nyamote/Safety/2"] {
+            r.run(2);
+            assert_eq!(moves(&r.act(tug(Way::Back), true)), [-0.6]);
+            assert_eq!(moves(&r.e.on_param(name, Value::Bool(true))), [0.0], "{name}");
+            r.run(2);
+            assert!(moves(&r.act(tug(Way::Back), true)).is_empty(), "{name}");
+            r.e.on_param(name, Value::Bool(false));
+        }
     }
 
     #[test]

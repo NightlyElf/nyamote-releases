@@ -523,6 +523,18 @@ const integCall = (cmd, args) => inTurn(async () => {
   renderInteg();
 });
 
+/** Says what a button does when you point at it. */
+function tip(button, text) {
+  button.title = text;
+  return button;
+}
+
+/** A row's name. `[name, hint]` puts a short line under it, for names that need one. */
+function rowName(title) {
+  const [name, hint] = [title].flat();
+  return [name, el('span', { class: 'dim' }, name, hint ? el('span', { class: 'hint' }, hint) : '')];
+}
+
 function toggle(title, hint, on, set) {
   const input = el('input', { type: 'checkbox', onchange: (e) => saveInteg((i) => set(i, e.target.checked)) });
   input.checked = on;
@@ -531,14 +543,16 @@ function toggle(title, hint, on, set) {
 }
 
 function textRow(title, value, set, attrs = {}) {
-  const input = el('input', { type: 'text', spellcheck: 'false', 'aria-label': title, ...attrs,
+  const [name, label] = rowName(title);
+  const input = el('input', { type: 'text', spellcheck: 'false', 'aria-label': name, ...attrs,
     onchange: (e) => saveInteg((i) => set(i, e.target.value.trim())) });
   input.value = value ?? '';
-  return el('div', { class: 'row' }, el('span', { class: 'dim' }, title), input);
+  return el('div', { class: 'row' }, label, input);
 }
 
 function numberRow(title, value, min, max, set, unit = '') {
-  const input = el('input', { type: 'number', min: String(min), max: String(max), 'aria-label': title,
+  const [name, label] = rowName(title);
+  const input = el('input', { type: 'number', min: String(min), max: String(max), 'aria-label': name,
     onchange: (e) => {
       const n = Math.round(Number(e.target.value));
       // Emptied: it stays what it was, instead of the smallest.
@@ -546,19 +560,21 @@ function numberRow(title, value, min, max, set, unit = '') {
       saveInteg((i) => set(i, Math.min(max, Math.max(min, n))));
     } });
   input.value = String(value);
-  return el('div', { class: 'row' }, el('span', { class: 'dim' }, title),
+  return el('div', { class: 'row' }, label,
     el('span', { class: 'num' }, input, unit ? el('span', { class: 'dim' }, unit) : ''));
 }
 
 function selectRow(title, value, options, set) {
-  const select = el('select', { 'aria-label': title, onchange: (e) => saveInteg((i) => set(i, e.target.value)) },
+  const [name, label] = rowName(title);
+  const select = el('select', { 'aria-label': name, onchange: (e) => saveInteg((i) => set(i, e.target.value)) },
     ...options.map(([v, label]) => el('option', { value: v }, label)));
   select.value = value;
-  return el('div', { class: 'row' }, el('span', { class: 'dim' }, title), select);
+  return el('div', { class: 'row' }, label, select);
 }
 
 function liveRow(title, id) {
-  return el('div', { class: 'row' }, el('span', { class: 'dim' }, title), el('span', { id, class: 'ellipsis' }, '-'));
+  const [, label] = rowName(title);
+  return el('div', { class: 'row' }, label, el('span', { id, class: 'ellipsis' }, '-'));
 }
 
 function card(...rows) {
@@ -585,7 +601,7 @@ function pulsoidRows(hr) {
         hr.pulsoid_token != null && el('button', { class: 'small danger', onclick: () => integCall('set_pulsoid_token', { token: '' }) }, 'Forget'))),
     el('div', { class: 'row' },
       el('span', { class: 'hint' }, 'Make one at pulsoid.net/ui/keys with the data:heart_rate:read scope. Needs Pulsoid BRO or its trial. Stays on this PC.'),
-      el('button', { class: 'small', onclick: () => invoke('open_pulsoid_keys').catch(showIntegError) }, 'Get a token')),
+      el('button', { class: 'small', onclick: () => invoke('open_pulsoid_keys').catch(showIntegError) }, 'Get token')),
   ];
 }
 
@@ -754,10 +770,10 @@ function hrParamRows(list) {
 function shockerCard(title, hint, c, set, range, extra) {
   return el('div', { class: 'card rows sub' },
     toggle(title, hint, c.exposed, set('exposed')),
-    c.exposed && toggle('Allow shock', 'Off: vibrate and beep only.', c.shock_enabled, set('shock_enabled')),
+    c.exposed && toggle('Allow shock', 'Not only vibrate and beep.', c.shock_enabled, set('shock_enabled')),
     c.exposed && numberRow('Max strength', c.max_intensity, 1, 100, set('max_intensity'), '%'),
     c.exposed && numberRow('Max length', c.max_duration_ms, range[0], range[1], set('max_duration_ms'), 'ms'),
-    c.exposed && numberRow('Cooldown', c.cooldown_ms ?? 1000, 0, 60000, set('cooldown_ms'), 'ms'),
+    c.exposed && numberRow(['Cooldown', 'Shortest wait between two.'], c.cooldown_ms ?? 1000, 0, 60000, set('cooldown_ms'), 'ms'),
     extra);
 }
 
@@ -858,14 +874,14 @@ function vestCards(i, live) {
     return el('label', { class: 'row switch' }, el('span', {}, title, el('span', { class: 'hint' }, hint)), input, el('span', { class: 'knob' }));
   };
   return [main, card(el('div', { class: 'row head' }, 'Also feel'),
-    owo ? pulses('Kicks and contractions', `In your belly.${needs(i.adult.pregnancy.enabled, 'Pregnancy')}`, 'owo_kicks', 'Let kicks set off your vest?')
-      : toggle('Kicks and contractions', `In your belly.${needs(i.adult.pregnancy.enabled, 'Pregnancy')}`, v.kicks, set('kicks')),
+    owo ? pulses('Kicks', `Contractions too, in your belly.${needs(i.adult.pregnancy.enabled, 'Pregnancy')}`, 'owo_kicks', 'Let kicks set off your vest?')
+      : toggle('Kicks', `Contractions too, in your belly.${needs(i.adult.pregnancy.enabled, 'Pregnancy')}`, v.kicks, set('kicks')),
     toggle('My heartbeat', `On your chest.${needs(i.heart_rate.enabled, 'Heart Rate')}`, v.heart, set('heart')),
-    owo && pulses('Touches from other avatars', 'Pick which ones after you turn it on.', 'owo_others', 'Let other avatars set off your vest?'),
+    owo && pulses('Avatar touches', 'Pick which ones after you turn it on.', 'owo_others', 'Let other avatars set off your vest?'),
     others && toggle('Headpats and boops', `On your shoulders and chest.${needs(i.counters.headpat.enabled || i.counters.boop.enabled, 'a headpat or boop counter')}`, v.touches, set('touches')),
     others && toggle('SPS depth', `Low in your belly.${needs(i.adult.sps.enabled || i.adult.thrust.enabled, 'SPS stats')}`, v.deep, set('deep')),
     others && toggle('Vore struggles', `In your belly.${needs(i.adult.vore.enabled, 'Vore')}`, i.adult.vore.vest, (n, x) => { n.adult.vore.vest = x; }),
-    others && toggle('Hugs from avatars nearby', `All around you.${needs(i.nearby.enabled, 'Avatar Comms')}`, i.nearby.hug, (n, x) => { n.nearby.hug = x; }),
+    others && toggle('Hugs', `From avatars nearby, all around you.${needs(i.nearby.enabled, 'Avatar Comms')}`, i.nearby.hug, (n, x) => { n.nearby.hug = x; }),
     owo ? pulses('Kinks', `Pumps, treats and being locked up.${needs(i.adult.kink?.enabled, 'Kinks')}`, 'owo_kinks', 'Let viewers set off your vest with Kinks?')
       : toggle('Kinks', `Pumps, treats and being locked up.${needs(i.adult.kink?.enabled, 'Kinks')}`, v.kinks, set('kinks')),
     v.kind === 'bhaptics' && el('p', { class: 'hint foot-note' }, 'Touches in VRChat come from bHaptics Player itself.'))];
@@ -877,9 +893,9 @@ const INTEGS = [
     state: (i, live) => !i.music.enabled ? ['off', 'Off'] : ['ok', live.track ? [live.track.title, live.track.artist].filter(Boolean).join(' - ') : 'Nothing playing'],
     cards: (i) => [card(
       toggle('Media Detection', LINUX ? 'Shows the song you play on your panels.' : 'Shows the song you play on your panels', i.music.enabled, (n, v) => { n.music.enabled = v; }),
-      i.music.enabled && toggle('Include Spotify', '',
+      i.music.enabled && toggle('Include Spotify', 'What you play in the Spotify app.',
         i.music.allow_spotify ?? true, (n, v) => { n.music.allow_spotify = v; }),
-      i.music.enabled && toggle('Include Browsers', '',
+      i.music.enabled && toggle('Include Browsers', 'What you play on a website.',
         i.music.allow_browsers, (n, v) => { n.music.allow_browsers = v; }),
       i.music.enabled && liveRow('Playing', 'live-track'))] },
   { id: 'heart_rate', name: 'Heart Rate', group: 'avatar',
@@ -906,7 +922,7 @@ const INTEGS = [
       card(
         toggle('XSOverlay', 'Shows notifications in XSOverlay. Warnings always show.', i.xsoverlay.enabled, (n, v) => { n.xsoverlay.enabled = v; }),
         i.xsoverlay.enabled && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'See if it works'),
-          el('button', { class: 'small', onclick: () => invoke('test_overlay').catch(showIntegError) }, 'Send a test'))),
+          el('button', { class: 'small', onclick: () => invoke('test_overlay').catch(showIntegError) }, 'Test'))),
       i.xsoverlay.enabled && card(
         ...XS_TOPICS.filter((t) => t.when(i)).map((t) => toggle(t.name, t.hint, i.xsoverlay.topics?.[t.id] ?? !t.quiet,
           (n, v) => { n.xsoverlay.topics = { ...n.xsoverlay.topics, [t.id]: v }; })),
@@ -917,13 +933,13 @@ const INTEGS = [
     state: (i, live) => !i.sleep.enabled ? ['off', 'Off'] : !live.oyasumi ? ['warn', 'OyasumiVR not running'] : ['ok', live.asleep ? 'Asleep' : 'Awake'],
     cards: (i) => [card(
       toggle('Oyasumi Sleep', 'Follows OyasumiVR\'s sleep mode on its own', i.sleep.enabled, (n, v) => { n.sleep.enabled = v; }),
-      i.sleep.enabled && toggle('Show on my panel', 'Viewers see your Awake or Asleep status', i.sleep.show_on_panel, (n, v) => { n.sleep.show_on_panel = v; }),
+      i.sleep.enabled && toggle('Show on panels', 'Viewers see your Awake or Asleep status', i.sleep.show_on_panel, (n, v) => { n.sleep.show_on_panel = v; }),
       i.sleep.enabled && selectRow('When asleep', i.sleep.on_sleep,
         [['stop', 'Stop sharing'], ['look', 'Use a preset'], ['nothing', 'Do nothing']], (n, v) => { n.sleep.on_sleep = v; }),
       i.sleep.enabled && i.sleep.on_sleep === 'look' && selectRow('Preset', String(i.sleep.look ?? ''),
         [['', 'Pick a preset'], ...(status?.looks ?? []).map((l) => [String(l.id), `${l.name} (${l.panel})`])],
         (n, v) => { n.sleep.look = v ? Number(v) : null; }),
-      i.sleep.enabled && i.sleep.on_sleep === 'stop' && toggle('Share again on wake', '', i.sleep.resume_on_wake, (n, v) => { n.sleep.resume_on_wake = v; }),
+      i.sleep.enabled && i.sleep.on_sleep === 'stop' && toggle('Resume on wake', 'You share again when you wake up.', i.sleep.resume_on_wake, (n, v) => { n.sleep.resume_on_wake = v; }),
       i.sleep.enabled && liveRow('Oyasumi\'s Status', 'live-asleep'))] },
   { id: 'leash', name: 'OSCLeash', group: 'avatar',
     on: (i) => i.leash.enabled,
@@ -932,8 +948,8 @@ const INTEGS = [
       toggle('OSCLeash', 'No OSCLeash app needed. If it runs, it walks you instead :3',
         i.leash.enabled, (n, v) => { n.leash.enabled = v; }),
       i.leash.enabled && numberRow('Top speed', i.leash.strength, 1, 100, (n, v) => { n.leash.strength = v; }, '%'),
-      i.leash.enabled && numberRow('Slack', i.leash.deadzone, 0, 90, (n, v) => { n.leash.deadzone = v; }, '%'),
-      i.leash.enabled && numberRow('Run past', i.leash.run ?? 70, 1, 100, (n, v) => { n.leash.run = v; }, '%'),
+      i.leash.enabled && numberRow(['Slack', 'How far the leash stretches before you walk.'], i.leash.deadzone, 0, 90, (n, v) => { n.leash.deadzone = v; }, '%'),
+      i.leash.enabled && numberRow(['Run past', 'You run when it stretches further.'], i.leash.run ?? 70, 1, 100, (n, v) => { n.leash.run = v; }, '%'),
       i.leash.enabled && liveRow('Status', 'live-leash'))] },
   { id: 'height', name: 'Height', group: 'avatar',
     on: (i) => i.height.enabled,
@@ -995,7 +1011,7 @@ const INTEGS = [
       if (!n.enabled) return [main];
       return [main,
         card(toggle('Vore', 'You both know who got eaten, let out or digested.', n.vore, set('vore')),
-          n.vore && toggle('They may digest me', 'Off: you just get out at the end.', n.digest, set('digest')),
+          n.vore && toggle('Digest me', 'You get digested at the end, instead of let out.', n.digest, set('digest')),
           n.vore && !(i.adult.vore.enabled && i.adult.vore.eaten.on) && openRow('vore', false, 'Vore')),
         card(toggle('Finishing inside', 'The amount goes to their pregnancy, and theirs to yours.', n.finish, set('finish'))),
         card(toggle('Tell my name', 'Anyone close with a matching avatar could read it.', n.name, set('name')),
@@ -1066,8 +1082,8 @@ const INTEGS = [
         toggle('DG-LAB Coyote', 'Coyote 3.0 or 2.0. Never above your max. 0 hides a channel.',
           a.coyote.enabled, (n, v) => { n.adult.coyote.enabled = v; }),
         ...(a.coyote.enabled ? [0, 1].flatMap((c) => [
-          textRow(`Channel ${'AB'[c]} name`, a.coyote.labels[c], (n, v) => { n.adult.coyote.labels[c] = v.slice(0, 32) || 'AB'[c]; }),
-          numberRow(`Channel ${'AB'[c]} max`, a.coyote.max[c], 0, 200, (n, v) => { n.adult.coyote.max[c] = v; }, '/ 200'),
+          textRow([`Name ${'AB'[c]}`, `What viewers see for channel ${'AB'[c]}.`], a.coyote.labels[c], (n, v) => { n.adult.coyote.labels[c] = v.slice(0, 32) || 'AB'[c]; }),
+          numberRow([`Max ${'AB'[c]}`, `Channel ${'AB'[c]} never goes above it.`], a.coyote.max[c], 0, 200, (n, v) => { n.adult.coyote.max[c] = v; }, '/ 200'),
         ]) : []),
         a.coyote.enabled && liveRow('Status', 'live-coyote'))];
     } },
@@ -1077,7 +1093,7 @@ const INTEGS = [
     cards: (i) => [card(
       toggle('VRC Shock Button', 'Requires the VRC Shock Button asset and osc',
         i.adult.shock_button.enabled, (n, v) => { n.adult.shock_button.enabled = v; }),
-      i.adult.shock_button.enabled && numberRow('Gap between presses', i.adult.shock_button.cooldown_s, 3, 600, (n, v) => { n.adult.shock_button.cooldown_s = v; }, 's'),
+      i.adult.shock_button.enabled && numberRow(['Cooldown', 'Wait between two presses.'], i.adult.shock_button.cooldown_s, 3, 600, (n, v) => { n.adult.shock_button.cooldown_s = v; }, 's'),
       i.adult.shock_button.enabled && liveRow('Status', 'live-shock-button'))] },
   { id: 'sps', name: 'SPS stats', adult: true, group: 'avatar',
     on: (i) => i.adult.sps.enabled || i.adult.thrust.enabled,
@@ -1229,12 +1245,12 @@ function lockCards(service, i, live) {
   if (!s.enabled) return cards;
   const r = s.rules;
   cards.push(card(el('div', { class: 'row head' }, 'What viewers can do'),
-    textRow('Name on panels', r.name, rule('name'), { placeholder: name, maxlength: '40' }),
-    toggle('Show the time left', 'A timer hidden from you stays hidden.', r.show_time, rule('show_time')),
+    textRow(['Shown as', 'Its name on your panels.'], r.name, rule('name'), { placeholder: name, maxlength: '40' }),
+    toggle('Show time left', 'A timer hidden from you stays hidden.', r.show_time, rule('show_time')),
     numberRow('Most per press', r.max_min, 0, 1440, rule('max_min'), 'min'),
-    numberRow('Most per 24 hours, all viewers', r.day_min, 0, 10080, rule('day_min'), 'min'),
-    numberRow('Gap between presses', r.cooldown_s, 10, 3600, rule('cooldown_s'), 's'),
-    chaster && toggle('Viewers can take time off', 'Works only if your lock\'s permissions let you.', r.allow_remove, rule('allow_remove')),
+    numberRow(['Most per 24 hours', 'All viewers together.'], r.day_min, 0, 10080, rule('day_min'), 'min'),
+    numberRow(['Cooldown', 'Wait between two presses.'], r.cooldown_s, 10, 3600, rule('cooldown_s'), 's'),
+    chaster && toggle('Take time off', 'Viewers can too, if your lock\'s permissions let you.', r.allow_remove, rule('allow_remove')),
     el('p', { class: 'hint foot-note' }, 'Start low: added time may be impossible to undo. Safety mode does not open your lock. Always keep a spare key or cutting tool.')));
   return cards;
 }
@@ -1372,20 +1388,20 @@ function spsCards(i, live) {
   const counter = counterCard('thrust', 'Thrust counter', 'Your total, on panels with the Thrust counter widget on.', i.adult.thrust, (n) => n.adult.thrust, live);
   const cards = [card(
     toggle('SPS stats', 'Sessions, thrusts, depth and pace. Kept on this PC.', s.enabled, (n, v) => { n.adult.sps.enabled = v; }),
-    s.enabled && numberRow('Session ends after', s.idle_min, 1, 60, (n, v) => { n.adult.sps.idle_min = v; }, 'min'),
+    s.enabled && numberRow(['Ends after', 'A session, once nothing touches you.'], s.idle_min, 1, 60, (n, v) => { n.adult.sps.idle_min = v; }, 'min'),
     s.enabled && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Your numbers'), el('button', { class: 'small', onclick: () => showTab('stats') }, 'Open Stats')))];
   if (!s.enabled) return i.adult.thrust.enabled ? [...cards, counter] : cards;
   cards.push(card(el('div', { class: 'row head' }, 'What viewers see'),
     ...SPS_SHOW.map(([k, title, hint]) => toggle(title, hint, s.show[k], (n, v) => { n.adult.sps.show[k] = v; })),
     el('p', { class: 'hint foot-note' }, 'Only on panels with the SPS stats widget on.')), counter);
   cards.push(card(toggle('Count partners', 'Only a number, on your Stats page.', s.partners, (n, v) => { n.adult.sps.partners = v; }),
-    s.partners && numberRow('Counts after', s.partner_s, 5, 600, (n, v) => { n.adult.sps.partner_s = v; }, 's'),
-    s.partners && status?.experiment && toggle('Rhythm check (experimental)', 'Holes that move together count as one partner.', s.rhythm, (n, v) => { n.adult.sps.rhythm = v; }),
-    s.partners && el('p', { class: 'hint foot-note' }, 'Each hole or plug in use counts as one, so it can be off.')));
+    s.partners && numberRow(['Counts after', 'How long someone has to be in contact.'], s.partner_s, 5, 600, (n, v) => { n.adult.sps.partner_s = v; }, 's'),
+    s.partners && status?.experiment && toggle('Rhythm check', 'Experimental: holes that move together count as one partner.', s.rhythm, (n, v) => { n.adult.sps.rhythm = v; }),
+    s.partners && el('p', { class: 'hint foot-note' }, 'Each hole or plug in use counts as one. It can be wrong.')));
   cards.push(card(toggle('I have a cock', 'Counts how often you finish, and how much.', s.cock, (n, v) => { n.adult.sps.cock = v; }),
-    s.cock && toggle('Realistic amounts', 'Off: fantasy amounts. Changes past numbers too.', i.adult.real_amounts, (n, v) => { n.adult.real_amounts = v; }),
+    s.cock && toggle('Realistic amounts', 'Instead of fantasy ones. Changes past numbers too.', i.adult.real_amounts, (n, v) => { n.adult.real_amounts = v; }),
     s.cock && toggle('Less each time', 'You fill up again while you rest.', s.recover, (n, v) => { n.adult.sps.recover = v; }),
-    s.cock && s.recover && numberRow('Empty to full takes', s.recover_min, 5, 600, (n, v) => { n.adult.sps.recover_min = v; }, 'min'),
+    s.cock && s.recover && numberRow(['Refill takes', 'From empty to full.'], s.recover_min, 5, 600, (n, v) => { n.adult.sps.recover_min = v; }, 'min'),
     s.cock && el('p', { class: 'hint foot-note' }, `${i.adult.real_amounts ? 4 : 125} ml each time at 1.6 m, more when taller. It's a guess.`)));
   if (s.cock) cards.push(effectCard(i, status?.integrations?.sps?.effect), reactCard(i, status?.integrations?.sps ?? {}));
   if (s.cock) cards.push(card(speciesRow(i, 'Changes how much you cum.')));
@@ -1399,10 +1415,10 @@ function effectCard(i, found) {
   const sp = i.adult.pregnancy.speech ?? {}, talks = status?.experiment && i.speech.enabled && sp.enabled && sp.mic && sp.plug && sp.counts;
   return card(toggle('Cum effect', 'Starts Thicc Water, or another toggle, when you finish.', c.on, set('on')),
     c.on && c.param && !found && status?.avatar_id && el('p', { class: 'hint warn foot-note' }, 'Not on the avatar you wear.'),
-    c.on && numberRow('Stays on for', c.secs, 1, 60, set('secs'), 's'),
-    c.on && status?.experiment && toggle('When I say it', talks ? 'Only your microphone.' : 'Needs "My voice counts" in the speech test.', c.voice, set('voice')),
-    c.on && toggle('When Nyamote notices it', 'A guess from how you move, so it can be off.', c.auto, set('auto')),
-    c.on && toggle('Starting it from my menu counts', 'As one time, during a session.', c.count, set('count')),
+    c.on && numberRow(['Lasts', 'How long the effect stays on.'], c.secs, 1, 60, set('secs'), 's'),
+    c.on && status?.experiment && toggle('By voice', talks ? 'Only your microphone.' : 'Needs "My voice counts" in the speech test.', c.voice, set('voice')),
+    c.on && toggle('By movement', 'A guess from how you move. It can be wrong.', c.auto, set('auto')),
+    c.on && toggle('From my menu', 'Starting it there counts as one time, during a session.', c.count, set('count')),
     c.on && advanced('effect', status?.avatar_id && !found,
       foundRow('Toggle', c.param, found, { title: 'Toggle of the cum effect', auto: 'Find Thicc Water', fits: (p) => p.kind === 'bool' && p.writable }, set('param'))));
 }
@@ -1418,15 +1434,15 @@ function reactCard(i, live) {
   const r = i.adult.sps.reacts ?? {}, set = (f) => (n, v) => { n.adult.sps.reacts = { ...n.adult.sps.reacts, [f]: v }; };
   const moves = (p) => p.kind !== 'int' && p.writable;
   const gone = (own, found) => own && !found && status?.avatar_id && el('p', { class: 'hint warn foot-note' }, 'Not on the avatar you wear.');
-  return card(toggle('Get hard by myself', 'While someone touches or uses you, or a viewer runs your toy.', !!r.hard, set('hard')),
+  return card(toggle('Get hard', 'While someone touches or uses you, or a viewer runs your toy.', !!r.hard, set('hard')),
     r.hard && gone(r.hard_param, live.erect),
     r.hard && el('p', { class: 'hint foot-note' }, 'Soft again after a minute of nothing. Z Arousal does this by itself.'),
-    toggle('Throb when I get close', 'A guess from how long and fast someone rides you.', !!r.throb, set('throb')),
+    toggle('Throb', 'When you get close: a guess from how long and fast someone rides you.', !!r.throb, set('throb')),
     r.throb && gone(r.throb_param, live.throb),
     r.throb && el('p', { class: 'hint foot-note' }, 'Turn it off in your avatar\'s menu first.'),
-    toggle('Fill my condom', 'By how much you cum, while your avatar wears one.', !!r.condom, set('condom')),
+    toggle('Condom fills', 'By how much you cum, while your avatar wears one.', !!r.condom, set('condom')),
     r.condom && gone(r.condom_param, live.condom),
-    r.condom && numberRow('Full after', r.loads ?? 3, 1, 20, set('loads'), 'times'),
+    r.condom && numberRow(['Full after', 'How often you finish in it.'], r.loads ?? 3, 1, 20, set('loads'), 'times'),
     r.condom && el('p', { class: 'hint foot-note' }, 'A bigger load fills it sooner.'),
     (r.hard || r.throb || r.condom) && advanced('react', status?.avatar_id && ((r.hard && !live.erect) || (r.throb && !live.throb) || (r.condom && !live.condom)),
       r.hard && foundRow('Erection', r.hard_param ?? '', live.erect, { title: 'Slider or toggle that makes it hard', fits: moves }, set('hard_param')),
@@ -1463,15 +1479,15 @@ const arousalText = (a) => (!a?.found ? 'Not on this avatar' : `${a.pct}% arouse
 function arousalCards(i) {
   const z = i.adult.arousal ?? {}, a = i.adult, set = (f) => (n, v) => { n.adult.arousal = { ...n.adult.arousal, [f]: v }; };
   const main = card(toggle('Z Arousal', 'Works with the Z Arousal Framework on your avatar.', !!z.enabled, set('enabled')), z.enabled && liveRow('Now', 'live-arousal'),
-    z.enabled && el('p', { class: 'hint foot-note' }, '"Throb when I get close" and Robot support follow it too.'));
+    z.enabled && el('p', { class: 'hint foot-note' }, '"Throb" in SPS stats and Robot support follow it too.'));
   if (!z.enabled) return [main];
   const needs = (on, what) => (on ? '' : ` Needs ${what}.`), cock = a.sps.enabled && a.sps.cock;
   return [main,
-    card(toggle('A climax counts', `As you finishing, during a session.${needs(cock, '"I have a cock" in SPS stats')}`, z.count, set('count')),
-      toggle('Climax when I finish', `When Nyamote notices or hears it.${needs(cock, '"I have a cock" in SPS stats')}`, z.finish, set('finish')),
-      toggle('Calm down after', 'Back to zero, a few seconds later.', z.calm, set('calm'))),
-    card(toggle('SPS arouses me', `Every hole and plug, not only the ones with its sensors.${needs(a.sps.enabled || a.thrust.enabled, 'SPS stats')}`, z.depth, set('depth')),
-      toggle('Toys arouse me', `While viewers use your toy, up to 90%.${needs(a.toys.enabled || a.lovense.enabled, 'a toy')}`, z.toys, set('toys')),
+    card(toggle('Count climaxes', `As you finishing, during a session.${needs(cock, '"I have a cock" in SPS stats')}`, z.count, set('count')),
+      toggle('Climax too', `When you finish and Nyamote notices or hears it.${needs(cock, '"I have a cock" in SPS stats')}`, z.finish, set('finish')),
+      toggle('Calm down', 'Back to zero, a few seconds after.', z.calm, set('calm'))),
+    card(toggle('From SPS', `Every hole and plug, not only the ones with its sensors.${needs(a.sps.enabled || a.thrust.enabled, 'SPS stats')}`, z.depth, set('depth')),
+      toggle('From toys', `While viewers use your toy, up to 90%.${needs(a.toys.enabled || a.lovense.enabled, 'a toy')}`, z.toys, set('toys')),
       el('p', { class: 'hint foot-note' }, 'Its lock in your avatar\'s menu always wins.'))];
 }
 
@@ -1507,7 +1523,7 @@ function bodyRows(i, live, cock, id, name, worn) {
       el('span', {}, found.length > 1 ? SPECIES[k][0] : `Looks like ${SPECIES[k][0].toLowerCase()}`, el('span', { class: 'hint' }, `From "${from}"`)),
       el('button', { class: 'small', onclick: () => saveInteg((n) => edit((x) => { x.species = k; })(n)) }, 'Use it'))),
     cock && b?.species && toggle('Eggs too', 'You leave 4 to 12 eggs each time, with the cum.', b.eggs ?? !!SPECIES[b.species][1], edit((x, v) => { x.eggs = v; })),
-    cock && toggle('Balls size changes how much', 'Follows your avatar\'s slider, up to three times as much.', b?.balls ?? true, edit((x, v) => { x.balls = v; })),
+    cock && toggle('Balls size', 'Changes how much. Follows your avatar\'s slider, up to three times as much.', b?.balls ?? true, edit((x, v) => { x.balls = v; })),
   ];
 }
 
@@ -1669,15 +1685,15 @@ function pregnancyCards(i, live) {
     c.enabled && liveRow('Status', 'live-pregnancy'),
     c.enabled && liveRow('Run by', 'live-preg-by'),
     c.enabled && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Pictures and numbers'), el('button', { class: 'small', onclick: () => showTab('preg') }, 'Open Pregnancy')),
-    c.enabled && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Does everything work?'), el('button', { class: 'small', onclick: () => { showTab('preg'); pregBook.open('check'); } }, 'Check the setup')),
-    c.enabled && toggle('Run it from Nyamote', 'No other app needed. If Pregnancy OSC runs, it takes over.', plan.run, set('run')))];
+    c.enabled && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Does everything work?'), el('button', { class: 'small', onclick: () => { showTab('preg'); pregBook.open('check'); } }, 'Check setup')),
+    c.enabled && toggle('Use Nyamote', 'No other app needed. If Pregnancy OSC runs, it takes over.', plan.run, set('run')))];
   if (!c.enabled) return cards;
 
   const now = [];
   if (v.companion) {
     if (v.buttons) {
-      if (!p.pregnant) now.push(btn('Start', { do: 'start', week: 0 }));
-      else now.push(btn('Pause or resume', { do: 'pause' }), p.week10 >= 370 && btn('Start labor', { do: 'labor' }), btn('Stop', { do: 'stop' }, true, ['Stop the pregnancy?', 'It ends as if it never happened.']));
+      if (!p.pregnant) now.push(tip(btn('Start', { do: 'start', week: 0 }), 'Get pregnant now, from week 0.'));
+      else now.push(tip(btn('Pause / resume', { do: 'pause' }), 'Time stands still while paused.'), p.week10 >= 370 && btn('Start labor', { do: 'labor' }), btn('Stop', { do: 'stop' }, true, ['Stop the pregnancy?', 'It ends as if it never happened.']));
     } else now.push(el('span', { class: 'dim' }, 'Add App Controls to your avatar to control it from here.'));
   } else if (v.running) {
     if (p.pregnant) {
@@ -1686,8 +1702,8 @@ function pregnancyCards(i, live) {
         btn(p.eggs ? 'Lay the eggs' : 'Give birth', { do: 'birth' }, false, [p.eggs ? 'Lay the eggs now?' : 'Give birth now?', 'This ends the pregnancy.']),
         btn('Stop', { do: 'stop' }, true, ['Stop the pregnancy?', 'It ends as if it never happened.']));
     } else if (p.waiting) {
-      now.push(btn('Find out now', { do: 'find_out' }), btn('We used protection', { do: 'protected' }));
-    } else now.push(btn('Start a pregnancy', { do: 'start', week: 0 }));
+      now.push(btn('Find out now', { do: 'find_out' }), tip(btn('Used protection', { do: 'protected' }), 'This try doesn\'t count.'));
+    } else now.push(tip(btn('Start', { do: 'start', week: 0 }), 'Get pregnant now, from week 0.'));
     if (p.clutch) now.push(btn('Hatch now', { do: 'hatch' }));
   }
   if (now.length || v.hiding) {
@@ -1709,47 +1725,47 @@ function pregnancyCards(i, live) {
   cards.push(card(el('div', { class: 'row head' }, 'Pregnancy'),
     selectRow('Length', String(plan.length_min), [...LENGTHS.map(([m, t]) => [String(m), t]), ...(known ? [] : [[String(plan.length_min), `${plan.length_min} minutes`]])],
       (n, m) => { set('length_min', true)(n, m); if (p.pregnant && v.running) preg({ do: 'length', minutes: Number(m) }); }),
-    selectRow('Usual number', String(plan.litter), [['1', 'Mostly one'], ...[2, 3, 4, 5, 6, 7, 8].map((k) => [String(k), `About ${k}`])], set('litter', true)),
-    toggle('One per avatar', 'Off: every avatar shares one pregnancy.', plan.per_avatar, set('per_avatar')),
-    toggle('Bigger with more babies', 'Also when overdue. Needs Bigger Belly on the avatar.', plan.grow_extra, set('grow_extra')),
+    selectRow(['Usual number', 'Babies in one pregnancy.'], String(plan.litter), [['1', 'Mostly one'], ...[2, 3, 4, 5, 6, 7, 8].map((k) => [String(k), `About ${k}`])], set('litter', true)),
+    toggle('One per avatar', 'Each avatar has its own pregnancy.', plan.per_avatar, set('per_avatar')),
+    toggle('Extra size', 'With more babies, and when overdue. Needs Bigger Belly on the avatar.', plan.grow_extra, set('grow_extra')),
     toggle('Eggs', !plan.eggs && LAYS.includes(live.body?.species) ? `Eggs are laid, then hatch. ${SPECIES[live.body.species][0]}s usually lay them.` : 'Eggs are laid, then hatch.', plan.eggs, set('eggs')),
-    plan.eggs && selectRow('Eggs hatch after', String(plan.hatch_h), [['1', '1 hour'], ['24', '1 day'], ['72', '3 days'], ['168', '1 week']], set('hatch_h', true))));
+    plan.eggs && selectRow(['Hatch after', 'How long the eggs lie there.'], String(plan.hatch_h), [['1', '1 hour'], ['24', '1 day'], ['72', '3 days'], ['168', '1 week']], set('hatch_h', true))));
   cards.push(groupsCard(plan));
   cards.push(card(el('div', { class: 'row head' }, 'Getting pregnant'),
-    toggle('From SPS sockets', 'Someone finishing inside counts as a try.', plan.sps, set('sps')),
-    plan.sps && liveRow('Sockets that count', 'live-preg-sockets'),
-    plan.sps && selectRow('When they finish inside', plan.came, [['auto', 'Count it automatically'], ['ask', 'Ask me'], plan.came === 'param' && ['param', 'Only my parameter']].filter(Boolean), set('came')),
-    plan.sps && plan.came !== 'param' && selectRow('How Nyamote can tell', plan.guess, [['ending', 'How it ends'], ['hold', 'Deep for a while']], set('guess')),
+    toggle('From SPS', 'Someone finishing inside counts as a try.', plan.sps, set('sps')),
+    plan.sps && liveRow(['Sockets', 'They can get you pregnant.'], 'live-preg-sockets'),
+    plan.sps && selectRow(['They finish', 'When someone is done inside.'], plan.came, [['auto', 'Count it automatically'], ['ask', 'Ask me'], plan.came === 'param' && ['param', 'My parameter']].filter(Boolean), set('came')),
+    plan.sps && plan.came !== 'param' && selectRow(['Noticed by', 'How Nyamote can tell.'], plan.guess, [['ending', 'How it ends'], ['hold', 'Deep for a while']], set('guess')),
     plan.sps && plan.came !== 'param' && el('p', { class: 'hint foot-note' }, plan.guess === 'hold' ? 'Counts once per session.' : 'Looks for thrusts, then deep and still, then out.'),
-    plan.sps && plan.came !== 'param' && numberRow('How deep', plan.depth, 5, 100, set('depth'), '%'),
-    plan.sps && plan.came !== 'param' && plan.guess === 'hold' && numberRow('For how long', plan.hold_s, 1, 600, set('hold_s'), 's'),
-    plan.sps && selectRow('Chance', plan.chance, [['cycle', 'From my cycle (2–60%)'], ['hours', 'Hours I pick'], ['always', 'Always'], ['never', 'Never']], set('chance')),
+    plan.sps && plan.came !== 'param' && numberRow(['How deep', 'How far in they have to be.'], plan.depth, 5, 100, set('depth'), '%'),
+    plan.sps && plan.came !== 'param' && plan.guess === 'hold' && numberRow(['How long', 'How long they have to stay that deep.'], plan.hold_s, 1, 600, set('hold_s'), 's'),
+    plan.sps && selectRow(['Chance', 'Of getting pregnant, each time.'], plan.chance, [['cycle', 'From my cycle (2–60%)'], ['hours', 'Hours I pick'], ['always', 'Always'], ['never', 'Never']], set('chance')),
     plan.sps && plan.chance === 'hours' && timeRow('Fertile from', plan.fertile_from, set('fertile_from', true)),
     plan.sps && plan.chance === 'hours' && timeRow('Until', plan.fertile_to, set('fertile_to', true)),
     plan.sps && plan.chance === 'hours' && el('p', { class: 'hint foot-note' }, '60% in these hours, 2% outside them.'),
-    plan.sps && selectRow('Find out after', String(plan.wait_min), [['0', '5% of the length'], ['10', '10 minutes'], ['60', '1 hour'], ['1440', '1 day']], set('wait_min', true)),
+    plan.sps && selectRow(['Result after', 'When you find out if you are.'], String(plan.wait_min), [['0', '5% of the length'], ['10', '10 minutes'], ['60', '1 hour'], ['1440', '1 day']], set('wait_min', true)),
     (plan.sps || plan.sire) && peopleRow(plan, set),
     plan.sps && advanced('preg', v.holes?.length && !v.holes.some((h) => h.counts),
-      toggle('Any socket counts', 'Off: only sockets named like a vagina.', plan.any_socket, set('any_socket')),
+      toggle('Any socket', 'Not only sockets named like a vagina.', plan.any_socket, set('any_socket')),
       ...holeRows(v),
       el('div', { class: 'row' }, el('span', { class: 'grow' }, el('b', {}, 'My parameter'),
         el('span', { class: 'hint' }, paramNote(plan.came_param) || 'A toggle on your avatar that counts right away.')),
         pickButton(plan.came_param, 'None', { title: 'They came inside', auto: 'None' }, (x) => saveInteg((n) => set('came_param')(n, x.slice(0, 128))))),
-      (plan.came_param || plan.came === 'param') && toggle('Only my parameter', 'Nyamote stops guessing.', plan.came === 'param', (n, on) => set('came')(n, on ? 'param' : 'ask')))));
+      (plan.came_param || plan.came === 'param') && toggle('Only this', 'Nyamote stops guessing.', plan.came === 'param', (n, on) => set('came')(n, on ? 'param' : 'ask')))));
   const join = plan.join ?? {}, joins = (key) => (n, on) => { n.adult.pregnancy.plan.join = { ...n.adult.pregnancy.plan.join, [key]: on }; };
   cards.push(card(el('div', { class: 'row head' }, 'Viewers join in'),
-    toggle('Pat the belly', 'The baby kicks back. Never moves a shocker or toy.', join.pat, joins('pat')),
-    toggle('Guess how many and the day', 'You hear who was right at the birth.', join.guess, joins('guess')),
-    toggle('Vote on names', 'They pick from names you wrote.', join.vote, joins('vote')),
+    toggle('Belly pats', 'The baby kicks back. Never moves a shocker or toy.', join.pat, joins('pat')),
+    toggle('Guesses', 'How many, and which day. You hear who was right at the birth.', join.guess, joins('guess')),
+    toggle('Name votes', 'They pick from names you wrote.', join.vote, joins('vote')),
     el('p', { class: 'hint foot-note' }, 'On panels with the Womb card.')));
   cards.push(card(el('div', { class: 'row head' }, 'Labor'),
     selectRow('Starts', plan.labor, [['surprise', 'Surprise, week 37–42'], ['due', 'On the due date'], ['manual', 'When I say']], set('labor')),
     numberRow('Takes', plan.labor_min, 1, 1440, set('labor_min'), 'min')));
   cards.push(card(el('div', { class: 'row head' }, 'Comfort and privacy'),
-    toggle('Hide belly in public', 'In public instances the belly is hidden and labor waits.', plan.hide_public, set('hide_public')),
-    toggle('Switches follow me', 'Keeps Hide Belly and Fetal Sounds the same everywhere.', plan.follow, set('follow')),
-    toggle('Show the other parent on panels', 'Everyone who can open the panel sees the name you picked.', plan.show_partner, set('show_partner'))));
-  cards.push(...feelCards(i, live, plan, set, v.running && btn('Try a kick', { do: 'kick' })));
+    toggle('Hide in public', 'In public instances the belly is hidden and labor waits.', plan.hide_public, set('hide_public')),
+    toggle('Keep switches', 'Keeps Hide Belly and Fetal Sounds the same everywhere.', plan.follow, set('follow')),
+    toggle('Show other parent', 'Everyone who can open the panel sees the name you picked.', plan.show_partner, set('show_partner'))));
+  cards.push(...feelCards(i, live, plan, set, v.running && tip(btn('Try it', { do: 'kick' }), 'One kick, to feel how strong it is.')));
   cards.push(chatboxLink('Kicks, labor, birth and the week.'));
   return cards;
 }
@@ -1775,7 +1791,7 @@ function holeRows(v) {
     all[id] = { ...all[id], [h.name]: on };
   }));
   if (holes.some((h) => h.picked)) rows.push(el('div', { class: 'row' }, el('span', { class: 'hint' }, 'Your picks are for this avatar.'),
-    el('button', { class: 'small', onclick: () => saveInteg((n) => { delete n.adult.pregnancy.plan.holes[id]; }) }, 'Back to the usual')));
+    el('button', { class: 'small', onclick: () => saveInteg((n) => { delete n.adult.pregnancy.plan.holes[id]; }), title: 'Nyamote decides again if it counts.' }, 'Reset')));
   return rows;
 }
 
@@ -1784,10 +1800,10 @@ const peopleRow = (plan, set) => toggle('Save who was there', 'Saves who was in 
 function sireCard(plan, set) {
   return card(el('div', { class: 'row head' }, 'Getting others pregnant'),
     toggle('I can get others pregnant', 'When your plug finishes in someone. Only you see it.', plan.sire, set('sire')),
-    plan.sire && numberRow('Chance', plan.sire_chance, 1, 100, set('sire_chance'), '%'),
-    plan.sire && !plan.run && selectRow('When you finish inside', plan.came === 'param' ? 'auto' : plan.came, [['auto', 'Count it automatically'], ['ask', 'Ask me']], set('came')),
+    plan.sire && numberRow(['Chance', 'Each time you finish inside.'], plan.sire_chance, 1, 100, set('sire_chance'), '%'),
+    plan.sire && !plan.run && selectRow(['You finish', 'When you are done inside.'], plan.came === 'param' ? 'auto' : plan.came, [['auto', 'Count it automatically'], ['ask', 'Ask me']], set('came')),
     plan.sire && !plan.run && peopleRow(plan, set),
-    plan.sire && plan.run && plan.came === 'param' && el('p', { class: 'hint foot-note' }, 'With "Only my parameter" on, use the button on the Pregnancy page.'));
+    plan.sire && plan.run && plan.came === 'param' && el('p', { class: 'hint foot-note' }, 'With "Only this" on for your parameter, use the button on the Pregnancy page.'));
 }
 
 /** Avatars that share one pregnancy, apart from all the others. */
@@ -1871,9 +1887,9 @@ function feelCards(i, live, plan, set, tryIt) {
   };
   return [
     card(el('div', { class: 'row head' }, 'Feel it', tryIt),
-      numberRow('On my toys', plan.feel, 0, 100, set('feel'), '%'),
-      !LINUX && numberRow('In my SteamVR controllers', plan.feel_vr, 0, 100, set('feel_vr'), '%'),
-      numberRow('Through OscGoesBrrr', plan.feel_ogb, 0, 100, set('feel_ogb'), '%'),
+      numberRow(['Toys', 'How strong they buzz with kicks and labor.'], plan.feel, 0, 100, set('feel'), '%'),
+      !LINUX && numberRow(['VR controllers', 'The same, in your hands.'], plan.feel_vr, 0, 100, set('feel_vr'), '%'),
+      numberRow(['OscGoesBrrr', 'The same, for toys it runs.'], plan.feel_ogb, 0, 100, set('feel_ogb'), '%'),
       plan.feel_ogb > 0 && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'OscGoesBrrr'), el('span', {}, live.ogb ? 'Found' : 'Not running')),
       el('p', { class: 'hint foot-note' }, `0 is off. Toys never go above their max.${plan.feel_ogb > 0 ? ' In OscGoesBrrr, add a VRC Avatar Parameter link named Nyamote/Belly.' : ''}`)),
     card(el('div', { class: 'row head' }, 'Shockers'),
@@ -1883,7 +1899,7 @@ function feelCards(i, live, plan, set, tryIt) {
       list.length > 0 && flip('Birth', 'Once, at full strength.', 'birth'),
       ...(list.length > 0 && any(s) ? [
         el('div', { class: 'row' }, el('span', { class: 'dim' }, 'What it does'), how),
-        numberRow('Strength of a big kick', s.strength, 1, 100, sset('strength', true), '%'),
+        numberRow(['Kick strength', 'For the biggest kicks.'], s.strength, 1, 100, sset('strength', true), '%'),
         numberRow('Length', s.ms, 300, 15000, sset('ms', true), 'ms'),
         el('div', { class: 'row head' }, 'With these'), ...list.flatMap(pick)] : []),
       list.length > 0 && el('p', { class: 'hint foot-note' }, 'Can shock even with Allow shock off. Safety mode, a safety trigger or the panel lock stops it. Stopping sharing does not.'))];
@@ -1900,7 +1916,7 @@ const QUIET = {
   no_avatar: 'Waiting for your avatar.',
   no_zones: 'This avatar has no plug or socket that counts.',
   other_socket: 'Someone is in a socket that doesn\'t count.',
-  plug_off: 'You are in someone. Turn on "Also when I\'m in someone" to listen then.',
+  plug_off: 'You are in someone. Turn on "While inside someone" to listen then.',
 };
 /** What came of a phrase. */
 const HEARD = { counted: 'Counted', already: 'Already counted', would: 'Would count', no: 'Wouldn\'t count' };
@@ -1945,7 +1961,7 @@ function chatboxCards(i) {
   const set = (f) => (n, v) => { n.adult.pregnancy.plan[f] = v; };
   const cards = [card(
     toggle('Chatbox', 'Shows lines over your head. Everyone near you can read them.', on, (n, v) => { n.chatbox.enabled = v; }),
-    on && el('p', { class: 'hint foot-note' }, 'One line at a time. Off in Safety mode.'))];
+    on && el('p', { class: 'hint foot-note' }, 'One line at a time, and none in Safety mode.'))];
   if (!on) return cards;
   const c = i.chatbox;
   cards.push(card(captionSwitch(i),
@@ -1962,13 +1978,13 @@ function chatboxCards(i) {
   cards.push(vorePage.chatCard(i));
   const lines = plan.chat_events || plan.chat_week;
   cards.push(card(el('div', { class: 'row head' }, 'Pregnancy'),
-    toggle('Tell what happens', 'Kicks, labor, birth and the answer.', plan.chat_events, set('chat_events')),
-    toggle('Tell the week', 'Now and then, for a few seconds.', plan.chat_week, set('chat_week')),
-    plan.chat_week && numberRow('Every', plan.chat_every, 1, 240, set('chat_every'), 'min'),
+    toggle('Events', 'Kicks, labor, birth and the answer.', plan.chat_events, set('chat_events')),
+    toggle('Week', 'Written now and then, for a few seconds.', plan.chat_week, set('chat_week')),
+    plan.chat_week && numberRow(['Every', 'How often it is written.'], plan.chat_every, 1, 240, set('chat_every'), 'min'),
     plan.chat_week && textRow('Text', plan.chat_text, (n, v) => { n.adult.pregnancy.plan.chat_text = v || WEEK_LINE; }, { maxlength: '144', 'aria-label': 'Week text' }),
     plan.chat_week && el('p', { class: 'hint foot-note' }, 'Use {week}, {babies} or {left}.'),
     lines && el('p', { class: 'hint foot-note' }, 'Nothing is written while your belly is hidden.'),
-    lines && !(preg.enabled && plan.run) && openRow('pregnancy', false, 'Pregnancy', 'It needs "Run it from Nyamote" on in Pregnancy.')));
+    lines && !(preg.enabled && plan.run) && openRow('pregnancy', false, 'Pregnancy', 'It needs "Use Nyamote" on in Pregnancy.')));
   return cards;
 }
 
@@ -1990,7 +2006,7 @@ function patternCard(i) {
   const n = i.nearby, set = (f) => (s, v) => { s.nearby[f] = v; };
   return card(toggle('Toy patterns (NSFW)', 'Play yours on their toys from your menu, and feel theirs.', n.patterns, set('patterns')),
     n.patterns && el('div', { id: 'pattern-now', class: 'rows' }),
-    n.patterns && numberRow('Theirs stop after', n.pattern_min, 1, 30, set('pattern_min'), 'min'),
+    n.patterns && numberRow(['Stop after', 'When others play a pattern on your toys.'], n.pattern_min, 1, 30, set('pattern_min'), 'min'),
     n.patterns && el('p', { class: 'hint foot-note' }, 'Draw yours on the website. Only friends you allow there reach your toys, while you share.'));
 }
 
@@ -2100,7 +2116,7 @@ function voiceCards(i, live) {
     i.chatbox.captions && openRow('chatbox', i.chatbox.enabled, 'Chatbox'),
     openRow('kink', !!(i.adult.kink?.enabled && i.adult.kink.words.on), 'Kinks', 'Trigger words are in Kinks.'),
     status?.experiment && speechSwitch(i.adult.pregnancy.speech ?? {}),
-    status?.experiment && i.adult.pregnancy.speech?.enabled && openRow('pregnancy', i.adult.pregnancy.enabled && i.adult.pregnancy.plan.run && i.adult.pregnancy.plan.sps, 'Pregnancy', 'It needs "Run it from Nyamote" and "From SPS sockets" on in Pregnancy.')));
+    status?.experiment && i.adult.pregnancy.speech?.enabled && openRow('pregnancy', i.adult.pregnancy.enabled && i.adult.pregnancy.plan.run && i.adult.pregnancy.plan.sps, 'Pregnancy', 'It needs "Use Nyamote" and "From SPS" on in Pregnancy.')));
   return cards;
 }
 
@@ -2150,7 +2166,7 @@ function heightCards(i) {
     on && limit('Smallest', 'min'),
     on && limit('Biggest', 'max'),
     on && (jackal ? el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Step'), el('span', {}, 'Jackal\'s next size'))
-      : numberRow('Step', h.step, 1, 100, (n, v) => { n.height.step = v; }, '%')),
+      : numberRow(['Step', 'How much you change each time.'], h.step, 1, 100, (n, v) => { n.height.step = v; }, '%')),
     on && liveRow('Height now', 'live-height'),
     on && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Try it'), el('span', { class: 'num' }, press('smaller', 'Smaller'), press('bigger', 'Bigger'))))];
   if (!on) return cards;
@@ -2167,10 +2183,10 @@ function heightCards(i) {
   } });
   crowd.checked = h.others;
   cards.push(card(el('div', { class: 'row head' }, 'With your voice'),
-    toggle('I can say it', 'Your microphone is on while VRChat runs, even when muted there. It can pick up people in your room.', h.mic, (n, v) => { n.height.mic = v; }),
+    toggle('Voice control', 'Your microphone is on while VRChat runs, even when muted there. It can pick up people in your room.', h.mic, (n, v) => { n.height.mic = v; }),
     status?.experiment && el('label', { class: 'row switch' }, el('span', {}, 'People close to me can say it (experimental)',
       el('span', { class: 'hint' }, 'Listens to everyone you can hear. Only close voices count.')), crowd, el('span', { class: 'knob' })),
-    status?.experiment && h.others && numberRow('How loud they have to be', h.loud, 1, 100, (n, v) => { n.height.loud = v; }, '/ 100'),
+    status?.experiment && h.others && numberRow(['Loudness', 'How loud others have to be.'], h.loud, 1, 100, (n, v) => { n.height.loud = v; }, '/ 100'),
     status?.experiment && h.others && el('p', { class: 'hint foot-note' }, 'Higher: only people right next to you. Loud music counts too.'),
     status?.experiment && h.others && liveRow('Other people', 'live-height-others'),
     liveRow('Status', 'live-height-voice'),
@@ -2206,8 +2222,8 @@ function speechCard(c, live) {
   return card(el('div', { class: 'row head' }, 'Speech test (experimental)', el('button', { class: 'small', onclick: () => goTo('speech') }, 'Speech recognition')),
     liveRow('Status', 'live-speech'),
     el('p', { class: 'hint foot-note', id: 'live-speech-why' }),
-    toggle('My microphone too', 'Off: only what you hear in VRChat.', cfg.mic, (n, v) => { n.adult.pregnancy.speech.mic = v; }),
-    toggle('Also when I\'m in someone', 'Listens to everyone you can hear while you are in someone, and 15 seconds after.', cfg.plug, (n, v) => { n.adult.pregnancy.speech.plug = v; }),
+    toggle('My microphone', 'As well as what you hear in VRChat.', cfg.mic, (n, v) => { n.adult.pregnancy.speech.mic = v; }),
+    toggle('While inside someone', 'Listens to everyone you can hear while you are in someone, and 15 seconds after.', cfg.plug, (n, v) => { n.adult.pregnancy.speech.plug = v; }),
     cfg.plug && cfg.mic && toggle('My voice counts', 'Say you\'re cumming while in someone and it counts. Only your microphone.', cfg.counts, (n, v) => { n.adult.pregnancy.speech.counts = v; }),
     cfg.plug && cfg.mic && cfg.counts && !(integ.adult.sps.enabled && integ.adult.sps.cock) && !c.plan.sire && el('p', { class: 'hint warn foot-note' }, 'Nothing to count yet. Turn on "I have a cock" in SPS stats.'),
     phrases('These count', 'count', s.count),

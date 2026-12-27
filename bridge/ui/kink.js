@@ -68,12 +68,12 @@ const kinkCards = (() => {
     const sliders = Object.fromEntries((l.swell ?? []).map((x) => [x.part, x.slider]));
     const none = status?.avatar_id && SWELLS.filter(([p]) => s[p] && !sliders[p]).map(([, name]) => name.toLowerCase());
     return card(toggle('Inflation', 'You swell up, then slowly go down.', s.on, set('on')),
-      s.on && selectRow('Who can pump you up', s.who, WHO, set('who')),
+      s.on && selectRow(['Who can', 'Pump you up.'], s.who, WHO, set('who')),
       ...(s.on ? SWELLS.map(([p, name]) => toggle(name, '', s[p], set(p))) : []),
-      s.on && none?.length > 0 && el('div', { class: 'row' }, el('span', { class: 'hint warn' }, `No slider for your ${none.join(' and ')}.`), btn('Open Body', () => showTab('body'))),
-      s.on && numberRow('Each pump', s.step, 1, 50, set('step'), '%'),
-      s.on && numberRow('Biggest', s.max, 10, 100, set('max'), '%'),
-      s.on && numberRow('Back to normal in', s.drain_min, 1, 720, set('drain_min'), 'min'),
+      s.on && none?.length > 0 && el('div', { class: 'row' }, el('span', { class: 'hint warn' }, `No slider for: ${none.join(', ')}.`), btn('Open Body', () => showTab('body'))),
+      s.on && numberRow(['Each pump', 'How much you grow.'], s.step, 1, 50, set('step'), '%'),
+      s.on && numberRow(['Biggest', 'You stop growing there.'], s.max, 10, 100, set('max'), '%'),
+      s.on && numberRow(['Deflates in', 'From full back to normal.'], s.drain_min, 1, 720, set('drain_min'), 'min'),
       s.on && toggle('Being filled', 'When someone finishes inside you.', s.filled, set('filled')),
       s.on && toggle('Toys', 'While viewers run your toy.', s.toys, set('toys')),
       s.on && row('Now', el('span', { id: 'live-kink-swell', class: 'ellipsis' }, '-')),
@@ -83,19 +83,19 @@ const kinkCards = (() => {
   /** Thicc Water drips now and then: the switch, and which toggle. */
   function leakRows(part, x, found, hint) {
     const set = (f) => put(part, f);
-    return [toggle('Leak now and then', hint, x.leak, set('leak')),
+    return [toggle('Leaking', hint, x.leak, set('leak')),
       x.leak && advanced(`kink-${part}-leak`, status?.avatar_id && !found, foundRow('Drips', x.leak_param, found, { title: 'What drips', fits: (p) => p.writable && p.kind === 'bool' }, set('leak_param')))];
   }
 
   function milkCard(k, l) {
     const m = k.milk, set = (f) => put('milk', f);
     return card(toggle('Milk', 'Builds up until someone milks you.', m.on, set('on')),
-      m.on && selectRow('Who can milk you', m.who, WHO, set('who')),
-      m.on && numberRow('Full after', m.fill_h, 1, 72, set('fill_h'), 'hours'),
-      m.on && numberRow('You hold', m.full_ml, 50, 10000, set('full_ml'), 'ml'),
-      m.on && toggle('Bigger breasts when full', '', m.grow, set('grow')),
-      m.on && m.grow && numberRow('Biggest', m.max, 10, 100, set('max'), '%'),
-      m.on && toggle('Twice as fast while pregnant', '', m.pregnant, set('pregnant')),
+      m.on && selectRow(['Who can', 'Milk you.'], m.who, WHO, set('who')),
+      m.on && numberRow(['Full after', 'Starting from empty.'], m.fill_h, 1, 72, set('fill_h'), 'hours'),
+      m.on && numberRow(['You hold', 'When you are full.'], m.full_ml, 50, 10000, set('full_ml'), 'ml'),
+      m.on && toggle('Breasts grow', 'As you fill up.', m.grow, set('grow')),
+      m.on && m.grow && numberRow(['Biggest', 'Your breasts when full.'], m.max, 10, 100, set('max'), '%'),
+      m.on && toggle('Pregnancy boost', 'Fills twice as fast while pregnant.', m.pregnant, set('pregnant')),
       ...(m.on ? leakRows('milk', m, l.leak_milk, 'When you\'re almost full. Uses Thicc Water.') : []),
       m.on && row('Now', el('span', { id: 'live-kink-milk' }, '-')),
       m.on && el('div', { class: 'row wrap' }, btn('Milk myself', () => send({ do: 'milk' }))));
@@ -104,15 +104,15 @@ const kinkCards = (() => {
   function heatCard(i, k, l) {
     const h = k.heat, set = (f) => put('heat', f);
     return card(toggle('Heat and rut', 'A few days where you can\'t get enough.', h.on, set('on')),
-      h.on && selectRow('You go into', h.rut ? 'rut' : 'heat', [['heat', 'Heat'], ['rut', 'Rut']], (n, v) => { n.adult.kink.heat.rut = v === 'rut'; }),
+      h.on && selectRow(['Type', 'What you go into.'], h.rut ? 'rut' : 'heat', [['heat', 'Heat'], ['rut', 'Rut']], (n, v) => { n.adult.kink.heat.rut = v === 'rut'; }),
       h.on && selectRow('It starts', h.when, [['hand', 'When I say'], ['every', 'By itself'], ['cycle', 'With my cycle']], set('when')),
       h.on && h.when === 'cycle' && !i.adult.pregnancy.enabled && openRow('pregnancy', false, 'Pregnancy'),
-      h.on && h.when !== 'cycle' && numberRow('Lasts', h.days, 1, 14, set('days'), 'days'),
-      h.on && h.when === 'every' && numberRow('Every', h.every, 2, 120, set('every'), 'days'),
-      h.on && toggle('Finish bigger, recover faster', `You recover twice as fast.${i.adult.sps.enabled && i.adult.sps.cock ? '' : ' Needs "I have a cock" in SPS stats.'}`, h.more, set('more')),
-      h.on && toggle('Arousal climbs by itself', `Up to half.${i.adult.arousal?.enabled ? '' : ' Needs Z Arousal.'}`, h.arousal, set('arousal')),
+      h.on && h.when !== 'cycle' && numberRow(['Lasts', 'How long it goes on.'], h.days, 1, 14, set('days'), 'days'),
+      h.on && h.when === 'every' && numberRow(['Every', 'How often it comes back.'], h.every, 2, 120, set('every'), 'days'),
+      h.on && toggle('Finish bigger', `You recover twice as fast too.${i.adult.sps.enabled && i.adult.sps.cock ? '' : ' Needs "I have a cock" in SPS stats.'}`, h.more, set('more')),
+      h.on && toggle('Arousal climbs', `By itself, up to half.${i.adult.arousal?.enabled ? '' : ' Needs Z Arousal.'}`, h.arousal, set('arousal')),
       ...(h.on ? leakRows('heat', h, l.leak_heat, 'Uses Thicc Water.') : []),
-      h.on && toggle('Show it on panels', '', h.show, set('show')),
+      h.on && toggle('Show on panels', 'Viewers see that you are in it.', h.show, set('show')),
       h.on && el('div', { class: 'row' }, el('span', { id: 'live-kink-heat', class: 'dim' }, '-'),
         h.when !== 'cycle' && btn(l.heat ? 'End it' : 'Start now', () => send({ do: 'heat', on: !l.heat }))));
   }
@@ -144,9 +144,9 @@ const kinkCards = (() => {
     const p = k.pet, set = (f) => put('pet', f);
     const at = (n) => (x) => x.adult.kink.pet.list[n];
     return card(toggle('Pet play', 'Commands, and treats for a good pet.', p.on, set('on')),
-      p.on && selectRow('Who can command you', p.who, WHO, set('who')),
-      p.on && textRow('Your pet name', p.name, set('name'), { maxlength: String(MAX.name), placeholder: 'None' }),
-      p.on && toggle('Headpats are treats', `From other avatars.${i.counters.headpat.enabled ? '' : ' Needs the headpat counter.'}`, p.pats, set('pats')),
+      p.on && selectRow(['Who can', 'Give you commands.'], p.who, WHO, set('who')),
+      p.on && textRow(['Pet name', 'What they call you.'], p.name, set('name'), { maxlength: String(MAX.name), placeholder: 'None' }),
+      p.on && toggle('Headpat treats', `From other avatars.${i.counters.headpat.enabled ? '' : ' Needs the headpat counter.'}`, p.pats, set('pats')),
       ...(p.on ? p.list.map((c, n) => entry(`kink-pet-${n}`, c.name || 'New command',
         textRow('Command', c.name, (s, v) => { at(n)(s).name = v; }, { maxlength: String(MAX.name) }),
         ...setRows(c.set, (s) => at(n)(s).set, 'What the command changes'),
@@ -167,7 +167,7 @@ const kinkCards = (() => {
   function findRows(l) {
     const got = l.learned ?? [];
     const found = (l.finds ?? []).map((f) => el('div', { class: 'row' }, el('span', {}, f.name, el('span', { class: 'hint any' }, f.param)), btn('Add', () => addBond(f.name, f.param))));
-    if (!l.learning) return [...found, el('div', { class: 'row' }, el('span', {}, 'Not in the list?', el('span', { class: 'hint' }, 'Works with systems from Booth, Gumroad and others.')), btn('Learn from my menu', () => send({ do: 'learn', on: true })))];
+    if (!l.learning) return [...found, el('div', { class: 'row' }, el('span', {}, 'Not in the list?', el('span', { class: 'hint' }, 'Put it on in your menu, and Nyamote remembers how.')), btn('Learn it', () => send({ do: 'learn', on: true })))];
     return [...found, el('div', { class: 'row' }, el('span', {}, 'Put it on in your avatar\'s menu now', el('span', { class: 'hint any' }, got.length ? `Changed: ${got.map((g) => g.param).join(', ')}` : 'Nothing changed yet. Take it off first if it\'s on.')),
       btn('Cancel', () => send({ do: 'learn', on: false })),
       got.length > 0 && btn('Add it', async () => { const [a, ...more] = got; await addBond('', a.param, a.value, more); send({ do: 'learn', on: false }); }, 'primary'))];
@@ -177,13 +177,13 @@ const kinkCards = (() => {
     const b = k.bonds, on = new Map((l.bonds ?? []).map((x) => [x.id, x]));
     const at = (n) => (x) => x.adult.kink.bonds.list[n];
     return card(toggle('Bondage', 'Viewers lock your cuffs, gag or blindfold for a while.', b.on, put('bonds', 'on')),
-      b.on && selectRow('Who can lock them', b.who, WHO, put('bonds', 'who')),
+      b.on && selectRow(['Who can', 'Lock you.'], b.who, WHO, put('bonds', 'who')),
       ...(b.on ? [...on.values()].map((x) => el('div', { class: 'row' }, el('span', {}, x.name, el('span', { class: 'hint', id: `live-kink-bond-${x.id}` }, '')), btn('Free', () => send({ do: 'free', id: x.id }), 'primary'))) : []),
       ...(b.on ? b.list.map((x, n) => entry(`kink-bonds-${n}`, x.name || 'New one',
         textRow('Name', x.name, (s, v) => { at(n)(s).name = v; }, { maxlength: String(MAX.name), placeholder: 'Cuffs' }),
         ...setRows(x, at(n), 'What puts it on'),
         x.more?.length > 0 && row('And', el('span', { class: 'ellipsis' }, x.more.map((m) => m.param).join(', ')), btn('Remove', () => saveInteg((s) => { at(n)(s).more = []; }))),
-        numberRow('At most', x.max_min, 1, MAX.bond, (s, v) => { at(n)(s).max_min = v; }, 'min'),
+        numberRow(['At most', 'The longest you can be locked.'], x.max_min, 1, MAX.bond, (s, v) => { at(n)(s).max_min = v; }, 'min'),
         remover('bonds', n))) : []),
       ...(b.on && b.list.length < MAX.bonds ? findRows(l) : []),
       b.on && b.list.length < MAX.bonds && adder('bonds', 'Add one', (list) => ({ id: nextId(list), name: '', param: '', value: 1, max_min: 15, more: [] })),
@@ -207,12 +207,12 @@ const kinkCards = (() => {
   function realCard(i, k) {
     const f = k.feel, p = k.pulse, v = i.vest;
     return card(el('div', { class: 'row head' }, 'Feel it for real'),
-      toggle('On my toys', 'Pumps, milking, treats and commands each feel different.', f.on, put('feel', 'on')),
+      toggle('Toys', 'Pumps, milking, treats and commands each feel different.', f.on, put('feel', 'on')),
       f.on && numberRow('Strength', f.power, 1, 100, put('feel', 'power'), '%'),
       f.on && note('Of your toy\'s own maximum. Air and suction toys squeeze as you swell or get milked.'),
       openRow('vest', v.enabled, 'Haptic vest', 'You can feel it on a haptic vest too.'),
-      toggle('My pulse hurries it', 'Milk fills faster and arousal climbs higher.', p.on, put('pulse', 'on')),
-      p.on && numberRow('My pulse at rest', p.rest, 40, 120, put('pulse', 'rest'), 'bpm'),
+      toggle('Pulse boost', 'A fast heart fills milk faster and raises arousal more.', p.on, put('pulse', 'on')),
+      p.on && numberRow(['Resting pulse', 'Your heart rate when you sit still.'], p.rest, 40, 120, put('pulse', 'rest'), 'bpm'),
       p.on && !i.heart_rate.enabled && openRow('heart_rate', false, 'Heart Rate'));
   }
 
@@ -221,14 +221,14 @@ const kinkCards = (() => {
     const found = marks.length > 1 ? `${marks[0]} and ${marks.length - 1} more` : marks[0];
     return card(toggle('Use counter', 'Tally marks and body writing fill up as you get used.', u.on, set('on')),
       u.on && selectRow('Counts when', u.count, [['came', 'Someone finishes inside'], ['visit', 'Someone was inside']], set('count')),
-      u.on && toggle('Wash off every day', '', u.daily, set('daily')),
-      u.on && toggle('Show it on panels', '', u.show, set('show')),
+      u.on && toggle('Daily wash', 'It starts at zero again every day.', u.daily, set('daily')),
+      u.on && toggle('Show on panels', 'Viewers see the number.', u.show, set('show')),
       u.on && row('So far', el('span', { id: 'live-kink-uses', class: 'ellipsis' }, '-')),
       u.on && el('div', { class: 'row wrap' }, btn('One more', () => send({ do: 'use' })), btn('Wash off', () => send({ do: 'wash' }))),
       u.on && status?.avatar_id && !marks.length && note('No marks found on this avatar. It still counts.'),
       u.on && advanced('kink-uses', status?.avatar_id && !marks.length,
         foundRow('Marks', u.param, found, { title: 'Marks on your avatar', fits: (p) => p.writable }, set('param')),
-        numberRow('A slider is full at', u.full, 1, 1000, set('full')),
+        numberRow(['Slider max', 'The number that fills the slider.'], u.full, 1, 1000, set('full')),
         note('For numbered toggles, pick the first one.')));
   }
 
@@ -240,20 +240,20 @@ const kinkCards = (() => {
       const d = c[f], set = (key) => (n, v) => { n.adult.kink.collar[f][key] = v; };
       const list = d.shocker && !shockers.some(([id]) => id === d.shocker) ? [...shockers, [d.shocker, 'Not shown on panels']] : shockers;
       return [el('div', { class: 'row head' }, title, btn('Try it', () => send({ do: 'try', punish }))),
-        numberRow('Toys buzz at', d.buzz, 0, 100, set('buzz'), '%'),
+        numberRow(['Toys', 'How strong they buzz.'], d.buzz, 0, 100, set('buzz'), '%'),
         d.buzz > 0 && numberRow('For', d.buzz_s, 1, MAX.buzz, set('buzz_s'), 's'),
         list.length > 1 && selectRow('Shocker', d.shocker, list, set('shocker')),
         d.shocker && selectRow('It does', d.act, [['vibrate', 'Vibrate'], ['beep', 'Beep'], ['shock', 'Shock']], set('act')),
         d.shocker && d.act !== 'beep' && numberRow('Strength', d.power, 1, 100, set('power'), '%'),
         d.shocker && numberRow('Length', d.ms, 300, 15000, set('ms'), 'ms'),
-        (i.adult.coyote.enabled || d.estim > 0) && numberRow('Coyote at', d.estim, 0, 100, set('estim'), '%'),
+        (i.adult.coyote.enabled || d.estim > 0) && numberRow(['Coyote', 'How strong the pulses are.'], d.estim, 0, 100, set('estim'), '%'),
         d.estim > 0 && numberRow('For', d.estim_s, 1, MAX.estim, set('estim_s'), 's'),
-        (i.adult.chaster.enabled || i.adult.emlalock.enabled) && numberRow('Time on my lock', d.lock_min, -1440, 1440, set('lock_min'), 'min')];
+        (i.adult.chaster.enabled || i.adult.emlalock.enabled) && numberRow(['Lock time', 'Added to your timed lock. Below 0 takes time off.'], d.lock_min, -1440, 1440, set('lock_min'), 'min')];
     };
     return card(toggle('Collar', 'One friend rewards and punishes you.', c.on, put('collar', 'on')),
       c.on && el('div', { class: 'row' }, el('span', { class: 'hint' }, 'You give it to a friend on the website, under Friends.')),
       ...(c.on ? [...deal('reward', 'Reward', false), ...deal('punish', 'Punishment', true)] : []),
-      c.on && toggle('They can pull my leash', 'Arrows on your panel walk you while held.', c.leash, put('collar', 'leash')),
+      c.on && toggle('Leash', 'Arrows on your panel walk you while held.', c.leash, put('collar', 'leash')),
       c.on && c.leash && openRow('leash', i.leash.enabled, 'OSCLeash'),
       c.on && note('Never above the limits of your toys, shockers, e-stim and locks.'));
   }

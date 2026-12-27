@@ -287,7 +287,7 @@ const pregBook = (() => {
   function others() {
     const plan = integ?.adult.pregnancy.plan, on = !!plan?.sire, now = Date.now();
     const head = ['Carrying yours', on && button('I finished inside someone', async () => {
-      if (await ask(`${plan.sire_chance} % chance. You find out when the wait is over.`, { title: 'Did you finish inside someone?', ok: 'Yes' })) preg({ do: 'sired' });
+      if (await ask(`${nums().sire}% chance. You find out when the wait is over.`, { title: 'Did you finish inside someone?', ok: 'Yes' })) preg({ do: 'sired' });
     })];
     const intro = el('p', { class: 'hint' }, on ? 'People you got pregnant. Only you see this.'
       : 'Turn on "I can get others pregnant" in Pregnancy first.');
@@ -295,7 +295,7 @@ const pregBook = (() => {
       const wait = !o.known, left = (ms) => pregPage.long(ms / 1000);
       const kids = o.babies ? count(o.babies, 'baby', 'babies') : 'how many is a surprise until week 12';
       if (o.missed) return el('div', { class: 'other' }, el('div', { class: 'row flat' }, el('span', {}, el('b', {}, 'It didn\'t take'),
-        el('span', { class: 'hint' }, `${date(o.id)}, ${count(o.times, 'time', 'times')}. Your chance is ${plan.sire_chance} %.`)),
+        el('span', { class: 'hint' }, `${date(o.id)}, ${count(o.times, 'time', 'times')}. Your chance is ${nums().sire}%.`)),
       el('span', { class: 'acts' }, button('Close', () => preg({ do: 'other_drop', id: o.id })))));
       return el('div', { class: 'other' },
         el('div', { class: 'row flat' }, el('span', {}, el('b', {}, wait ? 'Will it take?' : o.name ? who(o.name) : 'Someone'),

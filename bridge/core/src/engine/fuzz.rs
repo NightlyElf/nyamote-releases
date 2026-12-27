@@ -326,6 +326,8 @@ impl Fuzz {
             boost_times: self.r.gen(),
             heat: self.float().into(),
             heat_rest: self.r.gen(),
+            sire: self.r.gen(),
+            litter: self.r.gen(),
             species: Default::default(),
         }
     }

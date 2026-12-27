@@ -72,8 +72,6 @@ pub struct Plan {
     pub hold_s: u16,
     /// Minutes until a try's result shows; 0: a twentieth of the pregnancy's length.
     pub wait_min: u32,
-    /// The usual number of babies. 1: mostly one, sometimes twins or more.
-    pub litter: u8,
     pub eggs: bool,
     pub hatch_h: u16,
     pub labor: LaborStart,
@@ -97,9 +95,8 @@ pub struct Plan {
     pub holes: BTreeMap<String, BTreeMap<String, bool>>,
     /// Save who was in the instance with each try, so the wearer can pick the other parent.
     pub people: bool,
-    /// The wearer's own plug can get someone else pregnant, with this chance in percent.
+    /// The wearer's own plug can get someone else pregnant.
     pub sire: bool,
-    pub sire_chance: u8,
     pub shock: ShockFeel,
     /// Lines in the VRChat chatbox: when something happens, and the week every now and then.
     pub chat_events: bool,
@@ -123,6 +120,10 @@ pub struct Plan {
 pub struct Nums {
     /// The chance in percent for each fertile level.
     pub chances: [u8; 4],
+    /// The same for someone the wearer finishes in.
+    pub sire: u8,
+    /// The usual number of babies. 1: mostly one, sometimes twins or more.
+    pub litter: u8,
     /// How many of 100 have two, three and four babies.
     pub babies: [u8; 3],
     /// How many of 100 births begin with the water breaking.
@@ -131,7 +132,7 @@ pub struct Nums {
 
 impl From<&Tuning> for Nums {
     fn from(t: &Tuning) -> Self {
-        Self { chances: t.chances, babies: t.babies, water: t.water }
+        Self { chances: t.chances, sire: t.sire, litter: t.litter, babies: t.babies, water: t.water }
     }
 }
 
@@ -188,7 +189,6 @@ impl Default for Plan {
             depth: 30,
             hold_s: 20,
             wait_min: 0,
-            litter: 1,
             eggs: false,
             hatch_h: 72,
             labor: LaborStart::Surprise,
@@ -204,7 +204,6 @@ impl Default for Plan {
             holes: BTreeMap::new(),
             people: true,
             sire: false,
-            sire_chance: 30,
             shock: ShockFeel::default(),
             chat_events: false,
             chat_week: false,
@@ -588,7 +587,7 @@ impl Book {
 
     /// The wearer finished in someone else.
     pub fn sire(&mut self, plan: &Plan, own: Option<Species>, people: Vec<String>, now: i64, rng: &mut impl Rng) {
-        let hit = rng.gen_range(0..100) < plan.sire_chance.min(100);
+        let hit = rng.gen_range(0..100) < plan.nums.sire;
         let guess = self.guess(&people);
         // The same company again while the wait goes on: most likely the same one.
         let same = |o: &&mut Other| {
@@ -601,7 +600,7 @@ impl Book {
         if let Some(o) = self.others.iter_mut().rev().find(same) {
             o.times = o.times.saturating_add(1);
             if hit && o.babies == 0 {
-                o.babies = Slot::roll_babies(&Plan { nums: plan.nums.clone(), ..Plan::default() }, rng);
+                o.babies = Slot::roll_babies(plan, rng);
                 // Once the wearer said who it is or isn't, nothing is guessed over it.
                 if !o.asked {
                     o.people = people;
@@ -618,7 +617,7 @@ impl Book {
                 None => return,
             }
         }
-        let babies = if hit { Slot::roll_babies(&Plan { nums: plan.nums.clone(), ..Plan::default() }, rng) } else { 0 };
+        let babies = if hit { Slot::roll_babies(plan, rng) } else { 0 };
         let mut at = now;
         while self.others.iter().any(|o| o.at == at) {
             at += 1;
@@ -823,7 +822,7 @@ impl Moves {
 impl Slot {
     /// How many babies a pregnancy gets.
     fn roll_babies(plan: &Plan, rng: &mut impl Rng) -> u8 {
-        let usual = plan.litter.clamp(1, 8);
+        let usual = plan.nums.litter.clamp(1, 8);
         if usual == 1 {
             let [two, three, four] = plan.nums.babies;
             let n = rng.gen_range(0..100);
@@ -837,7 +836,7 @@ impl Slot {
             LaborStart::Manual => None,
             LaborStart::Due => Some(WEEKS),
             LaborStart::Surprise => {
-                let early = match (plan.litter, babies) {
+                let early = match (plan.nums.litter, babies) {
                     (2.., _) | (_, 0 | 1) => 0.0,
                     (_, 2) => 1.0,
                     (_, 3) => 2.5,
@@ -867,7 +866,7 @@ impl Slot {
             labor: None,
             partner: None,
             guessed: false,
-            usual: plan.litter.clamp(1, 8),
+            usual: plan.nums.litter.clamp(1, 8),
             people: Vec::new(),
             times: 0,
             diary: Diary::new(babies, rng),
@@ -1329,11 +1328,12 @@ mod tests {
     #[test]
     fn someone_else_carries_one() {
         let who = |n: &str| vec![n.to_owned()];
+        let sires = |sire| Plan { nums: Nums { sire, ..Nums::default() }, ..plan() };
         let (mut b, mut r) = (Book::default(), rng());
-        let sure = Plan { sire_chance: 100, ..plan() };
+        let sure = sires(100);
         b.sire(&sure, None, who("Luna"), 0, &mut r);
         b.sire(&sure, None, who("Luna"), MIN, &mut r);
-        b.sire(&Plan { sire_chance: 0, ..plan() }, None, who("Mo"), MIN, &mut r);
+        b.sire(&sires(0), None, who("Mo"), MIN, &mut r);
         assert_eq!(b.others.iter().map(|o| o.times).collect::<Vec<_>>(), [2, 1]);
         assert_eq!((b.others[1].name.as_deref(), b.others[1].guessed), (Some("Mo"), true), "suggested during the wait");
         assert!(b.step_others(HOUR).is_empty() && !b.others[0].pregnant());
@@ -1346,7 +1346,7 @@ mod tests {
         assert_eq!(later.others.len(), 1, "gone after a day");
         // Who the wearer picked during a wait stays, and the same one again counts there.
         let mut c = Book::default();
-        c.sire(&Plan { sire_chance: 0, ..plan() }, None, vec!["Luna".into(), "Mo".into()], 0, &mut r);
+        c.sire(&sires(0), None, vec!["Luna".into(), "Mo".into()], 0, &mut r);
         assert_eq!(c.others[0].name, None);
         (c.others[0].name, c.others[0].asked) = (Some("Mo".into()), true);
         c.others[0].people.clear();

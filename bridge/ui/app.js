@@ -1575,7 +1575,7 @@ function speciesRow(i, hint) {
 
 /** 12 ml, 8 eggs */
 /** The numbers behind amounts and chances, for texts. The server may send others. */
-const NUMS = { ml: 125, eggs: [4, 12], chances: [2, 12, 30, 60], balls: 3, boost: 3, heat_rest: 2 };
+const NUMS = { ml: 125, eggs: [4, 12], chances: [2, 12, 30, 60], sire: 30, balls: 3, boost: 3, heat_rest: 2 };
 const nums = () => status?.integrations?.nums ?? NUMS;
 
 function shotText(s, eggs = status?.integrations?.body?.eggs) {
@@ -1761,7 +1761,6 @@ function pregnancyCards(i, live) {
   cards.push(card(el('div', { class: 'row head' }, 'Pregnancy'),
     selectRow('Length', String(plan.length_min), [...LENGTHS.map(([m, t]) => [String(m), t]), ...(known ? [] : [[String(plan.length_min), `${plan.length_min} minutes`]])],
       (n, m) => { set('length_min', true)(n, m); if (p.pregnant && v.running) preg({ do: 'length', minutes: Number(m) }); }),
-    selectRow(['Usual number', 'Babies in one pregnancy.'], String(plan.litter), [['1', 'Mostly one'], ...[2, 3, 4, 5, 6, 7, 8].map((k) => [String(k), `About ${k}`])], set('litter', true)),
     toggle('One per avatar', 'Each avatar has its own pregnancy.', plan.per_avatar, set('per_avatar')),
     toggle('Extra size', 'With more babies, and when overdue. Needs Bigger Belly on the avatar.', plan.grow_extra, set('grow_extra')),
     toggle('Eggs', !plan.eggs && LAYS.includes(live.body?.species) ? `Eggs are laid, then hatch. ${SPECIES[live.body.species][0]}s usually lay them.` : 'Eggs are laid, then hatch.', plan.eggs, set('eggs')),
@@ -1835,8 +1834,7 @@ const peopleRow = (plan, set) => toggle('Save who was there', 'Saves who was in 
 
 function sireCard(plan, set) {
   return card(el('div', { class: 'row head' }, 'Getting others pregnant'),
-    toggle('I can get others pregnant', 'When your plug finishes in someone. Only you see it.', plan.sire, set('sire')),
-    plan.sire && numberRow(['Chance', 'Each time you finish inside.'], plan.sire_chance, 1, 100, set('sire_chance'), '%'),
+    toggle('I can get others pregnant', `When your plug finishes in someone: ${nums().sire}% chance each time. Only you see it.`, plan.sire, set('sire')),
     plan.sire && !plan.run && selectRow(['You finish', 'When you are done inside.'], plan.came === 'param' ? 'auto' : plan.came, [['auto', 'Count it automatically'], ['ask', 'Ask me']], set('came')),
     plan.sire && !plan.run && peopleRow(plan, set),
     plan.sire && plan.run && plan.came === 'param' && el('p', { class: 'hint foot-note' }, 'With "Only this" on for your parameter, use the button on the Pregnancy page.'));

@@ -36,6 +36,10 @@ pub struct Tuning {
     pub inside: [u32; 2],
     /// The chance of getting pregnant in percent, for each fertile level.
     pub chances: [u8; 4],
+    /// The chance in percent that the wearer gets someone else pregnant. Nobody knows how fertile they are.
+    pub sire: u8,
+    /// The usual number of babies. 1: mostly one, and `babies` says how often more.
+    pub litter: u8,
     /// How many of 100 pregnancies have two, three and four babies.
     pub babies: [u8; 3],
     /// How many of 100 births begin with the water breaking.
@@ -59,6 +63,8 @@ impl Default for Tuning {
             least: 0.1,
             inside: [36, 128],
             chances: [2, 12, 30, 60],
+            sire: 30,
+            litter: 1,
             babies: [12, 3, 1],
             water: 15,
             boost: 3.0,
@@ -103,6 +109,8 @@ impl Tuning {
             least: near(self.least, 0.01, 1.0, d.least),
             inside: span(self.inside, 1, 100_000),
             chances: self.chances.map(|c| c.min(100)),
+            sire: self.sire.min(100),
+            litter: self.litter.clamp(1, 8),
             babies: self.babies.map(|b| {
                 let b = b.min(left);
                 left -= b;
@@ -131,9 +139,10 @@ mod tests {
     #[test]
     fn whatever_comes_is_cut_and_completed() {
         assert_eq!(serde_json::from_str::<Tuning>("{}").unwrap().tidy(), Tuning::default());
-        let t: Tuning = serde_json::from_str(r#"{"species":{"dragon":{"much":1e9,"eggs":true}},"eggs":[50,2],"chances":[200,0,1,2],"babies":[90,90,90],"heat_rest":0}"#).unwrap();
+        let t: Tuning = serde_json::from_str(r#"{"species":{"dragon":{"much":1e9,"eggs":true}},"eggs":[50,2],"chances":[200,0,1,2],"babies":[90,90,90],"heat_rest":0,"sire":255,"litter":0}"#).unwrap();
         let t = Tuning { ml: f64::NAN, boost: -4.0, ..t }.tidy();
         assert_eq!((t.kind(Species::Dragon), t.kind(Species::Equine).much, t.species.len()), (Kind { much: 100.0, eggs: true }, 4.0, Species::ALL.len()));
+        assert_eq!((t.sire, t.litter), (100, 1));
         assert_eq!((t.eggs, t.chances, t.babies, t.heat_rest, t.ml, t.boost), ([2, 50], [100, 0, 1, 2], [90, 10, 0], 1, 125.0, 1.0));
     }
 }

@@ -1305,6 +1305,7 @@ mod tests {
     use crate::engine::tests::{desc_with, ready};
     use crate::integrations::{apps::OtherApps, Event, IntegrationSettings};
     use nyamote_protocol::bridge::BridgeMsg;
+    use nyamote_protocol::tuning::Tuning;
     use nyamote_protocol::ParamKind::{self, Bool, Float, Int};
     use std::time::Instant;
 
@@ -1709,9 +1710,10 @@ mod tests {
         s.speech.enabled = true;
         s.adult.sps.enabled = true;
         s.adult.pregnancy.speech = SpeechSettings { enabled: true, mic: true, plug: true, counts: true, ..Default::default() };
-        (s.adult.pregnancy.plan.sire, s.adult.pregnancy.plan.sire_chance) = (true, 100);
+        s.adult.pregnancy.plan.sire = true;
         change(&mut s);
         r.e.set_integrations(s);
+        r.e.try_tuning(Some(Tuning { sire: 100, ..Tuning::default() }));
         r.e.on_server(nyamote_protocol::bridge::ServerMsg::Features { experiment: true }, Instant::now());
         r.run(1);
         r.e.on_param("OGB/Pen/Pop/PenOthers", Value::Float(0.6));
@@ -2132,7 +2134,7 @@ mod tests {
             r.e.set_integrations(s);
         };
         let mut r = Rig::new(true, FULL);
-        change(&mut r, |p| p.litter = 8);
+        r.e.try_tuning(Some(Tuning { litter: 8, ..Tuning::default() }));
         r.e.preg_command(PregCmd::Start { week: 20.0 });
         assert!(r.status().kin.is_empty(), "not picked: humanoid");
         be(&mut r, Equine);
@@ -2162,7 +2164,8 @@ mod tests {
     fn my_plug_gets_someone_pregnant() {
         // An avatar without the pregnancy system.
         let mut r = Rig::new(false, &[("OGB/Pen/Dick/PenOthers", Float)]);
-        change(&mut r, |p| (p.sire, p.sire_chance, p.wait_min) = (true, 100, 1));
+        change(&mut r, |p| (p.sire, p.wait_min) = (true, 1));
+        r.e.try_tuning(Some(Tuning { sire: 100, ..Tuning::default() }));
         assert_eq!(r.e.sps.zones.len(), 1);
         meet(&mut r, "Luna", true);
         for ms in std::iter::repeat_n(500, 20).chain(std::iter::repeat_n(250, 16)) {
@@ -2197,7 +2200,7 @@ mod tests {
 
         // Finding out about one that didn't take: it says so, until the wearer closes it.
         r.e.preg.book.others.clear();
-        change(&mut r, |p| p.sire_chance = 0);
+        r.e.try_tuning(Some(Tuning { sire: 0, ..Tuning::default() }));
         r.e.preg_command(PregCmd::Sired);
         let id = r.e.preg_book().others[0].id;
         r.e.preg_command(PregCmd::OtherFindOut { id });

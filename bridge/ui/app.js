@@ -184,16 +184,20 @@ function render() {
   $('side-user-name').hidden = !paired || !s.user;
   $('side-user-name').textContent = pregBook.who(s.user || '-');
 
+  const suspended = s.link === 'suspended';
   if (s.link === 'connected') setStat('pill', 'ok', 'Online');
   else if (s.link === 'connecting') setStat('pill', 'warn', 'Connecting');
   else if (s.link === 'rejected') setStat('pill', 'bad', 'Pair again');
   else if (s.link === 'maintenance') setStat('pill', 'warn', 'Maintenance');
+  else if (suspended) setStat('pill', 'bad', 'Suspended');
   else setStat('pill', 'bad', 'Not paired');
   const vrcFound = s.vrchat && s.vrchat.via !== 'not_found';
   setStat('st-vrchat', vrcFound ? 'ok' : 'bad', vrchatText(s.vrchat));
   const recording = s.record?.phase === 'recording';
-  setStat('st-share', !paired ? '' : recording ? 'warn' : s.sharing ? 'ok' : 'warn', !paired ? '-' : recording ? 'Paused' : s.sharing ? 'On' : 'Off');
+  setStat('st-share', !paired ? '' : suspended ? 'bad' : recording ? 'warn' : s.sharing ? 'ok' : 'warn', !paired ? '-' : suspended ? 'Locked' : recording ? 'Paused' : s.sharing ? 'On' : 'Off');
   $('rejected').hidden = s.link !== 'rejected';
+  $('suspended').hidden = !suspended;
+  $('suspended-why').textContent = suspended && s.suspended?.reason ? `Reason: ${s.suspended.reason}` : '';
   renderMaintenance(s);
 
   // update
@@ -210,7 +214,8 @@ function render() {
   const share = $('share');
   share.className = `share ${s.sharing ? 'sharing' : 'stopped'}`;
   $('share-title').textContent = s.sharing ? 'Stop sharing' : 'Start sharing';
-  $('share-sub').textContent = s.sharing ? 'Viewers can change your avatar' : 'Nobody can change your avatar';
+  share.disabled = suspended;
+  $('share-sub').textContent = suspended ? 'Locked while your account is suspended' : s.sharing ? 'Viewers can change your avatar' : 'Nobody can change your avatar';
 
   // share bar
   const n = s.viewers.length;
@@ -219,7 +224,7 @@ function render() {
   $('hb-title').textContent = recording ? 'Paused while recording' : s.sharing ? 'Sharing' : 'Not sharing';
   $('hb-sub').textContent = recording ? 'Sharing comes back when you stop recording.'
     : s.sharing ? (n ? `${plural(n, 'person is', 'people are')} on your panels.` : 'Viewers can change your avatar. Nobody is on your panels yet.')
-    : 'Press Start sharing to let viewers in.';
+    : suspended ? 'Your account is suspended.' : 'Press Start sharing to let viewers in.';
 
   // avatar
   $('s-avatar').textContent = s.avatar_name || (s.avatar_id ? 'Unnamed avatar' : 'No avatar');
@@ -252,9 +257,9 @@ function render() {
     el('button', { class: 'small primary', onclick: () => preg({ do: 'came', yes: true, mine: true }) }, 'Yes'),
     el('button', { class: 'small', onclick: () => preg({ do: 'came', yes: false, mine: true }) }, 'No'));
   const hears = s.integrations?.speech?.state?.is === 'listening' && el('div', { class: 'card join' },
-    el('span', { class: 'grow' }, el('b', {}, 'Speech test is listening'), integ?.adult.pregnancy.speech.plug ? ' Only on this PC, and only while someone is in you or you are in them.' : ' Only on this PC, and only while someone is in.'),
-    el('button', { class: 'small', onclick: () => saveInteg((n) => { n.adult.pregnancy.speech.enabled = false; }) }, 'Turn off'));
-  const size = s.integrations?.height, crowd = !!integ?.height.others && !!s.experiment && !size?.paused;
+    el('span', { class: 'grow' }, el('b', {}, 'Listening for cumming'), integ?.speech.cum.plug ? ' Only on this PC, and only while someone is in you or you are in them.' : ' Only on this PC, and only while someone is in.'),
+    el('button', { class: 'small', onclick: () => saveInteg((n) => { n.speech.cum.enabled = false; }) }, 'Turn off'));
+  const size = s.integrations?.height, crowd = !!integ?.height.others && !size?.paused;
   const cap = s.integrations?.caption;
   const met = meetAsks(s);
   const caps = cap && ['listening', 'waiting'].includes(cap.state?.is) && !['no_vrchat', 'safety'].includes(cap.still) && el('div', { class: 'card join' },
@@ -853,7 +858,7 @@ const XS_TOPICS = [
   { id: 'join', name: 'Join requests', hint: 'Someone asks to use your panel', when: () => true },
   { id: 'pregnancy', name: 'Pregnancy', hint: 'Pregnant, week 12 and 28, labor, birth', when: (i) => i.adult.pregnancy.enabled },
   { id: 'kicks', name: 'Kicks', hint: 'Every time the belly moves', quiet: true, when: (i) => i.adult.pregnancy.enabled },
-  { id: 'speech', name: 'Speech test', hint: 'A phrase that counted, or would have', when: (i) => i.adult.pregnancy.enabled && i.speech.enabled && i.adult.pregnancy.speech?.enabled },
+  { id: 'speech', name: 'Cumming', hint: 'A phrase that counted, or why not', when: (i) => i.speech.enabled && cumUsed(i) },
   { id: 'sps', name: 'SPS stats', hint: 'Thrusts, time and records after a session', when: (i) => i.adult.sps.enabled },
   { id: 'vore', name: 'Vore', hint: 'Eaten, let out, digested, and who asks', when: (i) => i.adult.vore.enabled },
   { id: 'kinks', name: 'Kinks', hint: 'What viewers do on your Kinks card', when: (i) => !!i.adult.kink?.enabled },
@@ -994,7 +999,7 @@ const INTEGS = [
       const coming = packs.find((p) => p.is === 'downloading');
       if (coming) return ['ok', packText(coming)];
       if (!packs.length || packs.some((p) => p.is !== 'ready')) return ['warn', 'Needs the language pack'];
-      if (!i.height.voice && !i.adult.pregnancy.speech.enabled && !(i.chatbox.enabled && i.chatbox.captions) && !(i.adult.kink?.enabled && i.adult.kink.words.on)) return ['warn', 'Not used yet'];
+      if (!i.height.voice && !cumUsed(i) && !(i.chatbox.enabled && i.chatbox.captions) && !(i.adult.kink?.enabled && i.adult.kink.words.on)) return ['warn', 'Not used yet'];
       return ['ok', live.height?.state?.is === 'listening' || live.caption?.state?.is === 'listening' || live.kink?.ear?.is === 'listening' || live.speech?.state?.is === 'listening' ? 'Listening' : 'Ready'];
     },
     cards: voiceCards },
@@ -1040,12 +1045,12 @@ const INTEGS = [
         card(toggle('Vore', 'You both know who got eaten, let out or digested.', n.vore, set('vore')),
           n.vore && toggle('Digest me', 'You get digested at the end, instead of let out.', n.digest, set('digest')),
           n.vore && !(i.adult.vore.enabled && i.adult.vore.eaten.on) && openRow('vore', false, 'Vore')),
-        card(toggle('Finishing inside', 'The amount goes to their pregnancy, and theirs to yours.', n.finish, set('finish'))),
+        card(toggle('Finishing inside', 'The amount goes to their pregnancy and stats, and theirs to yours.', n.finish, set('finish'))),
         card(toggle('Tell my name', 'Anyone close with a matching avatar could read it.', n.name, set('name')),
-          el('p', { class: 'hint foot-note' }, 'Only when you eat someone, get eaten or finish inside.'),
+          el('p', { class: 'hint foot-note' }, 'Only when you eat someone, get eaten or have sex.'),
           i.adult.pregnancy.enabled && i.adult.pregnancy.plan.people ? null : el('p', { class: 'hint foot-note' }, 'To know theirs, turn on "Save who was there" in Pregnancy.')),
         card(toggle('Belly touches', 'A hand on your belly gets a little kick, from week 16.', n.belly, set('belly')),
-          el('p', { class: 'hint foot-note' }, 'Any avatar can fake these. None moves a shocker, and only Toy patterns moves a toy.'))].flatMap((c, at) => (at === 0 ? [c, meetCard(i), autoCard(i), i.nearby.meet && panelsCard(), patternCard(i), kinkCards.nearCard(i)].filter(Boolean) : [c]));
+          el('p', { class: 'hint foot-note' }, 'Any avatar can fake these. None moves a shocker, and only Toy patterns moves a toy.'))].flatMap((c, at) => (at === 0 ? [c, meetCard(i), linkCard(i), autoCard(i), i.nearby.meet && panelsCard(), patternCard(i), kinkCards.nearCard(i)].filter(Boolean) : [c]));
     } },
   // NSFW
   { id: 'openshock', name: 'OpenShock', adult: true,
@@ -1136,7 +1141,7 @@ const INTEGS = [
     state: (i, live) => {
       if (!i.adult.pregnancy.enabled) return ['off', 'Off'];
       const p = live.pregnancy ?? live.preg?.kept;
-      return p ? ['ok', pregText(p)] : ['warn', unworn('No pregnancy system on this avatar')];
+      return p ? ['ok', pregText(p)] : ['warn', unworn('Not on this avatar')];
     },
     cards: (i, live) => folded('pregnancy', pregnancyCards(i, live)) },
   { id: 'arousal', name: 'Z Arousal', adult: true, group: 'avatar',
@@ -1285,9 +1290,9 @@ function lockCards(service, i, live) {
 
 /** What the settings pane is built from besides the settings. */
 function integShape(live) {
-  return JSON.stringify([live.body?.who, live.body?.cock, live.vest, live.shockers_found ?? [], (live.toys ?? []).map((t) => t.id), live.locks ?? [], integSel === 'pregnancy' && [pregShape(live), speechShape(live)],
-    integSel === 'speech' && speechShape(live), integSel === 'height' && [status?.experiment, live.height?.jackal], ['counters', 'sps'].includes(integSel) && [status?.avatar_id, (live.counters ?? []).map((c) => c.source)], integSel === 'robot' && [live.robot?.robot, live.robot?.light, live.robot?.color, status?.avatar_id], integSel === 'sps' && [live.sps?.effect, live.sps?.throb, live.sps?.erect, live.sps?.condom, status?.experiment, status?.avatar_id, live.body?.suggest, live.body?.balls?.[0]],
-    integSel === 'vore' && [live.vore?.me_sensor, live.vore?.systems, status?.avatar_id, (live.vore?.ways ?? []).map((w) => [w.slider, w.sensor, w.tell])],
+  return JSON.stringify([live.body?.who, live.body?.cock, live.vest, live.shockers_found ?? [], (live.toys ?? []).map((t) => t.id), live.locks ?? [], integSel === 'pregnancy' && pregShape(live),
+    integSel === 'speech' && speechShape(live), integSel === 'height' && [live.height?.jackal, live.height?.jackal_speed, live.height?.jackal_fine], ['counters', 'sps'].includes(integSel) && [status?.avatar_id, (live.counters ?? []).map((c) => c.source)], integSel === 'robot' && [live.robot?.robot, live.robot?.light, live.robot?.color, status?.avatar_id], integSel === 'sps' && [live.arousal?.found, live.sps?.effect, live.sps?.throb, live.sps?.erect, live.sps?.condom, status?.avatar_id, live.body?.suggest, live.body?.balls?.[0]],
+    integSel === 'vore' && [live.vore?.me_sensor, live.vore?.found, status?.avatar_id, (live.vore?.ways ?? []).map((w) => [w.slider, w.sensor, w.tell])],
     integSel === 'kink' && kinkCards.shape(live)]);
 }
 
@@ -1315,7 +1320,7 @@ function drawInteg() {
   $('adult-tiles').replaceChildren(...INTEGS.filter((x) => x.adult).map(tile));
   // An integration that isn't listed doesn't keep its settings on the page.
   const sel = INTEGS.find((x) => x.id === integSel && integShown(x, live));
-  $('integ-detail').replaceChildren(...(sel ? sel.cards(integ, live) : []));
+  $('integ-detail').replaceChildren(...(sel ? clashes.into(sel.id, sel.cards(integ, live)) : []));
   $('stats-tab').hidden = !integ.adult.sps.enabled;
   $('preg-tab').hidden = !integ.adult.pregnancy.enabled;
   $('start-steamvr').checked = integ.steamvr.enabled;
@@ -1374,10 +1379,6 @@ const wombColor = async (v) => {
 };
 $('preg-color').addEventListener('change', (e) => wombColor(e.target.value));
 $('preg-color-reset').addEventListener('click', () => { $('preg-color').blur(); wombColor(''); });
-$('preg-real').addEventListener('change', async (e) => {
-  await saveInteg((n) => { n.adult.real_amounts = e.target.checked; });
-  pregPage.render();
-});
 $('preg-settings').addEventListener('click', () => { goTo('pregnancy'); showTab('integrations'); });
 // Late enough that a click on a button of the pane still lands.
 $('integ-detail').addEventListener('focusout', () => setTimeout(onStatusInteg, 300));
@@ -1427,14 +1428,14 @@ function spsCards(i, live) {
     el('p', { class: 'hint foot-note' }, 'Only on panels with the SPS stats widget on.')), counter);
   cards.push(card(toggle('Count partners', 'Only a number, on your Stats page.', s.partners, (n, v) => { n.adult.sps.partners = v; }),
     s.partners && numberRow(['Counts after', 'How long someone has to be in contact.'], s.partner_s, 5, 600, (n, v) => { n.adult.sps.partner_s = v; }, 's'),
-    s.partners && status?.experiment && toggle('Rhythm check', 'Experimental: holes that move together count as one partner.', s.rhythm, (n, v) => { n.adult.sps.rhythm = v; }),
+    s.partners && toggle('Rhythm check', 'Holes that move together count as one partner.', s.rhythm, (n, v) => { n.adult.sps.rhythm = v; }),
     s.partners && el('p', { class: 'hint foot-note' }, 'Each hole or plug in use counts as one. It can be wrong.')));
   cards.push(card(el('div', { class: 'row' }, el('span', {}, 'Finishing', el('span', { class: 'hint' }, cock ? 'Counts how often you finish, and how much.' : 'For a Male or Both figure.')),
     el('button', { class: 'small', onclick: () => showTab('body') }, 'Open Body')),
-    cock && toggle('Realistic amounts', 'Instead of fantasy ones. Changes past numbers too.', i.adult.real_amounts, (n, v) => { n.adult.real_amounts = v; }),
     cock && toggle('Less each time', 'You fill up again while you rest.', s.recover, (n, v) => { n.adult.sps.recover = v; }),
     cock && s.recover && numberRow(['Refill takes', 'From empty to full.'], s.recover_min, 5, 600, (n, v) => { n.adult.sps.recover_min = v; }, 'min'),
-    cock && el('p', { class: 'hint foot-note' }, `${pregPage.volume(pregPage.real(nums().ml))} each time at 1.6 m, more when taller. It's a guess.`)));
+    cock && cumRow(i, 'SPS stats'),
+    cock && el('p', { class: 'hint foot-note' }, `${pregPage.volume(nums().ml)} each time at 1.6 m, more when taller. It's a guess.`)));
   if (cock) cards.push(effectCard(i, status?.integrations?.sps?.effect), flat(reactCard(i, status?.integrations?.sps ?? {})));
   if (cock) cards.push(card(speciesRow(i, 'Changes how much you cum.')));
   cards.push(chatboxLink('Thrusts, time and more during a session.'));
@@ -1444,11 +1445,10 @@ function spsCards(i, live) {
 /** The avatar's own cum effect, such as Thicc Water. */
 function effectCard(i, found) {
   const c = i.adult.sps.effect, set = (f) => (n, v) => { n.adult.sps.effect[f] = v; };
-  const sp = i.adult.pregnancy.speech ?? {}, talks = status?.experiment && i.speech.enabled && sp.enabled && sp.mic && sp.plug && sp.counts;
   return card(toggle('Cum effect', 'Starts Thicc Water, or another toggle, when you finish.', c.on, set('on')),
     c.on && c.param && !found && status?.avatar_id && el('p', { class: 'hint warn foot-note' }, 'Not on the avatar you wear.'),
     c.on && numberRow(['Lasts', 'How long the effect stays on.'], c.secs, 1, 60, set('secs'), 's'),
-    c.on && status?.experiment && toggle('By voice', talks ? 'Only your microphone.' : 'Needs "My voice counts" in the speech test.', c.voice, set('voice')),
+    c.on && cumRow(i, 'Cum effect'),
     c.on && toggle('By movement', 'A guess from how you move. It can be wrong.', c.auto, set('auto')),
     c.on && toggle('From my menu', 'Starting it there counts as one time, during a session.', c.count, set('count')),
     c.on && advanced('effect', status?.avatar_id && !found,
@@ -1468,7 +1468,7 @@ function reactCard(i, live) {
   const gone = (own, found) => own && !found && status?.avatar_id && el('p', { class: 'hint warn foot-note' }, 'Not on the avatar you wear.');
   return card(toggle('Get hard', 'While someone touches or uses you, or a viewer runs your toy.', !!r.hard, set('hard')),
     r.hard && gone(r.hard_param, live.erect),
-    r.hard && el('p', { class: 'hint foot-note' }, 'Soft again after a minute of nothing. Z Arousal does this by itself.'),
+    r.hard && el('p', { class: 'hint foot-note' }, i.adult.arousal?.enabled && status?.integrations?.arousal?.found ? 'Z Arousal does this by itself on this avatar.' : 'Soft again after a minute of nothing.'),
     toggle('Throb', 'When you get close: a guess from how long and fast someone rides you.', !!r.throb, set('throb')),
     r.throb && gone(r.throb_param, live.throb),
     r.throb && el('p', { class: 'hint foot-note' }, 'Turn it off in your avatar\'s menu first.'),
@@ -1485,8 +1485,8 @@ function reactCard(i, live) {
 function robotCards(i, live) {
   const r = i.robot ?? {}, l = live.robot ?? {}, set = (f) => (n, v) => { n.robot = { ...n.robot, [f]: v }; };
   const slider = (p) => p.kind === 'float' && p.writable;
-  const main = card(toggle('Robot support', 'Your avatar\'s lights follow you.', !!r.enabled, set('enabled')),
-    r.enabled && status?.avatar_id && !l.robot && speciesRow(i, 'Is this one a robot? Pick that species.'),
+  const main = card(toggle('Robot support', 'Your robot\'s lights follow you. Works best with Torinyan\'s robots.', !!r.enabled, set('enabled')),
+    r.enabled && status?.avatar_id && !l.robot && speciesRow(i, 'Only works on a robot. Is this one? Pick that species.'),
     r.enabled && advanced('robot', l.robot && !l.light,
       foundRow('Light', r.light_param ?? '', l.light, { title: 'Slider for the light', fits: slider }, set('light_param')),
       foundRow('Color', r.color_param ?? '', l.color, { title: 'Slider for the color', fits: slider }, set('color_param'))));
@@ -1573,13 +1573,25 @@ function speciesRow(i, hint) {
     el('span', { class: 'num' }, el('span', { class: 'dim' }, own ? SPECIES[own][0] : 'Not picked', name && el('span', { class: 'hint ellipsis who', title: name }, name)), el('button', { class: 'small', onclick: () => showTab('body') }, 'Open Body')));
 }
 
+/** How far an achievement is, while it isn't earned. */
+function awardStep(a) {
+  const s = a.at ? null : a.step;
+  if (!s) return null;
+  const bar = el('span', {});
+  bar.style.width = `${Math.min(100, s.have / s.need * 100)}%`;
+  const n = (x) => x.toLocaleString();
+  return el('div', { class: 'step' },
+    el('div', { class: 'meter', role: 'progressbar', 'aria-label': a.name, 'aria-valuemin': '0', 'aria-valuemax': String(s.need), 'aria-valuenow': String(s.have) }, bar),
+    el('span', { class: 'hint' }, `${n(s.have)} / ${n(s.need)}${s.unit ? ` ${s.unit}` : ''}`));
+}
+
 /** 12 ml, 8 eggs */
 /** The numbers behind amounts and chances, for texts. The server may send others. */
 const NUMS = { ml: 125, eggs: [4, 12], chances: [2, 12, 30, 60], sire: 30, balls: 3, boost: 3, heat_rest: 2 };
 const nums = () => status?.integrations?.nums ?? NUMS;
 
 function shotText(s, eggs = status?.integrations?.body?.eggs) {
-  return s.shot ? `About ${pregPage.volume(pregPage.real(s.shot))}${eggs ? ` and ${nums().eggs.join(' to ')} eggs` : ''}` : '-';
+  return s.shot ? `About ${pregPage.volume(s.shot)}${eggs ? ` and ${nums().eggs.join(' to ')} eggs` : ''}` : '-';
 }
 
 /** 0.95 m tall, equine, balls 2x, 63% full */
@@ -1647,7 +1659,11 @@ function drawStats(v) {
   const cock = spsCock(integ);
   $('stats-came').hidden = !cock && !v.total.came;
   $('stats-came-sums').replaceChildren(...[['Today', v.today], ['Last 7 days', v.week], ['All time', v.total]].map(([t, s]) =>
-    el('div', {}, el('span', { class: 'hint' }, t), el('b', {}, s.came ? pregPage.volume(pregPage.real(s.ml)) : '0 ml'), el('span', { class: 'hint' }, `${count(s.came, 'time', 'times')}${s.eggs ? ` · ${count(s.eggs, 'egg', 'eggs')}` : ''}`))));
+    el('div', {}, el('span', { class: 'hint' }, t), el('b', {}, s.came ? pregPage.volume(s.ml) : '0 ml'), el('span', { class: 'hint' }, `${count(s.came, 'time', 'times')}${s.eggs ? ` · ${count(s.eggs, 'egg', 'eggs')}` : ''}`))));
+
+  $('stats-taken').hidden = !v.total.creampies;
+  $('stats-taken-sums').replaceChildren(...[['Today', v.today], ['Last 7 days', v.week], ['All time', v.total]].map(([t, s]) =>
+    el('div', {}, el('span', { class: 'hint' }, t), el('b', {}, s.creampies ? pregPage.volume(s.taken) : '0 ml'), el('span', { class: 'hint' }, count(s.creampies, 'creampie', 'creampies')))));
 
   const most = Math.max(1, ...v.days.map(([, s]) => s.thrusts));
   const day = (d) => new Date(`${d}T12:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
@@ -1663,10 +1679,11 @@ function drawStats(v) {
   $('stats-records').replaceChildren(...[
     ['Longest session', span(r.longest_ms)], ['Most thrusts in a session', num.format(r.most_thrusts)], ['Fastest pace', `${r.fastest} a minute`],
     ['Deepest', pct(v.total.deepest)], ['Average depth', pct(v.average)], ['With others', count(v.total.thrusts - v.total.solo, 'thrust', 'thrusts')], ['Solo', count(v.total.solo, 'thrust', 'thrusts')],
-  ].map(([k, x]) => el('div', { class: 'stat-line' }, el('span', { class: 'dim' }, k), el('span', {}, x))));
+    v.total.stay_ms > 0 && ['Longest stay', span(v.total.stay_ms)], v.total.fullest > 0 && ['Most taken in a session', pregPage.volume(v.total.fullest)], v.total.both_ms > 0 && ['Both holes at once', span(v.total.both_ms)],
+  ].filter(Boolean).map(([k, x]) => el('div', { class: 'stat-line' }, el('span', { class: 'dim' }, k), el('span', {}, x))));
 
-  statsTable('stats-zones', ['Zone', 'Thrusts', 'Sessions', 'Time', 'Deepest', 'Average'],
-    v.zones.map(([z, avg]) => [z.kind === 'plug' ? `${z.name} (plug)` : z.name, num.format(z.thrusts), num.format(z.sessions), span(z.ms), pct(z.deepest), pct(avg)]), 'Nothing yet.');
+  statsTable('stats-zones', ['Zone', 'Thrusts', 'Sessions', 'Time', 'Deepest', 'Average', 'Longest stay', 'Fastest', 'Creampies', 'Taken', 'Last used'],
+    v.zones.map(([z, avg]) => [z.kind === 'plug' ? `${z.name} (plug)` : z.name, num.format(z.thrusts), num.format(z.sessions), span(z.ms), pct(z.deepest), pct(avg), z.stay_ms ? span(z.stay_ms) : '-', z.pace ? `${z.pace} a minute` : '-', z.creampies ? num.format(z.creampies) : '-', z.creampies ? pregPage.volume(z.taken) : '-', z.last ? when(z.last / 1000) : '-']), 'Nothing yet.');
   statsTable('stats-sessions', ['Started', 'Length', 'Thrusts', 'Fastest', 'Average depth', 'Zones'],
     v.sessions.map(([s, avg]) => [when(s.start / 1000), span(s.end - s.start), num.format(s.thrusts), `${s.fastest} a minute`, pct(avg), s.zones.map((z) => z.name).join(', ')]), 'Your sessions show up here once they end.');
 }
@@ -1682,14 +1699,15 @@ $('stats-reset').addEventListener('click', async () => {
 const LENGTHS = [[60, '1 hour'], [1440, '1 day'], [2400, '40 hours (1 h a week)'], [10080, '1 week'], [43200, '1 month'], [57600, '40 days (1 a week)'], [403200, '40 weeks (real time)']];
 const LABOR = ['', 'Early labor', 'Water broke', 'Pushing', 'Born'];
 
+/** Short: it has to fit a tile. The Pregnancy page tells the rest. */
 function pregText(p) {
   if (p.labor) return p.eggs && p.labor > 2 ? (p.labor === 3 ? 'Laying' : 'Laid') : LABOR[p.labor];
   if (p.pregnant) {
     const kids = p.children ? `, ${plural(p.children, p.eggs ? 'egg' : 'baby', p.eggs ? 'eggs' : 'babies')}` : '';
-    return `${p.week10 != null ? `Week ${Math.floor(p.week10 / 10)}` : 'Pregnant'}, ${p.progress}%${kids}${p.paused ? ', paused' : ''}`;
+    return `${p.week10 != null ? `Week ${Math.floor(p.week10 / 10)}` : 'Pregnant'}${p.paused ? ', paused' : kids}`;
   }
   if (p.waiting) return 'Waiting to find out';
-  if (p.clutch) return `${plural(p.clutch, 'egg', 'eggs')} keeping warm`;
+  if (p.clutch) return `${plural(p.clutch, 'egg', 'eggs')} kept warm`;
   return 'Not pregnant';
 }
 
@@ -1753,8 +1771,8 @@ function pregnancyCards(i, live) {
   }
   cards.push(card(speciesRow(i, 'Your next babies and eggs will look like it.')));
   cards.push(sireCard(plan, set));
-  const speech = speechCard(c, live);
-  if (speech) cards.push(speech);
+  cards.push(card(cumRow(i, 'Pregnancy'), el('div', { class: 'row' }, el('span', { class: 'hint' }, 'Phrases and what it heard are in Speech recognition.'),
+    el('button', { class: 'small', onclick: () => goTo('speech') }, 'Open'))));
   if (!plan.run) return cards;
 
   const known = LENGTHS.some(([m]) => m === plan.length_min);
@@ -1944,7 +1962,7 @@ const meters = (m) => num.format(m);
 
 const SPEECH_LANGS = [['en', 'English'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish']];
 
-/** Why the speech test doesn't listen now. */
+/** Why it doesn't listen for cumming now. */
 const QUIET = {
   no_contact: 'No contact right now.',
   no_avatar: 'Waiting for your avatar.',
@@ -1958,7 +1976,7 @@ const HEARD = { counted: 'Counted', already: 'Already counted', would: 'Would co
 function speechText(s) {
   switch (s?.state?.is) {
     case 'unsupported': return 'Not on this system';
-    case 'waiting': return anyPack(s) ? 'Not listening' : 'Needs the language pack, under Speech recognition';
+    case 'waiting': return anyPack(s) ? 'Not listening' : 'Needs the language pack';
     case 'loading': return 'Starting';
     case 'no_vrchat': return 'VRChat isn\'t running';
     case 'listening': return 'Listening';
@@ -1974,10 +1992,11 @@ function packText(p) {
   return p.is === 'failed' ? `Didn't work: ${p.n}` : 'Not downloaded';
 }
 
-/** What rebuilds the speech card; the percent only changes its text. */
+/** What rebuilds the Speech recognition page; the percent only changes its text. */
 function speechShape(live) {
   const s = live?.speech ?? {};
-  return [status?.experiment, s.state?.is === 'unsupported', s.pack?.is, s.mb, s.pack2?.is, s.mb2, s.unknown, s.heard?.[0]?.at, s.heard?.length];
+  const t = live?.teach ?? {};
+  return [t.on, t.heard, t.learned, s.state?.is === 'unsupported', s.pack?.is, s.mb, s.pack2?.is, s.mb2, s.unknown, s.heard?.[0]?.at, s.heard?.length];
 }
 
 /** One language and one download for everything that listens, and a switch for each of those. */
@@ -2035,10 +2054,25 @@ function meetCard(i) {
     on && el('p', { class: 'hint foot-note' }, 'Your avatar\'s menu has these buttons too. The other one sees your Nyamote name.'));
 }
 
+/** Partners who are close now, and the crystal above both heads. */
+function linkCard(i) {
+  const n = i.nearby;
+  if (!n.meet) return null;
+  return card(el('div', { class: 'row' }, el('span', {}, 'Linked now', el('span', { class: 'hint', id: 'linked-hint' })), el('span', { class: 'dim', id: 'linked-now' })),
+    toggle('Unlink when far', 'Ends the link after 90 seconds out of reach.', n.far, (s, v) => { s.nearby.far = v; }));
+}
+
+/** What the avatar lacks for something that came with a newer package, or null. */
+function lacks(has, live) {
+  if (has) return null;
+  if (!status?.avatar_id) return 'Waiting for VRChat.';
+  return live.nearby?.ready ? 'Update your avatar with our newest Unity package.' : 'Needs "Talk to other avatars" from our Unity package.';
+}
+
 /** Toy patterns from the avatar's menu, to people close by and from them. */
 function patternCard(i) {
   const n = i.nearby, set = (f) => (s, v) => { s.nearby[f] = v; };
-  return card(toggle('Toy patterns (NSFW)', 'Play yours on their toys from your menu, and feel theirs.', n.patterns, set('patterns')),
+  return card(toggle('Toy patterns', 'Play yours on their toys from your menu, and feel theirs.', n.patterns, set('patterns')),
     n.patterns && el('div', { id: 'pattern-now', class: 'rows' }),
     n.patterns && numberRow(['Stop after', 'When others play a pattern on your toys.'], n.pattern_min, 1, 30, set('pattern_min'), 'min'),
     n.patterns && el('p', { class: 'hint foot-note' }, 'Draw yours on the website. Only friends you allow there reach your toys, while you share.'));
@@ -2066,7 +2100,7 @@ function autoCard(i) {
   } }, el('option', { value: 'friends' }, 'Friends on Nyamote'), el('option', { value: 'anyone' }, 'Anyone close by'));
   pick.value = n.auto_who;
   const who = el('div', { class: 'row' }, el('span', { class: 'dim' }, 'With'), pick);
-  return card(
+  const box = card(
     el('label', { class: 'row switch' }, el('span', {}, 'Auto share', el('span', { class: 'hint', id: 'auto-hint' })),
       el('input', { type: 'checkbox', id: 'auto-on', onchange: (e) => meet({ do: 'auto', on: e.target.checked }) }), el('span', { class: 'knob' })),
     who,
@@ -2074,6 +2108,8 @@ function autoCard(i) {
     n.auto_who === 'anyone' && n.auto_panel && el('p', { class: 'hint warn foot-note' }, 'Strangers next to you can then control all that is on your panel.'),
     toggle('Partner up', 'You become partners without asking.', n.auto_partner, set('auto_partner')),
     n.auto_who === 'anyone' && n.auto_partner && el('p', { class: 'hint warn foot-note' }, 'Strangers can then become partners and keep access to your panel.'));
+  box.id = 'auto-card';
+  return box;
 }
 
 /** The panels others gave the wearer in game. */
@@ -2108,7 +2144,7 @@ function meetAsks(s) {
 const captionSwitch = (i) => toggle('Live captions', 'Shows every word you say, uncensored, so deaf friends can read along.', i.chatbox.captions, (n, v) => { n.chatbox.captions = v; });
 
 function captionText(c, s) {
-  if (s?.pack?.is !== 'ready') return 'Needs the language pack, under Speech recognition';
+  if (s?.pack?.is !== 'ready') return 'Needs the language pack';
   const still = { no_vrchat: 'VRChat isn\'t running', muted: 'You are muted in VRChat', mute_unknown: 'Mute and unmute once in VRChat', safety: 'Paused: Safety mode is on' }[c?.still];
   if (c?.state?.is === 'failed') return c.state.why;
   return still ?? { loading: 'Starting', listening: 'Listening' }[c?.state?.is] ?? 'Not listening';
@@ -2135,7 +2171,7 @@ function voiceCards(i, live) {
     v.enabled && selectRow('Language', v.lang, SPEECH_LANGS, (n, lang) => {
       n.speech.lang = lang;
       if (n.speech.second === lang) n.speech.second = null;
-      Object.assign(n.adult.pregnancy.speech, { count: [], close: [] });
+      Object.assign(n.speech.cum, { count: [], close: [] });
     }),
     v.enabled && selectRow('Second language', second || '', [['', 'None'], ...SPEECH_LANGS.filter(([id]) => id !== v.lang)], (n, lang) => { n.speech.second = lang || null; }),
     v.enabled && second && el('p', { class: 'hint foot-note' }, 'A backup for the first. Uses about twice the memory.'),
@@ -2149,23 +2185,26 @@ function voiceCards(i, live) {
     captionSwitch(i),
     i.chatbox.captions && openRow('chatbox', i.chatbox.enabled, 'Chatbox'),
     openRow('kink', !!(i.adult.kink?.enabled && i.adult.kink.words.on), 'Kinks', 'Trigger words are in Kinks.'),
-    status?.experiment && speechSwitch(i.adult.pregnancy.speech ?? {}),
-    status?.experiment && i.adult.pregnancy.speech?.enabled && openRow('pregnancy', i.adult.pregnancy.enabled && i.adult.pregnancy.plan.run && i.adult.pregnancy.plan.sps, 'Pregnancy', 'It needs "Use Nyamote" and "From SPS" on in Pregnancy.')));
+    liveRow('Microphone', 'live-mics'),
+    el('p', { class: 'hint foot-note' }, 'It opens only for what is on here. Speech recognition alone opens nothing.')));
+  cards.push(cumCard(i, live));
+  const lesson = teachCard(i, live);
+  if (lesson) cards.push(lesson);
   return cards;
 }
 
-const HEIGHT_DID = { limit: 'already at your limit', no_height: 'VRChat hasn\'t told your height yet' };
-const HEIGHT_PAUSED = { safety: 'Paused: Safety mode is on', panel_lock: 'Paused: the panel lock is on' };
+const HEIGHT_DID = { limit: 'already at your limit', no_height: 'height not known yet', busy: 'Jackal is still busy' };
+const HEIGHT_PAUSED = { safety: 'Safety mode', panel_lock: 'panel lock' };
 
 const anyPack = (s) => s?.pack?.is === 'ready' || s?.pack2?.is === 'ready';
 function heightVoiceText(h, s) {
-  if (!anyPack(s)) return 'Needs the language pack, under Speech recognition';
+  if (!anyPack(s)) return 'Needs the language pack';
   switch (h?.state?.is) {
     case 'loading': return 'Starting';
     case 'no_vrchat': return 'VRChat isn\'t running';
-    case 'listening': return 'Listening';
+    case 'listening': return h.paused ? `Only you (${HEIGHT_PAUSED[h.paused]})` : 'Listening';
     case 'failed': return h.state.why;
-    default: return 'Not listening';
+    default: return h?.paused ? `Paused (${HEIGHT_PAUSED[h.paused]})` : 'Not listening';
   }
 }
 
@@ -2176,9 +2215,38 @@ function heightLast(h) {
   return `${l.way === 'bigger' ? 'Bigger' : 'Smaller'} (${who})${HEIGHT_DID[l.did] ? `: ${HEIGHT_DID[l.did]}` : ''}`;
 }
 
-/** Bigger and Smaller: with which system, how far, and who may say it. */
+/** What one step does from here, both ways. */
+function heightStep(h) {
+  if (!h.meters) return 'Not known yet';
+  const m = (x) => `${meters(x)} m`;
+  return [h.down && `${m(h.down)} ←`, m(h.meters), h.up && `→ ${m(h.up)}`].filter(Boolean).join(' ') + (h.up || h.down ? '' : ', at your limit');
+}
+
+const JACKAL_STEPS = [['next', 'Jackal\'s next size'], ['double', 'Double or half'], ['cm1', '1 cm'], ['cm5', '5 cm'], ['cm25', '25 cm'], ['m1', '1 m'], ['m5', '5 m'], ['m25', '25 m']];
+const JACKAL_SPEEDS = [['', 'As in my avatar\'s menu'], ['0', 'Instant'], ...['3 seconds', '5 seconds', '10 seconds', '30 seconds', '1 minute', '2 minutes', '3 minutes', '5 minutes', '10 minutes'].map((t, n) => [String(n + 1), t])];
+
+/** How much a step is, and how long it takes. */
+function stepRows(h, live) {
+  if (live.jackal) return [
+    live.jackal_fine && selectRow(['Amount', 'How much you change each time.'], h.jackal_by, JACKAL_STEPS, (n, v) => { n.height.jackal_by = v; }),
+    live.jackal_speed && selectRow(['Growth', 'How long Jackal takes for it.'], h.jackal_speed == null ? '' : String(h.jackal_speed), JACKAL_SPEEDS, (n, v) => { n.height.jackal_speed = v === '' ? null : Number(v); })];
+  const slow = h.grow_s > 0;
+  return [
+    selectRow('Change by', h.by, [['percent', 'Percent'], ['cm', 'Centimetres'], ['m', 'Metres']], (n, v) => {
+      n.height.by = v;
+      if (v === 'm') n.height.add = Math.max(1, Math.round(n.height.add));
+      if (v === 'cm' && h.by !== 'cm') n.height.add = 0.1;
+    }),
+    h.by === 'percent' ? numberRow(['Amount', 'How much you change each time.'], h.step, 1, 100, (n, v) => { n.height.step = v; }, '%')
+      : h.by === 'cm' ? numberRow(['Amount', 'How much you change each time.'], Math.round(h.add * 100), 1, 1000, (n, v) => { n.height.add = v / 100; }, 'cm')
+        : numberRow(['Amount', 'How much you change each time.'], Math.round(h.add), 1, 100, (n, v) => { n.height.add = v; }, 'm'),
+    selectRow('Growth', slow ? 'slow' : 'now', [['now', 'Instant'], ['slow', 'Slow']], (n, v) => { n.height.grow_s = v === 'slow' ? 10 : 0; }),
+    slow && numberRow(['Takes', 'How long one step lasts.'], h.grow_s, 1, 3600, (n, v) => { n.height.grow_s = v; }, 's')];
+}
+
+/** Bigger and Smaller: with which system, how far, how fast, and who may say it. */
 function heightCards(i) {
-  const h = i.height, on = h.enabled, jackal = !!status?.integrations?.height?.jackal;
+  const h = i.height, on = h.enabled, live = status?.integrations?.height ?? {}, jackal = !!live.jackal;
   const [lo, hi] = jackal ? [0.01, 10000] : [0.1, 100];
   const limit = (title, key) => {
     const input = el('input', { type: 'number', min: String(lo), max: String(hi), step: '0.1', 'aria-label': title, onchange: (e) => {
@@ -2199,9 +2267,9 @@ function heightCards(i) {
     on && el('p', { class: 'hint foot-note' }, jackal ? 'Uses Jackal Scaling on this avatar. Its OSC program has to run.' : 'Works in worlds that allow avatar scaling.'),
     on && limit('Smallest', 'min'),
     on && limit('Biggest', 'max'),
-    on && (jackal ? el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Step'), el('span', {}, 'Jackal\'s next size'))
-      : numberRow(['Step', 'How much you change each time.'], h.step, 1, 100, (n, v) => { n.height.step = v; }, '%')),
+    ...(on ? stepRows(h, live) : []),
     on && liveRow('Height now', 'live-height'),
+    on && liveRow('Step', 'live-height-step'),
     on && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Try it'), el('span', { class: 'num' }, press('smaller', 'Smaller'), press('bigger', 'Bigger'))))];
   if (!on) return cards;
   if (!i.speech.enabled || !h.voice) {
@@ -2218,48 +2286,59 @@ function heightCards(i) {
   crowd.checked = h.others;
   cards.push(card(el('div', { class: 'row head' }, 'With your voice'),
     toggle('Voice control', 'Your microphone is on while VRChat runs, even when muted there. It can pick up people in your room.', h.mic, (n, v) => { n.height.mic = v; }),
-    status?.experiment && el('label', { class: 'row switch' }, el('span', {}, 'People close to me can say it (experimental)',
+    el('label', { class: 'row switch' }, el('span', {}, 'People close to me can say it',
       el('span', { class: 'hint' }, 'Listens to everyone you can hear. Only close voices count.')), crowd, el('span', { class: 'knob' })),
-    status?.experiment && h.others && numberRow(['Loudness', 'How loud others have to be.'], h.loud, 1, 100, (n, v) => { n.height.loud = v; }, '/ 100'),
-    status?.experiment && h.others && el('p', { class: 'hint foot-note' }, 'Higher: only people right next to you. Loud music counts too.'),
-    status?.experiment && h.others && liveRow('Other people', 'live-height-others'),
+    h.others && numberRow(['Loudness', 'How loud others have to be.'], h.loud, 1, 100, (n, v) => { n.height.loud = v; }, '/ 100'),
+    h.others && el('p', { class: 'hint foot-note' }, 'Higher: only people right next to you. Loud music counts too.'),
     liveRow('Status', 'live-height-voice'),
-    liveRow('Last heard', 'live-height-last')));
+    liveRow('Last heard', 'live-height-last'),
+    el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Not understood?'), el('button', { class: 'small', onclick: () => goTeach({ what: 'bigger', phrase: '' }) }, 'Teach it'))));
   return cards;
 }
 
-/** The speech test's switch, under Speech recognition. */
-function speechSwitch(cfg) {
+/** The switches of what counts when the wearer says that they finish. The same ones are on those pages. */
+const CUM_USES = [
+  ['SPS stats', 'Counts it as finishing once.', (i) => i.adult.sps, 'voice', (i) => i.adult.sps.enabled],
+  ['Pregnancy', 'Counts it as a try with your partner.', (i) => i.adult.pregnancy, 'voice', (i) => i.adult.pregnancy.enabled],
+  ['Cum effect', 'Starts it on your avatar.', (i) => i.adult.sps.effect, 'voice', (i) => i.adult.sps.enabled && i.adult.sps.effect.on],
+];
+const cumUsed = (i) => i.speech.cum.enabled && CUM_USES.some(([, , at, key, on]) => on(i) && at(i)[key]);
+/** The wearer's own voice can count. */
+const cumTalks = (i) => i.speech.enabled && i.speech.cum.enabled && i.speech.cum.mic && i.speech.cum.plug && i.speech.cum.counts;
+
+/** On the page of one that uses it. */
+function cumRow(i, name) {
+  const [, hint, at, key] = CUM_USES.find(([n]) => n === name);
+  return toggle('By voice', cumTalks(i) ? hint : 'Needs "My voice counts" in Speech recognition.', at(i)[key], (n, v) => { at(n)[key] = v; });
+}
+
+/** Phrases like "I'm cumming": what is listened to, what uses it, and what it heard. */
+function cumCard(i, live) {
+  const s = live.speech ?? {}, cfg = i.speech.cum, set = (f) => (n, v) => { n.speech.cum[f] = v; };
   const on = el('input', { type: 'checkbox', onchange: async (e) => {
     const yes = e.target.checked;
     if (yes && !await ask('Listens to everyone you can hear while someone is in you or you are in them, and just after. Never saved or sent. Let the people you\'re with know.',
       { title: 'Listen for phrases?', ok: 'Turn on' })) { e.target.checked = false; return; }
-    saveInteg((n) => { n.adult.pregnancy.speech.enabled = yes; if (yes) n.adult.pregnancy.speech.plug = true; });
+    saveInteg((n) => { n.speech.cum.enabled = yes; if (yes) n.speech.cum.plug = true; });
   } });
-  on.checked = !!cfg.enabled;
-  const head = el('label', { class: 'row switch' }, el('span', {}, 'Pregnancy speech test (experimental)',
-    el('span', { class: 'hint' }, 'Listens for phrases like "I\'m cumming". A test, unless your own voice counts.')), on, el('span', { class: 'knob' }));
-  return head;
-}
-
-/** The speech test in Pregnancy, while it is on, and only for accounts whose group may try new features. */
-function speechCard(c, live) {
-  const s = live.speech ?? {}, cfg = c.speech ?? {};
-  if (!status?.experiment || !integ.speech.enabled || !cfg.enabled) return null;
-  const set = (f) => saveInteg((n) => f(n.adult.pregnancy.speech));
+  on.checked = cfg.enabled;
   const phrases = (title, key, usual) => {
     const box = el('textarea', { rows: '3', spellcheck: 'false', maxlength: '2400', placeholder: (usual ?? []).join('\n'), 'aria-label': title,
-      onchange: (e) => set((x) => { x[key] = e.target.value.split('\n').map((l) => l.trim().slice(0, 60)).filter(Boolean).slice(0, 40); }) });
+      onchange: (e) => saveInteg((n) => { n.speech.cum[key] = e.target.value.split('\n').map((l) => l.trim().slice(0, 60)).filter(Boolean).slice(0, 40); }) });
     box.value = (cfg[key] ?? []).join('\n');
     return el('div', { class: 'row field' }, el('span', {}, title, el('span', { class: 'hint' }, 'One per line. Leave empty for the usual ones.')), box);
   };
-  return card(el('div', { class: 'row head' }, 'Speech test (experimental)', el('button', { class: 'small', onclick: () => goTo('speech') }, 'Speech recognition')),
+  const head = el('label', { class: 'row switch' }, el('span', {}, 'Cumming (NSFW)', el('span', { class: 'hint' }, 'Listens for phrases like "I\'m cumming".')), on, el('span', { class: 'knob' }));
+  if (!cfg.enabled) return card(head);
+  return card(head,
     liveRow('Status', 'live-speech'),
     el('p', { class: 'hint foot-note', id: 'live-speech-why' }),
-    toggle('My microphone', 'As well as what you hear in VRChat.', cfg.mic, (n, v) => { n.adult.pregnancy.speech.mic = v; }),
-    toggle('While inside someone', 'Listens to everyone you can hear while you are in someone, and 15 seconds after.', cfg.plug, (n, v) => { n.adult.pregnancy.speech.plug = v; }),
-    cfg.plug && cfg.mic && toggle('My voice counts', 'Say you\'re cumming while in someone and it counts. Only your microphone.', cfg.counts, (n, v) => { n.adult.pregnancy.speech.counts = v; }),
-    cfg.plug && cfg.mic && cfg.counts && !spsCock(integ) && !c.plan.sire && el('p', { class: 'hint warn foot-note' }, 'Nothing to count yet. Needs SPS stats and a cock on the Body page.'),
+    ...CUM_USES.map(([name, hint, at, key, there]) => toggle(`For ${name}`, there(i) ? hint : `${name} is off now.`, at(i)[key], (n, v) => { at(n)[key] = v; })),
+    !cumUsed(i) && el('p', { class: 'hint warn foot-note' }, 'Nothing uses it yet, so it doesn\'t listen.'),
+    toggle('My microphone', 'As well as what you hear in VRChat.', cfg.mic, set('mic')),
+    toggle('While inside someone', 'Listens to everyone you can hear while you are in someone, and 15 seconds after.', cfg.plug, set('plug')),
+    cfg.plug && cfg.mic && toggle('My voice counts', 'Say you\'re cumming while in someone and it counts. Only your microphone.', cfg.counts, set('counts')),
+    cfg.plug && cfg.mic && cfg.counts && !spsCock(i) && !i.adult.pregnancy.plan.sire && el('p', { class: 'hint warn foot-note' }, 'Nothing to count yet. Needs SPS stats and a cock on the Body page.'),
     phrases('These count', 'count', s.count),
     phrases('These mean they are close', 'close', s.close),
     s.unknown?.length > 0 && el('p', { class: 'hint warn foot-note' }, `This language pack doesn't know: ${s.unknown.join(', ')}`),
@@ -2269,6 +2348,69 @@ function speechCard(c, live) {
       el('span', { class: 'dim' }, h.kind === 'close' ? 'Close' : HEARD[h.outcome])))
       : [el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Nothing yet.'))]));
 }
+
+// ---- Teach it ----
+
+const teach = (cmd) => invoke('teach', { cmd }).catch(showIntegError);
+const TEACH_SAYS = { learned: 'Learned', known: 'Understood already', common: 'Too common to use', full: 'No room for more' };
+/** The phrase in the list. */
+let teachPick = '';
+
+const teachName = (t) => ({ bigger: 'Bigger', smaller: 'Smaller' }[t.what] ?? `"${t.phrase}"`);
+
+/** Every phrase that something listens for now. */
+function teachList(i, live) {
+  const s = live.speech ?? {}, own = (key) => (i.speech.cum[key]?.length ? i.speech.cum[key] : s[key] ?? []);
+  const list = [];
+  if (i.height.voice) list.push({ what: 'bigger', phrase: '' }, { what: 'smaller', phrase: '' });
+  if (i.speech.cum.enabled) for (const what of ['count', 'close']) list.push(...own(what).map((phrase) => ({ what, phrase })));
+  if (i.adult.kink?.enabled && i.adult.kink.words.on) list.push(...i.adult.kink.words.list.filter((w) => w.phrase.trim()).map((w) => ({ what: 'word', phrase: w.phrase })));
+  return list;
+}
+
+/** From a trigger word or Height: that one is picked already. */
+function goTeach(target) {
+  teachPick = JSON.stringify(target);
+  goTo('speech');
+  $('teach-card')?.scrollIntoView({ block: 'center' });
+}
+
+function teachCard(i, live) {
+  const t = live.teach ?? {}, list = teachList(i, live), ready = live.speech?.pack?.is === 'ready';
+  if (!list.length && !t.learned?.length) return null;
+  const pick = el('select', { 'aria-label': 'Phrase', onchange: () => { teachPick = pick.value; } }, ...list.map((x) => el('option', { value: JSON.stringify(x) }, teachName(x))));
+  if (list.some((x) => JSON.stringify(x) === teachPick)) pick.value = teachPick;
+  pick.disabled = !!t.on;
+  const result = ([text, how]) => el('div', { class: 'row' }, el('span', { class: 'ellipsis' }, text ? `"${text}"` : 'Nothing clear'),
+    el('span', { class: 'dim' }, how.is === 'taken' ? `Means "${how.of}" already` : TEACH_SAYS[how.is] ?? ''));
+  const box = card(el('div', { class: 'row head' }, 'Teach it'),
+    el('p', { class: 'hint foot-note' }, 'Not understood? Say a phrase three times and it learns how you say it.'),
+    list.length > 0 && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Phrase'), pick),
+    list.length > 0 && el('div', { class: 'row' }, el('span', { id: 'live-teach', class: 'dim' }, '-'),
+      t.on ? el('button', { class: 'small', onclick: () => teach({ do: 'stop' }) }, 'Stop')
+        : el('button', { class: 'small primary', ...(ready ? {} : { disabled: '' }), onclick: () => pick.value && teach({ do: 'start', target: JSON.parse(pick.value) }) }, 'Teach')),
+    ...(t.heard ?? []).map(result),
+    t.learned?.length > 0 && el('div', { class: 'row head' }, 'Learned',
+      el('button', { class: 'small', onclick: async () => {
+        if (await ask('It goes back to the usual way to understand you.', { title: 'Forget all it learned?', ok: 'Forget', danger: true })) teach({ do: 'forget_all' });
+      } }, 'Forget all')),
+    ...(t.learned ?? []).map((l) => el('div', { class: 'row' },
+      el('span', { class: 'ellipsis' }, `"${l.said}"`, el('span', { class: 'hint' }, `Means ${teachName(l)}${l.lang === i.speech.lang ? '' : `, in ${SPEECH_LANGS.find(([id]) => id === l.lang)?.[1] ?? l.lang}`}`)),
+      el('button', { class: 'small', 'aria-label': `Forget "${l.said}"`, onclick: () => teach({ do: 'forget', learned: l }) }, 'Forget'))),
+    el('p', { class: 'hint foot-note' }, 'Only the words are kept, on this PC. Only your safeword still works while you teach.'));
+  box.id = 'teach-card';
+  return box;
+}
+
+function teachText(t, s) {
+  if (s?.pack?.is !== 'ready') return 'Needs the language pack';
+  if (t?.on) return t.state?.is === 'listening' ? `Say it now (${Math.min((t.heard?.length ?? 0) + 1, t.times)} of ${t.times})` : 'Starting';
+  if (t?.state?.is === 'failed') return t.state.why;
+  return t?.state?.is === 'unsupported' ? 'Not on this system' : t?.about ? 'Done, the microphone is closed' : 'Ready';
+}
+
+const MIC_USES = { height: 'Height', words: 'Trigger words', cum: 'Cumming', captions: 'Live captions', teach: 'Teach it' };
+const micText = (list) => (list?.length ? `On: ${list.map((m) => MIC_USES[m] ?? m).join(', ')}` : 'Off');
 
 function renderLive() {
   const live = status?.integrations;
@@ -2287,7 +2429,7 @@ function renderLive() {
     set(`live-counter-${c.kind}`, c.source ? `${c.session} this session, from ${c.source}` : unworn('No sensor on this avatar'));
   }
   const carried = live.pregnancy ?? live.preg?.kept;
-  set('live-pregnancy', carried ? pregText(carried) : unworn('No pregnancy system on this avatar'));
+  set('live-pregnancy', carried ? pregText(carried) : unworn('Not on this avatar'));
   set('live-preg-by', pregBy(live));
   set('live-speech', speechText(live.speech));
   const why = $('live-speech-why'), idle = live.speech?.state?.is === 'waiting' && anyPack(live.speech);
@@ -2295,6 +2437,8 @@ function renderLive() {
     why.hidden = !idle;
     why.textContent = idle ? QUIET[live.speech.quiet] ?? '' : '';
   }
+  set('live-mics', micText(live.mics));
+  set('live-teach', teachText(live.teach, live.speech));
   set('live-speech-pack', packText(live.speech?.pack));
   set('live-speech-pack2', packText(live.speech?.pack2));
   set('meet-panel', meetKind() === 'panel' ? 'Stop' : 'Share');
@@ -2304,16 +2448,20 @@ function renderLive() {
   const auto = $('auto-on'), has = live.meet?.auto;
   if (auto) {
     auto.checked = has === true;
-    auto.disabled = has == null;
-    $('auto-hint').textContent = has != null ? 'The same switch is in your avatar\'s menu.' : status.avatar_id ? 'Update your avatar with our newest Unity package.' : 'Waiting for VRChat.';
+    // The rest is about what this switch does.
+    for (const x of $('auto-card').querySelectorAll('input, select')) x.disabled = has == null;
+    $('auto-hint').textContent = lacks(has != null, live) ?? 'The same switch is in your avatar\'s menu.';
   }
+  const link = live.together ?? {};
+  set('linked-now', link.linked?.length ? link.linked.map(pregBook.who).join(', ') : 'Nobody');
+  set('linked-hint', lacks(link.crystal, live) ?? 'You both get a crystal above your head.');
   kinkCards.draw(live);
   set('live-caption', captionText(live.caption, live.speech));
   set('live-caption-text', live.caption?.text || 'Nothing');
   const h = live.height ?? {};
-  set('live-height', h.meters ? `${meters(h.meters)} m` : 'VRChat hasn\'t told it yet');
+  set('live-height', h.meters ? `${meters(h.meters)} m${h.goal ? `, going to ${meters(h.goal)} m` : ''}` : 'Not known yet');
+  set('live-height-step', heightStep(h));
   set('live-height-voice', heightVoiceText(h, live.speech));
-  set('live-height-others', HEIGHT_PAUSED[h.paused] ?? 'Listening while VRChat runs');
   set('live-height-last', heightLast(h));
   const sockets = live.preg?.sockets ?? 0;
   set('live-preg-sockets', sockets ? plural(sockets, 'socket', 'sockets') : unworn('None on this avatar'));

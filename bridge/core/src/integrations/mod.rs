@@ -226,14 +226,16 @@ impl Default for LeashSettings {
 }
 
 /// Speech recognition on this PC, for the integrations that use it: each has its own switch
-/// (`height.voice`, `adult.pregnancy.speech.enabled`) that works only while this is on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+/// (`height.voice`, `chatbox.captions`, `cum`, trigger words) that works only while this is on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct VoiceSettings {
     pub enabled: bool,
     pub lang: crate::speech::Lang,
     /// Listened for at the same time, and used when the first language heard nothing.
     pub second: Option<crate::speech::Lang>,
+    /// Phrases like "I'm cumming". Pregnancy, SPS stats and the cum effect each have a switch to use it.
+    pub cum: crate::speech::SpeechSettings,
 }
 
 impl VoiceSettings {
@@ -254,6 +256,36 @@ pub struct ChatboxSettings {
     pub captions_muted: bool,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepBy {
+    #[default]
+    Percent,
+    Cm,
+    M,
+}
+
+/// What Jackal can do in one step, in the order of its own menu.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JackalStep {
+    /// Its next size.
+    #[default]
+    Next,
+    /// Twice or half as tall.
+    Double,
+    Cm1,
+    Cm5,
+    Cm25,
+    M1,
+    M5,
+    M25,
+}
+
+impl JackalStep {
+    pub const ALL: [Self; 8] = [Self::Next, Self::Double, Self::Cm1, Self::Cm5, Self::Cm25, Self::M1, Self::M5, Self::M25];
+}
+
 /// The avatar's height, changed by saying "Bigger" or "Smaller" or with the window's buttons.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -262,13 +294,23 @@ pub struct HeightSettings {
     /// It never goes past these, in metres.
     pub min: f32,
     pub max: f32,
-    /// Percent per step, 1–100. Jackal goes to its next size instead.
+    /// How much one step is with VRChat's scaling: percent, or an amount.
+    pub by: StepBy,
+    /// Percent per step, 1–100.
     pub step: u8,
+    /// Metres per step, 0.01–100, whether the window shows them as cm or m.
+    pub add: f32,
+    /// Seconds one step takes with VRChat's scaling, up to an hour. 0: at once.
+    pub grow_s: u16,
+    /// How much one step is with Jackal.
+    pub jackal_by: JackalStep,
+    /// Jackal's speed, 0–9. None: what the wearer has set in the avatar's menu.
+    pub jackal_speed: Option<u8>,
     /// Speech recognition listens for "Bigger" and "Smaller".
     pub voice: bool,
     /// The wearer's own microphone is listened to.
     pub mic: bool,
-    /// People heard in VRChat may say it too (only for groups that may try new features).
+    /// People heard in VRChat may say it too.
     pub others: bool,
     /// How loud someone else has to be, 0–100. VRChat makes far voices quieter.
     pub loud: u8,
@@ -276,7 +318,7 @@ pub struct HeightSettings {
 
 impl Default for HeightSettings {
     fn default() -> Self {
-        Self { enabled: false, min: 0.2, max: 5.0, step: 10, voice: false, mic: true, others: false, loud: 50 }
+        Self { enabled: false, min: 0.2, max: 5.0, by: StepBy::Percent, step: 10, add: 0.1, grow_s: 0, jackal_by: JackalStep::Next, jackal_speed: None, voice: false, mic: true, others: false, loud: 50 }
     }
 }
 
@@ -347,8 +389,6 @@ impl Default for VestSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct AdultSettings {
-    /// The window shows cum in realistic amounts. Kept are always the fantasy ones, so past numbers follow.
-    pub real_amounts: bool,
     /// By avatar id: what the wearer is on it.
     pub bodies: BTreeMap<String, crate::species::Body>,
     pub openshock: OpenShockSettings,
@@ -387,8 +427,10 @@ pub struct SpsSettings {
     pub partners: bool,
     /// Seconds of contact that make someone a partner, 5–600.
     pub partner_s: u16,
-    /// Zones that move together count as one partner (only for groups that may try new features).
+    /// Zones that move together count as one partner.
     pub rhythm: bool,
+    /// The wearer saying it counts here, through `speech.cum`.
+    pub voice: bool,
     /// Each finish is less than the one before, until they rested.
     pub recover: bool,
     /// Minutes from empty to full, 5–600.
@@ -401,7 +443,7 @@ pub struct SpsSettings {
 
 impl Default for SpsSettings {
     fn default() -> Self {
-        Self { enabled: false, idle_min: 5, show: SpsShow::default(), chatbox: false, chat_text: "♡ {thrusts} thrusts in {time}".into(), partners: false, partner_s: 30, rhythm: false, recover: true, recover_min: 30, effect: Default::default(), reacts: Default::default() }
+        Self { enabled: false, idle_min: 5, show: SpsShow::default(), chatbox: false, chat_text: "♡ {thrusts} thrusts in {time}".into(), partners: false, partner_s: 30, rhythm: false, voice: false, recover: true, recover_min: 30, effect: Default::default(), reacts: Default::default() }
     }
 }
 
@@ -525,8 +567,8 @@ pub struct PregnancySettings {
     pub cutaway: bool,
     /// The womb's color in the bridge window as `#rrggbb`; empty: its own pink. Panels never get it.
     pub womb_color: String,
-    /// The speech test (only for groups that may try new features).
-    pub speech: crate::speech::SpeechSettings,
+    /// Saying it counts here too, through `speech.cum`.
+    pub voice: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -786,7 +828,7 @@ pub enum Event {
     Locks { service: locks::LockService, locks: Vec<locks::LockFound> },
     /// The service did not take a change of the timer.
     LockRefused { service: locks::LockService, seconds: i32 },
-    /// The speech test, and the voice control of the height.
+    /// Everything that listens.
     Speech(crate::speech::SpeechEvent),
     /// Something the wearer should know (a device refused, a token is wrong).
     Problem { title: String, body: String },

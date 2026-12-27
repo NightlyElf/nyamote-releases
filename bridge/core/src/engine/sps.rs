@@ -179,6 +179,7 @@ impl Engine {
     pub fn sps_reset(&mut self) -> Vec<Action> {
         self.sps.book = Book::default();
         self.sps.tracker.clear();
+        self.taken.clear();
         self.sps.live.rev += 1;
         self.sps.shown_at = 0;
         self.sps.sent_at = 0;
@@ -188,11 +189,18 @@ impl Engine {
     /// Another instance: whoever comes now is someone new.
     pub(super) fn new_company(&mut self) {
         self.sps.tracker.new_partner();
+        self.near_forget();
+    }
+
+    /// The book changed in the middle of a session: keep it, and let the window read it again.
+    pub(super) fn sps_changed(&mut self, out: &mut Vec<Action>) {
+        self.sps.live.rev += 1;
+        out.push(Action::SaveSps(Box::new(self.sps.book.clone())));
     }
 
     /// The avatar or the settings changed: which zones are there now.
     pub(super) fn refresh_sps(&mut self) {
-        let on = self.integ.settings.adult.sps.enabled || self.integ.settings.adult.thrust.enabled || self.preg_wants_zones() || self.vore_wants_zones() || self.kink_wants_zones();
+        let on = self.integ.settings.adult.sps.enabled || self.integ.settings.adult.thrust.enabled || self.preg_wants_zones() || self.voice_on() || self.vore_wants_zones() || self.kink_wants_zones();
         let found = match &self.avatar {
             Some(a) if on => depth::zones(a.params.keys().map(String::as_str)),
             _ => Vec::new(),
@@ -201,6 +209,7 @@ impl Engine {
         if found.len() != s.zones.len() || found.iter().zip(&s.zones).any(|(a, b)| !a.same(b)) {
             s.zones = found;
             s.tracker.forget_zones();
+            self.taken.forget_holes();
         }
         s.shown_at = 0;
         self.refresh_body();
@@ -233,7 +242,7 @@ impl Engine {
         let mut out = Vec::new();
         let cfg = self.integ.settings.adult.sps.clone();
         let due = self.sps.shown_at == 0 || !(0..SHOW_EVERY).contains(&(now - self.sps.shown_at));
-        if due && !self.sps.zones.is_empty() && (cfg.enabled || self.integ.settings.adult.thrust.enabled) {
+        if due && !self.sps.zones.is_empty() && (cfg.enabled || self.integ.settings.adult.thrust.enabled || (self.voice_on() && !self.preg.loading)) {
             self.sps_wake(&mut out);
         }
         // One reading for everyone: a zone learns a plug's length from one reading to the next.
@@ -255,8 +264,9 @@ impl Engine {
             self.vore_save(&mut out);
         }
         self.vest_tick(&mut out, deepest);
-        self.speech_watch(&mut out, &zones, &depths, now);
-        self.size_watch(&mut out);
+        self.voice_watch(&mut out, &zones, &depths, now);
+        self.teach_tick(&mut out, now);
+        self.size_watch(&mut out, now);
         self.caption_watch(&mut out, now);
         self.count_news(&mut out);
         let body = due && self.body_changed();
@@ -279,6 +289,7 @@ impl Engine {
             self.sps.live = quiet;
             return (out, new);
         }
+        self.taken_watch(&mut out, &zones, &depths, now);
         let readings: Vec<Reading> =
             zones.iter().zip(depths).map(|(z, depth)| Reading { kind: z.kind, name: &z.name, depth }).collect();
         let plug = readings.iter().filter(|r| r.kind == ZoneKind::Plug).flat_map(|r| r.depth).fold(0.0, f32::max);
@@ -286,9 +297,8 @@ impl Engine {
         let shot = cock.then(|| self.shot(now));
         // Rounded, so the window isn't redrawn for a hair.
         let tall = self.last_tall().filter(|_| cock).map(|m| (m * 100.0).round() / 100.0);
-        let rhythm = cfg.rhythm && self.status.experiment;
         let s = &mut self.sps;
-        s.tracker.rhythm = rhythm;
+        s.tracker.rhythm = cfg.rhythm;
         let idle = i64::from(cfg.idle_min.clamp(1, 60)) * 60_000;
         let (records, sessions) = (s.book.records.clone(), s.book.total.sessions);
         s.tracker.partner_ms = cfg.partners.then(|| partner_ms(cfg.partner_s));
@@ -709,6 +719,25 @@ mod tests {
         let sum = r.e.sps_view(r.now).total;
         assert_eq!((sum.came, sum.ml.round()), (1, 200.0));
         assert!((4..=12).contains(&sum.eggs), "{}", sum.eggs);
+    }
+
+    #[test]
+    fn swollen_balls_count_as_the_wearer_has_them() {
+        use crate::engine::tests::AV;
+        let mut r = Rig::new(|s| s.recover = false);
+        r.e.on_avatar(desc_with(&[("OGB/Pen/HorseCock/PenOthers", ParamKind::Float), ("Cock/BallSize", ParamKind::Float)]));
+        r.e.on_param("Cock/BallSize", Value::Float(0.2));
+        r.ticks(20);
+        let shot = |r: &Rig| r.e.status().integrations.sps.shot;
+        let own = shot(&r);
+        // As cock vore, heat and backed up balls leave it: moved, with the wearer's own size kept.
+        r.e.vore.book.was.entry(AV.into()).or_default().insert("Cock/BallSize".into(), 0.2);
+        r.e.on_param("Cock/BallSize", Value::Float(0.9));
+        r.e.vore.book.was.entry(AV.into()).or_default().insert("Cock/BallSize".into(), 0.2);
+        assert_eq!(r.e.balls(), Some(0.2));
+        assert_eq!(r.e.shot(r.now).ml, own);
+        r.e.vore.book.was.clear();
+        assert!(r.e.shot(r.now).ml > own, "the wearer's own choice does count");
     }
 
     #[test]

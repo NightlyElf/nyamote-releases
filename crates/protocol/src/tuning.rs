@@ -32,7 +32,7 @@ pub struct Tuning {
     /// The share that is left after a finish, and the least it goes down to.
     pub keeps: f64,
     pub least: f64,
-    /// What someone of unknown size leaves inside, in ml.
+    /// What someone of unknown size leaves inside, in ml. The built-in numbers follow `ml`: see [`Tuning::settled`].
     pub inside: [u32; 2],
     /// The chance of getting pregnant in percent, for each fertile level.
     pub chances: [u8; 4],
@@ -90,6 +90,17 @@ impl Tuning {
         self.species.get(&s).copied().unwrap_or(Kind { much: s.factor(), eggs: s.eggs() })
     }
 
+    /// With `inside` still as it is built in, it goes along with `ml`: twice as much each time is also twice as much
+    /// from someone of unknown size. Other numbers there stay as they are. Doing it again changes nothing.
+    pub fn settled(self) -> Self {
+        let d = Self::default();
+        if self.inside != d.inside {
+            return self;
+        }
+        let by = near(self.ml, 1.0, 10_000.0, d.ml) / d.ml;
+        Self { inside: span(d.inside.map(|v| (f64::from(v) * by).round() as u32), 1, 100_000), ..self }
+    }
+
     /// Cut to what makes sense, whoever sent it. Complete: every species is in it.
     pub fn tidy(self) -> Self {
         let d = Self::default();
@@ -134,6 +145,23 @@ mod tests {
         let d = Tuning::default();
         assert_eq!(d.clone().tidy(), d);
         assert_eq!(serde_json::from_str::<Tuning>(&serde_json::to_string(&d).unwrap()).unwrap(), d);
+    }
+
+    #[test]
+    fn inside_goes_along_with_the_amount_until_it_is_set() {
+        let of = |ml, inside| Tuning { ml, inside, ..Tuning::default() }.tidy().settled();
+        assert_eq!(Tuning::default().settled(), Tuning::default());
+        assert_eq!(of(250.0, [36, 128]).inside, [72, 256]);
+        assert_eq!(of(4.0, [36, 128]).inside, [1, 4]);
+        assert_eq!(of(0.0, [36, 128]).inside, [1, 1]);
+        assert_eq!(of(250.0, [10, 20]).inside, [10, 20], "set by hand");
+        // What a server settled before is the same on a bridge that does it too.
+        for ml in [1.0, 60.0, 124.0, 125.4, 126.0, 250.0, 9_999.0] {
+            let t = of(ml, [36, 128]);
+            assert_eq!(t.clone().tidy().settled(), t);
+        }
+        // Saved as it was set, so another amount later still takes it along.
+        assert_eq!(Tuning { ml: 250.0, ..Tuning::default() }.tidy().inside, [36, 128]);
     }
 
     #[test]

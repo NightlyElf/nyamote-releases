@@ -110,16 +110,25 @@ pub(super) struct Robot {
     sent_at: i64,
 }
 
+/// Torinyan's robots, by the sliders of their lights: VRChat doesn't always tell an avatar's name.
+pub(super) fn known<'a>(mut names: impl Iterator<Item = &'a str>) -> Option<&'static str> {
+    names.find_map(|n| match plain(n) {
+        "ban_emission" | "ban_hue" | "ban_lightning" | "ban_lightvolumes" => Some("BAN robot"),
+        "emis_tune" => Some("Runa robot"),
+        _ => None,
+    })
+}
+
 impl Engine {
     pub(super) fn refresh_robot(&mut self) {
         let cfg = &self.integ.settings.robot;
-        let picked = self.body().and_then(|b| b.species) == Some(Species::Robot);
+        let picked = self.body().and_then(|b| b.species);
         let mut live = RobotLive { on: self.robot.live.on, ..RobotLive::default() };
         if let Some(a) = self.avatar.as_ref().filter(|_| cfg.enabled) {
-            let hinted = || species::hints(a.name.as_deref(), std::iter::empty(), a.params.values().map(|p| (p.name.as_str(), p.kind))).iter().any(|h| h.is(Species::Robot));
-            // Robots whose name VRChat doesn't tell.
-            let known = || a.params.keys().any(|n| n.starts_with("ban_") || n == "emis_tune");
-            live.robot = picked || hinted() || known();
+            // Only the avatar's own name: a robot's cock can be on any avatar.
+            let hinted = || species::hints(a.name.as_deref(), std::iter::empty(), std::iter::empty()).iter().any(|h| h.is(Species::Robot));
+            // What the wearer picked wins, either way.
+            live.robot = picked.map_or_else(|| hinted() || known(a.params.keys().map(String::as_str)).is_some(), |s| s == Species::Robot);
             let named = |own: &str| a.params.values().find(|p| p.name == own).or_else(|| a.params.values().find(|p| plain(&p.name) == plain(own)));
             let slider = |own: &str, of, not, also| match own.trim() {
                 "" => find(a.params.values(), of, not, also),
@@ -164,7 +173,7 @@ impl Engine {
         let cfg = self.integ.settings.robot.clone();
         let ready = cfg.enabled && self.robot.live.robot && !self.safe_mode && self.safety == 0 && !self.preg.more.vrc_safe;
         let bpm = self.status.integrations.heart_rate.filter(|b| cfg.heart && *b > 0).map(f64::from);
-        let toy = self.integ.toy_levels.values().copied().filter(|_| cfg.toys).fold(0.0, f32::max);
+        let toy = if cfg.toys { self.viewer_toys() } else { 0.0 };
         let deep = if cfg.depth { deepest } else { 0.0 };
         let hot = self.aroused().filter(|v| cfg.arousal && *v > 0.05).unwrap_or(0.0);
         let r = &mut self.robot;
@@ -457,6 +466,24 @@ mod tests {
         s.adult.bodies.insert(id, crate::species::Body { species: Some(crate::species::Species::Robot), ..Default::default() });
         r.e.set_integrations(s);
         assert!(!r.run(1_000, "Emission").is_empty() && r.e.robot_words());
+    }
+
+    #[test]
+    fn another_species_or_only_a_robots_cock_is_no_robot() {
+        let mut r = Rig::new(BAN, |_| ());
+        r.e.status.integrations.heart_rate = Some(90);
+        assert!(!r.run(1_000, "ban_emission").is_empty() && r.e.robot_words());
+        let mut s = r.e.integrations().clone();
+        let id = r.e.avatar.as_ref().unwrap().id.clone();
+        s.adult.bodies.insert(id, crate::species::Body { species: Some(Species::Canine), ..Default::default() });
+        r.e.set_integrations(s);
+        assert_eq!(r.run(1_000, "ban_emission"), [0.5], "only the wearer's own comes back");
+        assert!(!r.e.robot_words() && !r.e.status.integrations.robot.robot);
+        for names in [&[("Robot Cock", Bool), ("Emission", Float)][..], &[("ban_hammer", Bool), ("Emission", Float)]] {
+            let mut r = Rig::new(names, |_| ());
+            r.e.status.integrations.heart_rate = Some(90);
+            assert!(r.run(1_000, "Emission").is_empty(), "{names:?}");
+        }
     }
 
     #[test]

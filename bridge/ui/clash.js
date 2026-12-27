@@ -1,0 +1,64 @@
+// One parameter picked by hand for two features: they would fight over it, or one would set off the other. Says so
+// where either of them is set. Uses the helpers of app.js, which runs after this file.
+'use strict';
+
+const clashes = (() => {
+  /** VRCFury puts a number before the names it makes, a new one with every upload. */
+  const plain = (name) => name.trim().replace(/^VF\d+_(?=.)/, '');
+  const WAY = { oral: 'Oral vore', cock: 'Cock vore', breast: 'Breast vore', anal: 'Anal vore' };
+  /** The part that a kind of vore grows, as the Body page calls it. */
+  const PART = { oral: 'belly', cock: 'balls', breast: 'breasts', anal: 'butt' };
+
+  /** Every pick that is in use: where it is set, what for, and whether Nyamote moves it. */
+  function picks(i) {
+    const out = [], a = i.adult, k = a.kink ?? {}, r = a.sps.reacts ?? {}, b = a.bodies[status?.avatar_id] ?? {};
+    const add = (page, name, param, on, moves, part) => { if (on && param?.trim()) out.push({ page, name, param: plain(param), moves, part }); };
+    add('counters', 'Headpats', i.counters.headpat.param, i.counters.headpat.enabled);
+    add('counters', 'Boops', i.counters.boop.param, i.counters.boop.enabled);
+    add('sps', 'Thrust counter', a.thrust.param, a.thrust.enabled);
+    if (a.sps.enabled) {
+      add('sps', 'Cum effect', a.sps.effect.param, a.sps.effect.on, true);
+      add('sps', 'Get hard', r.hard_param, r.hard, true);
+      add('sps', 'Throb', r.throb_param, r.throb, true);
+      add('sps', 'Condom fills', r.condom_param, r.condom, true);
+    }
+    add('robot', 'Robot light', i.robot?.light_param, i.robot?.enabled, true);
+    add('robot', 'Robot color', i.robot?.color_param, i.robot?.enabled && i.robot.color, true);
+    add('pregnancy', 'Finished inside', a.pregnancy.plan?.came_param, a.pregnancy.enabled && a.pregnancy.plan?.sps);
+    const swells = a.vore.enabled || !!k.enabled;
+    for (const [part, slider] of Object.entries({ ...b.sliders, balls: b.balls_param })) add('body', `${part[0].toUpperCase()}${part.slice(1)} size`, slider, true, swells, part);
+    for (const [kind, name] of Object.entries(WAY)) {
+      const w = a.vore[kind] ?? {}, on = a.vore.enabled && w.on;
+      add('vore', `${name} size`, w.slider, on, true, PART[kind]);
+      add('vore', `${name} sensor`, w.sensor, on);
+      add('vore', `${name} toggle`, w.tell, on, true);
+    }
+    add('vore', 'Eaten sensor', a.vore.eaten?.sensor, a.vore.enabled && a.vore.eaten?.on);
+    if (k.enabled) {
+      add('kink', 'Marks', k.uses?.param, k.uses?.on, true);
+      // These take turns by themselves, so together they are one.
+      const held = [...['milk', 'heat'].map((x) => k[x]?.on && k[x].leak && k[x].leak_param), ...(k.pet?.on ? k.pet.list : []).map((c) => c.set.param),
+        ...(k.words?.on ? k.words.list : []).map((w) => w.does === 'set' && w.set.param), ...(k.bonds?.on ? k.bonds.list : []).flatMap((x) => [x.param, ...(x.more ?? []).map((m) => m.param)])];
+      for (const param of new Set(held.filter(Boolean).map(plain))) add('kink', 'Kinks', param, true, true);
+    }
+    return out;
+  }
+
+  /** The warnings for one page of settings. Two that only listen may share one. */
+  function of(page) {
+    const all = picks(integ), lines = [];
+    all.forEach((a, n) => all.slice(n + 1).forEach((b) => {
+      if (a.param !== b.param || !(a.moves || b.moves) || (a.part && a.part === b.part) || ![a.page, b.page].includes(page)) return;
+      lines.push(`${a.name} and ${b.name} both use ${a.param}.`);
+    }));
+    return [...new Set(lines)].map((t) => el('p', { class: 'hint warn foot-note clash' }, t));
+  }
+
+  /** The cards of an integration, with its warnings in the first one. */
+  function into(page, cards) {
+    cards.find(Boolean)?.append(...of(page));
+    return cards;
+  }
+
+  return { of, into };
+})();

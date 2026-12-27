@@ -13,6 +13,7 @@
   <script src="kink.js" defer></script>
   <script src="figures.js" defer></script>
   <script src="body.js" defer></script>
+  <script src="clash.js" defer></script>
   <script src="icons.js" defer></script>
   <script src="app.js" defer></script>
 </head>
@@ -87,6 +88,10 @@
         <div id="rejected" class="banner error" hidden>
           This PC was probably removed on the dashboard.
           <button id="pair-again" class="link">Pair again</button>
+        </div>
+
+        <div id="suspended" class="banner error" role="status" hidden>
+          <b>Your account is suspended.</b> <span id="suspended-why"></span> Sharing stays off until it is lifted.
         </div>
 
         <div id="maint" class="banner maint" role="status" hidden>
@@ -280,6 +285,10 @@
           <div class="ch">How much you cum <span id="stats-shot" class="hint"></span></div>
           <div id="stats-came-sums" class="stat-tiles"></div>
         </section>
+        <section id="stats-taken" class="card pad" hidden>
+          <div class="ch">How much you took <span class="hint">Finished inside you</span></div>
+          <div id="stats-taken-sums" class="stat-tiles"></div>
+        </section>
         <div class="grid2">
           <section class="card pad">
             <div class="ch">Thrusts a day <span id="stats-day" class="hint">Last 14 days</span></div>
@@ -371,7 +380,6 @@
           <section class="card pad">
             <label class="row switch"><span>Anime Style<span class="hint">Instead of a womb cut open, like in a medical book.</span></span><input type="checkbox" id="preg-anime"><span class="knob"></span></label>
             <div class="row"><span>Womb Color<span class="hint">Only in this window. Panels keep the usual pink.</span></span><span class="acts"><button id="preg-color-reset" class="small" hidden>Reset</button><input type="color" id="preg-color" aria-label="Womb Color"></span></div>
-            <label class="row switch"><span>Realistic Amounts<span class="hint">Instead of fantasy ones. Also changes the Stats page.</span></span><input type="checkbox" id="preg-real"><span class="knob"></span></label>
             <div class="ch">Details <button id="preg-settings" class="small" title="All pregnancy settings and buttons.">Settings</button></div>
             <div id="preg-facts"></div>
           </section>
@@ -498,7 +506,7 @@
             <div class="row"><span>Hide names<span class="hint">Hides people's names and your notes in this window.</span></span>
               <select id="stream-mode" aria-label="Hide names"><option value="off">Never</option><option value="auto">While OBS runs</option><option value="on">Always</option></select></div>
           </div>
-          <div class="card rows">
+          <div class="card rows tall">
             <div class="card-h">Startup</div>
             <label class="row switch">
               <span><span id="autostart-label">Start with Windows</span><span class="hint">Opens when you sign in.</span></span>

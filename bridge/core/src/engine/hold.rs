@@ -72,7 +72,7 @@ impl Hold {
         all
     }
 
-    #[cfg(test)]
+    /// The wearer's own value of one that is held.
     pub fn owned(&self, a: &Avatar, name: &str) -> Option<Value> {
         self.own.get(&(a.id.clone(), name.to_owned())).copied()
     }

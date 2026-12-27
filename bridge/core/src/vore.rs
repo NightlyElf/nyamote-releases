@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, VecDeque};
 use nyamote_protocol::bridge::{VoreKind, VoreStage, MAX_VORE};
 use nyamote_protocol::prefabs::{is_sps, words, PHYSBONE_SUFFIXES};
 use nyamote_protocol::value::ParamKind;
+use crate::diary::Step;
 use serde::{Deserialize, Serialize};
 
 /// The longest name, in characters.
@@ -432,7 +433,7 @@ impl Book {
     }
 
     fn reached(&self, now: i64) -> impl Iterator<Item = &'static Award> + '_ {
-        AWARDS.iter().filter(move |a| !self.awards.contains_key(a.id) && (a.got)(self, now))
+        AWARDS.iter().filter(move |a| !self.awards.contains_key(a.id) && a.got(self, now))
     }
 
     pub fn would_earn(&self, now: i64) -> bool {
@@ -464,7 +465,20 @@ pub struct Award {
     pub id: &'static str,
     pub name: &'static str,
     pub hint: &'static str,
-    got: fn(&Book, i64) -> bool,
+    /// How much of what it counts there is, and how much it takes: 1 for something that happened or not.
+    have: fn(&Book, i64) -> u64,
+    need: u64,
+    unit: &'static str,
+}
+
+impl Award {
+    fn got(&self, b: &Book, now: i64) -> bool {
+        (self.have)(b, now) >= self.need
+    }
+
+    pub fn step(&self, b: &Book, now: i64) -> Option<Step> {
+        Step::of((self.have)(b, now), self.need, self.unit)
+    }
 }
 
 impl std::fmt::Debug for Award {
@@ -473,27 +487,54 @@ impl std::fmt::Debug for Award {
     }
 }
 
+#[cfg(test)]
 const HOUR: i64 = 3_600_000;
 
-fn kinds_eaten(b: &Book) -> usize {
-    b.sums.values().filter(|s| s.eaten > 0).count()
+fn kinds_eaten(b: &Book) -> u64 {
+    b.sums.values().filter(|s| s.eaten > 0).count() as u64
+}
+
+fn minutes(ms: i64) -> u64 {
+    (ms / 60_000).max(0) as u64
+}
+
+const fn once(id: &'static str, name: &'static str, hint: &'static str, have: fn(&Book, i64) -> u64) -> Award {
+    Award { id, name, hint, have, need: 1, unit: "" }
+}
+
+const fn count(id: &'static str, name: &'static str, hint: &'static str, need: u64, have: fn(&Book, i64) -> u64) -> Award {
+    Award { id, name, hint, have, need, unit: "" }
 }
 
 pub const AWARDS: &[Award] = &[
-    Award { id: "first", name: "Swallow, don't spit", hint: "Eat someone.", got: |b, _| b.total().eaten > 0 },
-    Award { id: "ten", name: "Always hungry for more", hint: "Eat 10 people.", got: |b, _| b.total().eaten >= 10 },
-    Award { id: "hundred", name: "Take them all", hint: "Eat 100 people.", got: |b, _| b.total().eaten >= 100 },
-    Award { id: "three", name: "Stuffed full", hint: "Have 3 people inside at once.", got: |b, _| b.most >= 3 },
-    Award { id: "ways", name: "Any hole will do", hint: "Do three kinds.", got: |b, _| kinds_eaten(b) >= 3 },
-    Award { id: "hour", name: "Held deep inside", hint: "Hold someone for an hour.", got: |b, now| b.total().longest_ms >= HOUR || b.inside.iter().any(|p| now - p.at >= HOUR) },
-    Award { id: "struggle", name: "Squirm for me", hint: "Someone struggles 25 times.", got: |b, _| b.inside.iter().any(|p| p.struggles >= 25) || b.past.iter().any(|p| p.struggles >= 25) },
-    Award { id: "gone", name: "Melted into me", hint: "Digest someone.", got: |b, _| b.total().digested > 0 },
-    Award { id: "mercy", name: "Pull-out game", hint: "Let 10 people out.", got: |b, _| b.total().out >= 10 },
-    Award { id: "me", name: "Swallow me whole", hint: "Get eaten.", got: |b, _| b.me_sum.eaten > 0 },
-    Award { id: "me_hour", name: "Warm, wet and tight", hint: "Stay inside someone for an hour.", got: |b, now| b.me_sum.longest_ms >= HOUR || b.me.as_ref().is_some_and(|t| now - t.at >= HOUR) },
-    Award { id: "me_gone", name: "All yours now", hint: "Get digested.", got: |b, _| b.me_sum.digested > 0 },
-    Award { id: "me_cum", name: "Shot out in one load", hint: "Get digested into cum.", got: |b, _| b.me_digested.contains_key(&VoreKind::Cock) },
-    Award { id: "me_milk", name: "Milk me dry", hint: "Get digested into breast milk.", got: |b, _| b.me_digested.contains_key(&VoreKind::Breast) },
+    once("first", "Swallow, don't spit", "Eat someone.", |b, _| b.total().eaten.into()),
+    count("ten", "Always hungry for more", "Eat 10 people.", 10, |b, _| b.total().eaten.into()),
+    count("hundred", "Take them all", "Eat 100 people.", 100, |b, _| b.total().eaten.into()),
+    count("three", "Stuffed full", "Have 3 people inside at once.", 3, |b, _| b.most.into()),
+    count("ways", "Any hole will do", "Do three kinds.", 3, |b, _| kinds_eaten(b)),
+    Award {
+        id: "hour",
+        name: "Held deep inside",
+        hint: "Hold someone for an hour.",
+        need: 60,
+        unit: "min",
+        have: |b, now| minutes(b.inside.iter().map(|p| now - p.at).fold(b.total().longest_ms, i64::max)),
+    },
+    count("struggle", "Squirm for me", "Someone struggles 25 times.", 25, |b, _| b.inside.iter().map(|p| p.struggles).chain(b.past.iter().map(|p| p.struggles)).max().unwrap_or(0).into()),
+    once("gone", "Melted into me", "Digest someone.", |b, _| b.total().digested.into()),
+    count("mercy", "Pull-out game", "Let 10 people out.", 10, |b, _| b.total().out.into()),
+    once("me", "Swallow me whole", "Get eaten.", |b, _| b.me_sum.eaten.into()),
+    Award {
+        id: "me_hour",
+        name: "Warm, wet and tight",
+        hint: "Stay inside someone for an hour.",
+        need: 60,
+        unit: "min",
+        have: |b, now| minutes(b.me_sum.longest_ms.max(b.me.as_ref().map_or(0, |t| now - t.at))),
+    },
+    once("me_gone", "All yours now", "Get digested.", |b, _| b.me_sum.digested.into()),
+    once("me_cum", "Shot out in one load", "Get digested into cum.", |b, _| b.me_digested.contains_key(&VoreKind::Cock).into()),
+    once("me_milk", "Milk me dry", "Get digested into breast milk.", |b, _| b.me_digested.contains_key(&VoreKind::Breast).into()),
 ];
 
 /// How far a struggle pushes the slider, `ms` after it began: to and fro, and it fades.
@@ -669,6 +710,8 @@ mod tests {
         let ids: Vec<_> = b.earn(T0).iter().map(|a| a.id).collect();
         assert_eq!(ids, ["first", "three", "ways"]);
         assert!(b.earn(T0).is_empty());
+        let hour = AWARDS.iter().find(|a| a.id == "hour").unwrap();
+        assert_eq!(hour.step(&b, T0 + HOUR / 2).map(|s| (s.have, s.need)), Some((30, 60)));
         assert_eq!(b.earn(T0 + HOUR).iter().map(|a| a.id).collect::<Vec<_>>(), ["hour"]);
     }
 

@@ -341,6 +341,16 @@ impl Engine {
         self.kink.held.iter().any(|h| h.param == name)
     }
 
+    /// The wearer's own value of it.
+    pub(super) fn kink_own(&self, name: &str) -> Option<f32> {
+        self.kink.hold.owned(self.avatar.as_ref()?, name).map(|v| v.as_f32())
+    }
+
+    /// Whether this level of a toy is our own buzz. What a viewer moved since is theirs.
+    pub(super) fn kink_runs(&self, key: &(String, u8), level: f32) -> bool {
+        self.kink.buzz.as_ref().is_some_and(|b| b.on.iter().any(|r| r.key == *key && r.is == level))
+    }
+
     /// A value from VRChat of something we hold. The wearer changing it in their menu frees it.
     pub(super) fn kink_param(&mut self, name: &str, value: Value) {
         if !self.kink_holds(name) {
@@ -647,6 +657,11 @@ impl Engine {
         self.kink.held.push(Held { param, value, from: now, until: (secs > 0).then_some(now + secs * 1000), by });
     }
 
+    #[cfg(test)]
+    pub(super) fn kink_hold_it(&mut self, name: &str, value: f32, secs: i64) {
+        self.kink_set(name, value, secs, By::Leak);
+    }
+
     /// What the holder's button does. Each device has its own limits, and they hold here too.
     fn kink_deal(&mut self, out: &mut Vec<Action>, deal: &Deal, lock: bool, inst: Instant) {
         if deal.buzz > 0 {
@@ -710,7 +725,7 @@ impl Engine {
     }
 
     /// Every toy that is still buzzes for a moment, never above the wearer's maximum, and stops by itself.
-    fn kink_buzz(&mut self, out: &mut Vec<Action>, power: u8, secs: u8) {
+    pub(super) fn kink_buzz(&mut self, out: &mut Vec<Action>, power: u8, secs: u8) {
         // The wearer's own words too: a toy only runs while everything that stops it can.
         if !self.devices_allowed() {
             return;

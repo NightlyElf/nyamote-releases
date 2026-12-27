@@ -15,6 +15,10 @@ use serde::{Deserialize, Serialize};
 pub const OUT: &str = "Nyamote/Near/Out";
 /// What they feel of someone else's.
 pub const IN: &str = "Nyamote/Near/In";
+/// The same from further away (3 m instead of 1.5 m), only for [`Signal::Together`]. Since our package 2.4.0.
+pub const WIDE: &str = "Nyamote/Near/Wide";
+/// The crystal above the head: at least one partner is linked. Synced, so everyone sees it.
+pub const LINKED: &str = "Nyamote/Near/Linked";
 /// The wearer's head or feet are at someone's mouth.
 pub const AT_MOUTH: &str = "Nyamote/Near/Mouth";
 /// The wearer lets others eat them, from their menu.
@@ -65,6 +69,8 @@ pub struct NearbySettings {
     pub kinks: bool,
     /// Share the panel and partner up in game.
     pub meet: bool,
+    /// A partner who isn't heard for a while isn't linked any more.
+    pub far: bool,
     /// What "Auto share" in the avatar's menu does by itself while it is on, and for whom.
     #[serde(default = "yes")]
     pub auto_panel: bool,
@@ -92,6 +98,7 @@ impl Default for NearbySettings {
             hug: false,
             kinks: false,
             meet: false,
+            far: false,
             auto_panel: true,
             auto_partner: false,
             auto_who: LinkWho::Friends,
@@ -123,10 +130,15 @@ pub enum Signal {
     AutoPartner(u16),
     /// The server's number for a toy pattern that plays, said for as long as it does.
     Pattern(u16),
+    /// The server's number for a wearer whose partners may be close. Kind 16.
+    Together(u16),
     /// The sender milks whoever is close, gives them a treat, or says a command: see [`say`].
     Milk,
     Treat,
     Command(u16),
+    /// The sender is in someone, or has someone in them. With their [`code`]: who it is with.
+    Inside(u16),
+    Taking(u16),
 }
 
 impl Signal {
@@ -147,6 +159,9 @@ impl Signal {
             Self::Milk => (13, 0),
             Self::Treat => (14, 0),
             Self::Command(n) => (15, n),
+            Self::Together(n) => (16, n),
+            Self::Inside(n) => (24, n),
+            Self::Taking(n) => (25, n),
         }
     }
 
@@ -168,6 +183,9 @@ impl Signal {
             13 => Self::Milk,
             14 => Self::Treat,
             15 => Self::Command(value),
+            16 => Self::Together(value),
+            24 => Self::Inside(value),
+            25 => Self::Taking(value),
             _ => return None,
         })
     }
@@ -230,6 +248,23 @@ impl Voice {
         true
     }
 
+    /// For what comes again anyway. It takes half as long, so others get a word in.
+    pub fn say_once(&mut self, signal: Signal) {
+        if self.waiting.is_empty() {
+            self.flip = !self.flip;
+            self.waiting.push_back(pack(signal, self.flip));
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        !self.waiting.is_empty()
+    }
+
+    /// Nothing is being said, and nothing waits.
+    pub fn idle(&self) -> bool {
+        self.waiting.is_empty()
+    }
+
     pub fn hush(&mut self) {
         (self.waiting, self.step, self.at) = (VecDeque::new(), 0, None);
     }
@@ -271,6 +306,16 @@ pub struct Ear {
 }
 
 impl Ear {
+    /// Someone is saying something.
+    pub fn busy(&self) -> bool {
+        self.byte != 0
+    }
+
+    /// Nobody close said anything for `ms`.
+    pub fn quiet(&self, ms: i64, now: i64) -> bool {
+        self.byte == 0 && now - self.since >= ms
+    }
+
     pub fn hear(&mut self, byte: u8, now: i64) -> Option<Signal> {
         if byte != self.byte {
             (self.byte, self.since) = (byte, now);
@@ -310,7 +355,7 @@ impl Ear {
 mod tests {
     use super::*;
 
-    const ALL: [Signal; 10] = [
+    const ALL: [Signal; 13] = [
         Signal::Finish(0),
         Signal::Finish(u16::MAX),
         Signal::Eat { kind: VoreKind::Breast, digests: true },
@@ -321,6 +366,9 @@ mod tests {
         Signal::Struggle,
         Signal::Name(0x1234),
         Signal::Pattern(0xbeef),
+        Signal::Together(0xcafe),
+        Signal::Inside(0x4321),
+        Signal::Taking(0x8765),
     ];
 
     /// Two avatars: what one shows, the other sees `late` ms later, and not all contacts at once.

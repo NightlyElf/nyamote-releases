@@ -41,12 +41,16 @@ pub struct LiveIntegrations {
     pub nearby: super::nearby::NearbyLive,
     pub meet: super::meet::MeetLive,
     pub patterns: super::pattern::PatternLive,
+    pub together: super::together::TogetherLive,
     pub body: super::BodyLive,
     /// The numbers its texts tell.
     pub nums: super::tune::Told,
     pub robot: super::RobotLive,
     pub arousal: super::ArousalLive,
     pub speech: crate::speech::SpeechLive,
+    /// What has the microphone open now.
+    pub mics: Vec<crate::speech::MicUse>,
+    pub teach: super::teach::TeachLive,
     pub height: super::HeightLive,
     pub caption: super::caption::CaptionLive,
     /// The Coyote e-stim box, while connected.
@@ -107,6 +111,9 @@ impl Engine {
         self.fertile_sent = None;
         // Before a lower maximum changes its levels, or it would no longer know them as its own.
         self.kink_still(&mut out);
+        if !self.integ.settings.height.enabled {
+            self.size_stop(&mut out);
+        }
         let s = &self.integ.settings;
         let (toys_on, lovense_on) = (s.toys_on(), s.lovense_on());
         let keep = |id: &str| match ToySource::of(id) {

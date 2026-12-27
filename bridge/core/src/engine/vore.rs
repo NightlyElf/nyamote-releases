@@ -10,7 +10,7 @@ use rand::Rng;
 use serde::{Deserialize, Serialize};
 
 mod eaten;
-mod known;
+pub(super) mod known;
 mod open;
 
 use super::cum::plain;
@@ -146,8 +146,8 @@ pub struct VoreLive {
     pub me: Option<vore::Trip>,
     /// The sensor on this avatar that says so.
     pub me_sensor: Option<String>,
-    /// The vore systems found on this avatar.
-    pub systems: Vec<&'static str>,
+    /// The vore systems on this avatar, also for the kinds that are off.
+    pub found: super::systems::VoreFound,
     /// Goes up when the book changed.
     pub rev: u32,
 }
@@ -173,10 +173,13 @@ pub struct VoreAward {
     pub hint: &'static str,
     /// When; `None`: not yet.
     pub at: Option<i64>,
+    /// How far, for the ones that count something.
+    pub step: Option<crate::diary::Step>,
 }
 
 #[derive(Debug, Default)]
 pub(super) struct Vore {
+    found: super::systems::VoreFound,
     pub(super) book: Book,
     pub live: VoreLive,
     /// The slider of each kind on the avatar worn now, in [`VoreKind::ALL`] order.
@@ -274,7 +277,7 @@ impl Engine {
             most: b.most,
             me_past: b.me_past.iter().rev().cloned().collect(),
             me_sum: b.me_sum,
-            awards: AWARDS.iter().map(|a| VoreAward { id: a.id, name: a.name, hint: a.hint, at: b.awards.get(a.id).copied() }).collect(),
+            awards: AWARDS.iter().map(|a| VoreAward { id: a.id, name: a.name, hint: a.hint, at: b.awards.get(a.id).copied(), step: a.step(b, self.vore.now) }).collect(),
         }
     }
 
@@ -303,6 +306,7 @@ impl Engine {
         });
         // Killer Kobold's Vore System: `Prey` is on while its prey attachment is in the belly.
         let toggle = |n: &str| named(n).filter(|p| p.kind == ParamKind::Bool).map(|p| p.name.clone());
+        let systems = self.avatar.as_ref().map(|a| super::systems::vores(a.params.values())).unwrap_or_default();
         let kobold = cfg.on(VoreKind::Oral) && toggle("Carrier").is_some();
         let prey = toggle("Prey").filter(|_| kobold);
         let ours = |n: &str| toggle(n).filter(|n| kobold && prey.is_some() && named(n).is_some_and(|p| p.access.writable()));
@@ -335,6 +339,7 @@ impl Engine {
         });
         (self.vore.sensors, self.vore.tells, self.vore.squirm, self.vore.churn) = (sensors, tells, squirm, churn);
         self.vore.kobold = kobold;
+        self.vore.found = systems;
         self.refresh_eaten();
         self.vore.sliders = found;
         self.vore.seats = seats;
@@ -960,15 +965,8 @@ impl Engine {
             let (stage, part) = p.stage(cfg, now);
             VoreIn { id: p.id, name: p.name.clone(), kind: p.kind, stage, pct: fives(part), at: p.at, struggles: p.struggles, viewer: p.who.is_some() }
         };
-        let kobold = v.sensors.iter().flatten().any(|n| plain(n) == "Prey") && (v.squirm.is_some() || v.churn.is_some());
-        let ours = v.sensors.iter().flatten().chain(v.sliders.iter().flatten()).chain(&v.eaten.sensor).any(|n| plain(n).starts_with("Nyamote/Vore/"));
-        let preything = v.eaten.sensor.as_deref().is_some_and(|n| plain(n) == "GetVored");
-        let systems = [(ours, "Nyamote"), (kobold, "Killer Kobold's Vore System"), (preything, "PreyThing")];
-        let mut systems: Vec<&'static str> = systems.into_iter().filter(|s| s.0).map(|s| s.1).collect();
-        systems.extend(v.seats.iter().map(|s| s.system));
-        systems.dedup();
         let live = VoreLive {
-            systems,
+            found: v.found.clone(),
             ways: VoreKind::ALL
                 .into_iter()
                 .enumerate()
@@ -1306,7 +1304,7 @@ mod tests {
         let mut r = Rig::on(&on("VF12_Prey"), |v| (v.oral.follow, v.digest, v.hold_min, v.digest_min) = (true, true, 0, 1));
         let ways = r.e.vore.live.ways.clone();
         assert_eq!((ways[0].slider.as_deref(), ways[0].sensor.as_deref()), (Some("Belly"), Some("VF12_Prey")));
-        assert_eq!(r.e.vore.live.systems, ["Killer Kobold's Vore System"]);
+        assert_eq!(r.e.vore.live.found.kinds[0], ["Killer Kobold's Vore System"]);
         // Their contact feels someone: ours follows, and the belly grows.
         r.e.on_param("VF12_Prey", Value::Bool(true));
         r.run(10);

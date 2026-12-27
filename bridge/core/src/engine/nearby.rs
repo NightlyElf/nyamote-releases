@@ -4,14 +4,16 @@
 
 use nyamote_protocol::bridge::{LinkKind, VoreKind, VoreStage};
 use nyamote_protocol::value::{ParamKind, Value};
+use rand::Rng;
 use serde::Serialize;
 
 use super::kink::Near;
 use super::{Action, Engine, OscOut};
 use crate::depth::{Zone, ZoneKind};
+use crate::finish::IN as TOUCH;
 use crate::integrations::vest::VestCmd;
 use crate::integrations::xsoverlay::Topic;
-use crate::nearby::{code, Ear, NearbySettings, Signal, Voice, AT_MOUTH, AUTO, BELLY, DO, HUG, IN, OPEN, OUT, PATTERN};
+use crate::nearby::{code, Ear, NearbySettings, Signal, Voice, AT_MOUTH, AUTO, BELLY, DO, HUG, IN, OPEN, OUT, PATTERN, WIDE};
 use crate::vore::End;
 
 /// They were at the mouth, or between the breasts, this long ago at most when they got eaten.
@@ -24,6 +26,17 @@ const DEEP: f32 = 0.5;
 const LATELY: i64 = 30_000;
 /// A name goes with what is said this long before or after it.
 const NAME_FOR: i64 = 60_000;
+/// Once the wearer is in someone, or someone in them, for this long, their avatar says who they are. Not both at the same
+/// time: two that talk at once understand nothing.
+const TELL_AFTER: [i64; 2] = [5_000, 12_000];
+const TELL_LATER: i64 = 3_000;
+/// And again after this long, for whoever missed it.
+const TELL_AGAIN: i64 = 120_000;
+/// A pause this long starts it over, and after this long the names are forgotten.
+const PAUSE: i64 = 10_000;
+const FORGET: i64 = 120_000;
+/// They wait until it was quiet for this long.
+const QUIET: i64 = 1_000;
 const STRUGGLE_GAP: i64 = 2_000;
 const HUG_GAP: i64 = 3_000;
 const HUG_LEVEL: u8 = 50;
@@ -40,10 +53,35 @@ pub struct NearbyLive {
     pub held: bool,
 }
 
+/// Sex with someone, one way round.
+#[derive(Debug, Default)]
+struct With {
+    since: i64,
+    last: Option<i64>,
+    /// When the wearer's avatar says who they are.
+    tell_at: i64,
+    said_at: Option<i64>,
+    /// Who it is with, as their avatars said. Only in memory.
+    names: Vec<String>,
+}
+
+impl With {
+    fn lately(&self, now: i64) -> bool {
+        self.last.is_some_and(|t| now - t <= LATELY)
+    }
+}
+
+/// The wearer is in someone, or someone is in the wearer.
+const IN_THEM: usize = 0;
+const IN_ME: usize = 1;
+
 #[derive(Debug, Default)]
 pub(super) struct Nearby {
+    with: [With; 2],
     voice: Voice,
     ear: Ear,
+    /// Hears further, and only [`Signal::Together`].
+    wide: Ear,
     pub live: NearbyLive,
     /// Who the wearer ate and told so, and how far they were told that it is.
     prey: Option<(u32, u8)>,
@@ -71,6 +109,19 @@ impl Engine {
         if self.nearby.live.ready && !self.safe_mode && self.safety == 0 {
             self.nearby.voice.say(signal);
         }
+    }
+
+    /// Something that is said again and again, and only when nothing else is.
+    pub(super) fn near_say_once(&mut self, signal: Signal) {
+        if self.nearby.live.ready && !self.safe_mode && self.safety == 0 {
+            self.nearby.voice.say_once(signal);
+        }
+    }
+
+    /// The wearer's avatar or one close to it is saying something.
+    pub(super) fn near_busy(&self) -> bool {
+        let n = &self.nearby;
+        n.voice.busy() || n.ear.busy() || n.wide.busy()
     }
 
     /// Before or after something that others may put a name to.
@@ -162,22 +213,95 @@ impl Engine {
             self.nearby.voice.hush();
         }
         let mut changed = false;
+        self.near_with(zones, depths, now);
         if let Some(cfg) = cfg.filter(|_| ready) {
             if self.near_on(AT_MOUTH) {
                 self.nearby.mouth_at = Some(now);
             }
             self.near_prey(&cfg);
-            let byte = (0..8).filter(|i| self.near_on(&format!("{IN}{i}"))).fold(0_u8, |b, i| b | 1 << i);
+            let feels = |start: &str| (0..8).filter(|i| self.near_on(&format!("{start}{i}"))).fold(0_u8, |b, i| b | 1 << i);
+            let (byte, wide) = (feels(IN), feels(WIDE));
+            if let Some(Signal::Together(n)) = self.nearby.wide.hear(wide, now) {
+                self.together_heard(out, n);
+            }
             if let Some(signal) = self.nearby.ear.hear(byte, now) {
                 changed = self.near_heard(out, &cfg, signal);
             }
         }
         self.meet_tick(out, now);
         self.pattern_tick(out, now);
+        self.together_tick(out, now);
         if let Some(byte) = self.nearby.voice.tick(now) {
             self.near_show(out, byte);
         }
         changed
+    }
+
+    /// Follow who is in whom, and say who the wearer is: rarely, and only then.
+    fn near_with(&mut self, zones: &[Zone], depths: &[[f32; 2]], now: i64) {
+        let tells = self.near_cfg().is_some_and(|n| n.name);
+        for (way, kind) in [(IN_THEM, ZoneKind::Plug), (IN_ME, ZoneKind::Socket)] {
+            let touch = zones.iter().zip(depths).any(|(z, d)| z.kind == kind && d[1] > TOUCH);
+            let w = &mut self.nearby.with[way];
+            if !touch {
+                if w.last.is_some_and(|t| now - t > FORGET) {
+                    *w = With::default();
+                }
+                continue;
+            }
+            if w.last.is_none_or(|t| !(0..=PAUSE).contains(&(now - t))) {
+                w.since = now;
+                w.tell_at = now + TELL_AFTER[way] + rand::thread_rng().gen_range(0..TELL_LATER);
+            }
+            w.last = Some(now);
+            let due = now >= w.tell_at && w.said_at.is_none_or(|t| !(0..TELL_AGAIN).contains(&(now - t)));
+            if due && tells && self.nearby.voice.idle() && self.nearby.ear.quiet(QUIET, now) {
+                self.near_tell(way);
+            }
+        }
+    }
+
+    /// Say who the wearer is to whoever they have sex with.
+    fn near_tell(&mut self, way: usize) {
+        if !self.nearby.live.ready || !self.near_cfg().is_some_and(|n| n.name) {
+            return;
+        }
+        let Some(me) = self.my_name().map(code) else { return };
+        self.nearby.with[way].said_at = Some(self.nearby.now);
+        self.near_say(if way == IN_THEM { Signal::Inside(me) } else { Signal::Taking(me) });
+    }
+
+    /// Another instance: the names were about someone else.
+    pub(super) fn near_forget(&mut self) {
+        self.nearby.with = Default::default();
+        self.nearby.named = None;
+    }
+
+    pub(super) fn near_now(&self) -> i64 {
+        self.nearby.now
+    }
+
+    /// Who may be in the wearer: as their avatars said, else everyone here.
+    pub(super) fn near_in_me(&self) -> Vec<String> {
+        self.near_lovers(IN_ME)
+    }
+
+    /// And who the wearer may be in.
+    pub(super) fn near_in_them(&self) -> Vec<String> {
+        self.near_lovers(IN_THEM)
+    }
+
+    fn near_lovers(&self, way: usize) -> Vec<String> {
+        let here = self.company();
+        let with = &self.nearby.with[way];
+        let names: Vec<String> = with.names.iter().filter(|n| with.lately(self.nearby.now) && here.contains(n)).cloned().collect();
+        if names.is_empty() { here } else { names }
+    }
+
+    /// Whose code it is: only someone who is known to be here, and only when it can't be anyone else.
+    fn near_whose(&self, n: u16) -> Option<String> {
+        let mut fits: Vec<String> = self.company().into_iter().filter(|p| code(p) == n).collect();
+        fits.pop().filter(|_| fits.is_empty())
     }
 
     fn near_show(&mut self, out: &mut Vec<Action>, byte: u8) {
@@ -214,7 +338,7 @@ impl Engine {
     }
 
     /// True when the book of vore changed.
-    fn near_heard(&mut self, out: &mut Vec<Action>, cfg: &NearbySettings, signal: Signal) -> bool {
+    pub(super) fn near_heard(&mut self, out: &mut Vec<Action>, cfg: &NearbySettings, signal: Signal) -> bool {
         let now = self.nearby.now;
         // Getting out works in Safety mode too.
         if (self.safe_mode || self.safety != 0) && !matches!(signal, Signal::Out | Signal::Gone) {
@@ -256,15 +380,39 @@ impl Engine {
                 self.vore_shake_one(id)
             }
             Signal::Finish(ml) if cfg.finish => {
-                let who = self.near_who();
+                let mut who = self.near_who();
+                if let ([one], true) = (&self.nearby.with[IN_ME].names[..], who.is_empty()) {
+                    who = one.clone();
+                }
                 self.kink_told();
                 self.preg_told(out, f64::from(ml), who);
+                self.taken_told(out, f64::from(ml), now);
+                // They want to know in whom.
+                let w = &self.nearby.with[IN_ME];
+                if w.lately(now) && w.said_at.is_none_or(|t| !(0..NAME_FOR).contains(&(now - t))) {
+                    self.near_tell(IN_ME);
+                }
+                false
+            }
+            Signal::Inside(n) | Signal::Taking(n) => {
+                let way = if matches!(signal, Signal::Inside(_)) { IN_ME } else { IN_THEM };
+                if !self.nearby.with[way].lately(now) {
+                    return false;
+                }
+                let Some(name) = self.near_whose(n) else { return false };
+                let names = &mut self.nearby.with[way].names;
+                if !names.contains(&name) {
+                    names.push(name.clone());
+                }
+                if way == IN_ME {
+                    self.preg_fix(out, None, &name, now);
+                } else {
+                    self.sire_named(out, &name);
+                }
                 false
             }
             Signal::Name(n) => {
-                // Only someone who is known to be here, and only when it can't be anyone else.
-                let mut fits: Vec<String> = self.company().into_iter().filter(|p| code(p) == n).collect();
-                let Some(name) = fits.pop().filter(|_| fits.is_empty()) else { return false };
+                let Some(name) = self.near_whose(n) else { return false };
                 self.nearby.named = Some((name.clone(), now));
                 let me = self.vore.book.me.as_mut().filter(|m| held && m.name.is_empty()).map(|m| &mut m.name);
                 let prey = self.nearby.prey.filter(|_| vore).map(|p| p.0);
@@ -279,6 +427,10 @@ impl Engine {
             }
             Signal::Partner(n) | Signal::AutoPartner(n) => {
                 self.meet_heard(out, LinkKind::Partner, n, matches!(signal, Signal::Partner(_)));
+                false
+            }
+            Signal::Together(n) => {
+                self.together_heard(out, n);
                 false
             }
             Signal::Pattern(n) => {
@@ -380,7 +532,11 @@ mod tests {
 
         fn run(&mut self, secs: i64) {
             (self.a.out, self.b.out) = (Vec::new(), Vec::new());
-            for n in 0..secs * 20 {
+            self.ms(secs * 1000);
+        }
+
+        fn ms(&mut self, ms: i64) {
+            for n in 0..ms / 50 {
                 self.now += 50;
                 for turn in [true, false] {
                     let (from, to) = if turn { (&mut self.a, &mut self.b) } else { (&mut self.b, &mut self.a) };
@@ -663,6 +819,101 @@ mod tests {
             t.run(14);
             assert!(t.b.e.slot().is_none_or(|s| s.wait.is_none()), "{a} {b} {socket}");
         }
+    }
+
+    /// Thrusts, then deep and still, then out, on both sides at once.
+    fn together(t: &mut Two, say: bool) {
+        for _ in 0..12 {
+            for d in [0.9, 0.3, 0.9, 0.3] {
+                t.b.e.on_param(SOCKET, Value::Float(d));
+                if say {
+                    t.a.e.on_param(PLUG, Value::Float(d));
+                }
+                t.ms(250);
+            }
+        }
+        for d in [0.9, 0.0] {
+            t.b.e.on_param(SOCKET, Value::Float(d));
+            t.a.e.on_param(PLUG, Value::Float(d));
+            t.ms(6_000);
+        }
+    }
+
+    #[test]
+    fn names_are_told_during_sex_and_rarely() {
+        let mut t = Two::new(&|_| (), &|s| s.adult.pregnancy.plan.sire = true);
+        t.a.e.on_param(PLUG, Value::Float(0.8));
+        t.b.e.on_param(SOCKET, Value::Float(0.8));
+        t.run(30);
+        assert_eq!((t.b.e.near_in_me(), t.a.e.near_in_them()), (vec!["Ash".to_owned()], vec!["Bo".to_owned()]));
+        assert_eq!(t.b.e.near_in_them(), ["Ash", "Cy"], "the other way round is everyone here");
+        // Then silence for two minutes.
+        t.run(80);
+        assert!(!t.a.out.iter().chain(&t.b.out).any(|a| matches!(a, Action::Osc(OscOut::Param { name, .. }) if name.starts_with(OUT))));
+        // Another instance forgets them.
+        t.b.e.on_instance(crate::vrclog::Instance::Private);
+        assert!(t.b.e.nearby.with[IN_ME].names.is_empty());
+        // Not without contact, without the switch, or when the wearer doesn't save who is there.
+        for case in 0..4 {
+            let mut t = Two::new(&|s| s.nearby.name = case != 0, &|s| (s.nearby.enabled, s.adult.pregnancy.plan.people) = (case != 1, case != 2));
+            t.a.e.on_param(PLUG, Value::Float(0.8));
+            t.b.e.on_param(SOCKET, Value::Float(if case == 3 { 0.0 } else { 0.8 }));
+            t.run(30);
+            assert!(!t.b.e.near_in_me().contains(&"Ash".to_owned()) || t.b.e.near_in_me().len() == 2, "{case}");
+            assert!(t.b.e.nearby.with[IN_ME].names.is_empty(), "{case}");
+        }
+    }
+
+    #[test]
+    fn a_finish_that_was_guessed_first_gets_the_name_and_the_amount_once() {
+        let mut t = Two::new(&|s| s.adult.pregnancy.plan.sire = true, &|_| ());
+        // Bo's side guesses by itself, before Ash's avatar says it.
+        together(&mut t, true);
+        t.run(20);
+        let ml = t.a.e.sps.book.with_now().total.ml.round();
+        let w = t.b.e.slot().unwrap().wait.clone().unwrap();
+        assert_eq!((w.times, w.ml, w.tries.clone()), (1, ml, vec![vec!["Ash".to_owned()]]));
+        let sum = t.b.e.sps.book.with_now().total;
+        assert_eq!((sum.creampies, sum.taken), (1, ml));
+        let other = &t.a.e.preg.book.others[0];
+        assert_eq!((other.name.as_deref(), other.guessed, other.people.len(), other.times), (Some("Bo"), true, 1, 1), "only a suggestion");
+    }
+
+    #[test]
+    fn a_late_name_and_amount_go_into_the_question_too() {
+        use crate::finish::Came;
+        for yes in [true, false] {
+            let mut t = Two::new(&|_| (), &|s| s.adult.pregnancy.plan.came = Came::Ask);
+            together(&mut t, true);
+            t.run(20);
+            assert!(t.b.e.slot().is_none_or(|s| s.wait.is_none()) && t.b.e.sps.book.with_now().total.creampies == 0);
+            t.b.e.preg_command(PregCmd::Came { yes, mine: false });
+            let ml = t.a.e.sps.book.with_now().total.ml.round();
+            let wait = t.b.e.slot().and_then(|s| s.wait.clone());
+            assert_eq!(wait.map(|w| (w.times, w.ml, w.tries)), yes.then(|| (1, ml, vec![vec!["Ash".to_owned()]])));
+            let sum = t.b.e.sps.book.with_now().total;
+            assert_eq!((sum.creampies, sum.taken), if yes { (1, ml) } else { (0, 0.0) });
+        }
+    }
+
+    #[test]
+    fn a_name_right_after_a_guess_takes_the_place_of_everyone_here() {
+        let mut t = Two::new(&|_| (), &|s| s.adult.pregnancy.plan.sire = true);
+        // Only Bo's side feels anything, so nothing was said yet.
+        together(&mut t, false);
+        let tries = |t: &Two| t.b.e.slot().unwrap().wait.clone().unwrap().tries;
+        assert_eq!(tries(&t), [["Ash", "Cy"]]);
+        let cfg = t.b.e.integrations().nearby.clone();
+        let mut hear = |s| t.b.e.near_heard(&mut Vec::new(), &cfg, s);
+        // The wearer's own name, someone who isn't here, and then two who are: the first counts.
+        for n in ["Bo", "Zed", "Ash", "Cy"] {
+            hear(Signal::Inside(code(n)));
+        }
+        assert_eq!(tries(&t), [["Ash"]]);
+        // Later it is not about that one any more.
+        t.run(70);
+        t.b.e.near_heard(&mut Vec::new(), &cfg, Signal::Inside(code("Cy")));
+        assert_eq!(tries(&t), [["Ash"]]);
     }
 
     #[test]

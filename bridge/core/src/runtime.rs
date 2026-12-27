@@ -68,7 +68,9 @@ pub struct Options {
     pub kink_file: Option<PathBuf>,
     /// Where what each avatar looked like is kept; `None` keeps it in memory only.
     pub bodies_file: Option<PathBuf>,
-    /// Where the speech test keeps its language packs; `None` turns it off.
+    /// Where what the wearer taught the speech recogniser is kept, as text.
+    pub voice_file: Option<PathBuf>,
+    /// Where speech recognition keeps its language packs; `None` turns it off.
     pub speech_dir: Option<PathBuf>,
     /// The wearer's integrations (all off by default).
     pub integrations: IntegrationSettings,
@@ -95,6 +97,7 @@ impl Default for Options {
             vore_file: None,
             kink_file: None,
             bodies_file: None,
+            voice_file: None,
             speech_dir: None,
             integrations: IntegrationSettings::default(),
         }
@@ -155,6 +158,8 @@ pub enum Command {
     PregCheck(oneshot::Sender<Vec<crate::engine::Check>>),
     /// Download the speech recogniser and this language.
     DownloadSpeech(Lang),
+    /// "Teach it": a lesson, or forgetting one.
+    Teach(crate::engine::TeachCmd),
     /// The wearer pressed Bigger or Smaller.
     Size(Way),
     /// Read the locks of a service again, after the wearer opened one.
@@ -306,6 +311,9 @@ pub async fn start(opts: Options) -> Result<Handle> {
     if let Some(f) = &opts.bodies_file {
         engine.set_seen(crate::seen::Book::load(f));
     }
+    if let Some(f) = &opts.voice_file {
+        engine.set_voice_book(crate::speech::teach::Book::load(f));
+    }
     let (status_tx, status_rx) = watch::channel(engine.status());
     let (events_tx, _) = broadcast::channel(32);
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
@@ -341,6 +349,7 @@ pub async fn start(opts: Options) -> Result<Handle> {
         vore_file: opts.vore_file.clone(),
         kink_file: opts.kink_file.clone(),
         bodies_file: opts.bodies_file.clone(),
+        voice_file: opts.voice_file.clone(),
         unpublished: false,
     };
     rt.set_integrations(opts.integrations);
@@ -407,6 +416,7 @@ struct Runtime {
     vore_file: Option<PathBuf>,
     kink_file: Option<PathBuf>,
     bodies_file: Option<PathBuf>,
+    voice_file: Option<PathBuf>,
     /// Values came in that the window doesn't have yet.
     unpublished: bool,
 }
@@ -582,6 +592,14 @@ impl Runtime {
                 Action::Speech { settings, near } => self.running.speech(settings, near),
                 Action::SizeVoice(want) => self.running.size(want),
                 Action::Caption(want) => self.running.caption(want),
+                Action::Teach(want) => self.running.teach(want),
+                Action::SaveVoice(book) => {
+                    if let Some(f) = &self.voice_file {
+                        if let Err(e) = book.save(f) {
+                            tracing::warn!("saving the voice file: {e:#}");
+                        }
+                    }
+                }
                 Action::SaveLocks(list) => {
                     if let Some(f) = &self.locks_file {
                         if let Err(e) = crate::integrations::locks::save_added(f, &list) {
@@ -700,6 +718,7 @@ impl Runtime {
                 self.running.speech_download(lang);
                 Vec::new()
             }
+            Command::Teach(cmd) => self.engine.teach_command(cmd),
             Command::Size(way) => self.engine.size_pressed(way),
             Command::ReadLocks(service) => {
                 self.running.lock(crate::integrations::locks::LockCmd { service, id: String::new(), seconds: 0 });
@@ -752,8 +771,8 @@ impl Runtime {
     fn link_event(&mut self, ev: LinkEvent) {
         let actions = match ev {
             LinkEvent::Connecting => {
-                // Under maintenance, keep saying so while it checks again.
-                if self.engine.link() != Link::Maintenance {
+                // Under maintenance or suspended, keep saying so while it checks again.
+                if !matches!(self.engine.link(), Link::Maintenance | Link::Suspended) {
                     let url = self.engine.status().server_url;
                     self.engine.set_link(Link::Connecting, url);
                 }
@@ -763,6 +782,13 @@ impl Runtime {
                 self.link_tx = None;
                 self.console.note("Server under maintenance", note.message.as_deref().unwrap_or("it checks again by itself"));
                 self.engine.on_maintenance(note)
+            }
+            LinkEvent::Suspended(note) => {
+                self.link_tx = None;
+                if self.engine.link() != Link::Suspended {
+                    self.console.note("Account suspended", "it checks again by itself");
+                }
+                self.engine.on_suspended(note)
             }
             LinkEvent::Connected(tx) => {
                 self.link_tx = Some(tx);
@@ -776,7 +802,9 @@ impl Runtime {
             LinkEvent::Disconnected { error } => {
                 self.link_tx = None;
                 self.console.note("Not connected, trying again", &error);
-                self.engine.on_disconnected(Link::Connecting)
+                // Losing the connection doesn't lift a suspension.
+                let link = if self.engine.link() == Link::Suspended { Link::Suspended } else { Link::Connecting };
+                self.engine.on_disconnected(link)
             }
             LinkEvent::Rejected => {
                 self.link_tx = None;
@@ -922,6 +950,8 @@ impl Runtime {
         self.engine.react_end(&mut actions);
         self.engine.arousal_end(&mut actions);
         self.engine.robot_end(&mut actions);
+        self.engine.together_end(&mut actions);
+        self.engine.size_end(&mut actions);
         self.apply(actions);
         // Dropping the device feeds lets them stop every toy before the process ends.
         self.running.update(&IntegrationSettings::default());

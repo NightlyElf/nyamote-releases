@@ -9,7 +9,7 @@ use std::sync::mpsc as std_mpsc;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
-use super::{Lang, SpeechEvent};
+use super::{Lang, MicUse, SpeechEvent};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -19,7 +19,7 @@ pub enum Way {
 }
 
 /// What to listen for, and to whom.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Want {
     pub lang: Lang,
     /// The backup for people who speak two.
@@ -32,14 +32,73 @@ pub struct Want {
     pub loud: u8,
     /// Trigger words from the wearer's microphone, as [`crate::kink::said`] writes them. Empty ones are skipped.
     pub words: Vec<String>,
+    /// More ways to say them in the first language, from "Teach it". Only for the wearer's own voice.
+    pub ways_too: Vec<(Way, String)>,
+    /// The same for trigger words, by their place in the list.
+    pub words_too: Vec<(usize, String)>,
+}
+
+impl Want {
+    /// The microphone is needed for something.
+    fn mic(&self) -> bool {
+        self.mine || self.words.iter().any(|w| !w.is_empty())
+    }
+
+    /// A listener with that wish can take this one without starting over.
+    pub fn same_langs(&self, other: &Self) -> bool {
+        self.lang == other.lang && self.second == other.second
+    }
+
+    /// What the wearer is listened to for, in one of the languages.
+    #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+    fn ask(&self, lang: Lang) -> Ask {
+        let too = lang == self.lang;
+        Ask {
+            size: self.mine,
+            words: self.words.clone(),
+            ways_too: if too && self.mine { self.ways_too.clone() } else { Vec::new() },
+            words_too: if too { self.words_too.clone() } else { Vec::new() },
+        }
+    }
+
+    #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+    fn uses(&self) -> Vec<MicUse> {
+        let words = self.words.iter().any(|w| !w.is_empty());
+        [self.mine.then_some(MicUse::Height), words.then_some(MicUse::Words)].into_iter().flatten().collect()
+    }
 }
 
 /// What one microphone or game sound is listened to for.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 struct Ask {
     size: bool,
     words: Vec<String>,
+    ways_too: Vec<(Way, String)>,
+    words_too: Vec<(usize, String)>,
+}
+
+/// What a new wish means for a microphone or game sound that may be open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+enum Turn {
+    Keep,
+    /// It stays open, and is listened to for something else.
+    Learn,
+    Open,
+    Close,
+}
+
+/// The wearer's microphone only: who else is listened to, and how loud, is no reason to touch it.
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+fn turn(open: bool, was: &Want, now: &Want) -> Turn {
+    match (open, now.mic()) {
+        (false, false) => Turn::Keep,
+        (true, false) => Turn::Close,
+        (false, true) => Turn::Open,
+        (true, true) if [Some(now.lang), now.second].into_iter().flatten().any(|l| was.ask(l) != now.ask(l)) => Turn::Learn,
+        (true, true) => Turn::Keep,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +117,11 @@ fn commands(lang: Lang) -> &'static [(Way, &'static str)] {
         Lang::De => &[(Bigger, "größer"), (Smaller, "kleiner")],
         Lang::Es => &[(Bigger, "más grande"), (Smaller, "más pequeño"), (Smaller, "más pequeña")],
     }
+}
+
+/// The same, for whoever must not take them for something else.
+pub fn spoken(lang: Lang) -> &'static [(Way, &'static str)] {
+    commands(lang)
 }
 
 /// Words up to two places before a command that turn it around ("don't get bigger"), ones right after it
@@ -79,7 +143,7 @@ fn others(lang: Lang) -> (&'static [&'static str], &'static [&'static str], &'st
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 fn grammar(lang: Lang, ask: &Ask, knows: impl Fn(&str) -> bool) -> String {
     let (before, after, alike) = others(lang);
-    let mut all: Vec<&str> = ask.words.iter().map(String::as_str).filter(|w| !w.is_empty()).collect();
+    let mut all: Vec<&str> = ask.words.iter().chain(ask.words_too.iter().map(|w| &w.1)).chain(ask.ways_too.iter().map(|w| &w.1)).map(String::as_str).filter(|w| !w.is_empty()).collect();
     if ask.size {
         all.extend(commands(lang).iter().map(|c| c.1).chain(before.iter().chain(after).chain(alike).copied()));
     }
@@ -90,19 +154,19 @@ fn grammar(lang: Lang, ask: &Ask, knows: impl Fn(&str) -> bool) -> String {
     serde_json::to_string(&all).unwrap_or_default()
 }
 
-/// The commands in what was said, in order.
+/// The commands in what was said, in order. `too`: more ways to say them.
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
-fn find(lang: Lang, said: &str) -> Vec<Way> {
+fn find(lang: Lang, too: &[(Way, String)], said: &str) -> Vec<Way> {
     let said: Vec<&str> = said.split_whitespace().collect();
     let (before, after, _) = others(lang);
     let mut out = Vec::new();
     for i in 0..said.len() {
-        for (way, phrase) in commands(lang) {
+        for (way, phrase) in commands(lang).iter().copied().chain(too.iter().map(|(w, p)| (*w, p.as_str()))) {
             let words: Vec<&str> = phrase.split(' ').collect();
             let turned = said[i.saturating_sub(2)..i].iter().any(|w| before.contains(w));
             let compared = said.get(i + words.len()).is_some_and(|w| after.contains(w));
             if said[i..].starts_with(&words) && !turned && !compared {
-                out.push(*way);
+                out.push(way);
             }
         }
     }
@@ -112,7 +176,7 @@ fn find(lang: Lang, said: &str) -> Vec<Way> {
 /// Everything asked for in what was said, in order. Of two trigger words at one place the longer one counts.
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 fn hear(lang: Lang, ask: &Ask, text: &str) -> Vec<Hear> {
-    let mut out: Vec<Hear> = if ask.size { find(lang, text).into_iter().map(Hear::Way).collect() } else { Vec::new() };
+    let mut out: Vec<Hear> = if ask.size { find(lang, &ask.ways_too, text).into_iter().map(Hear::Way).collect() } else { Vec::new() };
     let said: Vec<&str> = text.split_whitespace().collect();
     let mut i = 0;
     while i < said.len() {
@@ -121,7 +185,8 @@ fn hear(lang: Lang, ask: &Ask, text: &str) -> Vec<Hear> {
             (!w.is_empty() && said[i..].starts_with(&words)).then_some(words.len())
         };
         // The first of two that are the same.
-        let best = ask.words.iter().enumerate().filter_map(|(n, w)| Some((fits(w)?, n))).max_by_key(|(len, n)| (*len, std::cmp::Reverse(*n)));
+        let all = ask.words.iter().enumerate().chain(ask.words_too.iter().map(|(n, w)| (*n, w)));
+        let best = all.filter_map(|(n, w)| Some((fits(w)?, n))).max_by_key(|(len, n)| (*len, std::cmp::Reverse(*n)));
         match best {
             Some((len, n)) => {
                 out.push(Hear::Word(n));
@@ -240,12 +305,12 @@ impl Gate {
 
 /// Runs until dropped.
 pub struct SizeListener {
-    _alive: std_mpsc::Sender<()>,
+    wants: std_mpsc::Sender<Want>,
 }
 
 impl SizeListener {
     pub fn start(want: Want, root: PathBuf, events: mpsc::UnboundedSender<SpeechEvent>) -> Self {
-        let (alive, rx) = std_mpsc::channel();
+        let (wants, rx) = std_mpsc::channel();
         #[cfg(any(windows, target_os = "linux"))]
         std::thread::Builder::new()
             .name("size".into())
@@ -256,7 +321,12 @@ impl SizeListener {
             let _ = (want, root, rx);
             let _ = events.send(SpeechEvent::SizeState(super::State::Unsupported));
         }
-        Self { _alive: alive }
+        Self { wants }
+    }
+
+    /// Listen for this from now on, in the same languages. What needn't change stays open.
+    pub fn set(&self, want: Want) {
+        let _ = self.wants.send(want);
     }
 }
 
@@ -273,8 +343,8 @@ mod ear {
     use super::super::listen::RATE;
     use super::super::sound::{Sound, Source};
     use super::super::vosk::{Model, Recognizer};
-    use super::super::{pack, Lang, SpeechEvent, State};
-    use super::{grammar, hear, loudness, Ask, Follow, Gate, Hear, Peak, Want};
+    use super::super::{pack, Lang, MicOpen, SpeechEvent, State};
+    use super::{grammar, hear, loudness, turn, Ask, Follow, Gate, Hear, Peak, Turn, Want};
     #[cfg(test)]
     use super::Way;
 
@@ -284,12 +354,20 @@ mod ear {
         crate::integrations::procs::pid_of("vrchat.exe")
     }
 
-    /// The listener was dropped, now or within `wait`.
-    fn over(alive: &std_mpsc::Receiver<()>, wait: Duration) -> bool {
-        matches!(alive.recv_timeout(wait), Err(std_mpsc::RecvTimeoutError::Disconnected))
+    /// The newest wish that came within `wait`, if any. Err: the listener was dropped.
+    fn news(wants: &std_mpsc::Receiver<Want>, wait: Duration) -> std::result::Result<Option<Want>, ()> {
+        let mut new = match wants.recv_timeout(wait) {
+            Ok(w) => Some(w),
+            Err(std_mpsc::RecvTimeoutError::Timeout) => None,
+            Err(std_mpsc::RecvTimeoutError::Disconnected) => return Err(()),
+        };
+        while let Ok(w) = wants.try_recv() {
+            new = Some(w);
+        }
+        Ok(new)
     }
 
-    pub fn run(want: Want, root: &Path, alive: &std_mpsc::Receiver<()>, events: &mpsc::UnboundedSender<SpeechEvent>) {
+    pub fn run(mut want: Want, root: &Path, wants: &std_mpsc::Receiver<Want>, events: &mpsc::UnboundedSender<SpeechEvent>) {
         super::super::sound::init();
         let mut now = State::Off;
         let mut tell = |state: State| {
@@ -301,25 +379,57 @@ mod ear {
         loop {
             match game() {
                 None => tell(State::NoVrchat),
-                Some(pid) => match session(&want, root, pid, alive, events, &mut tell) {
+                Some(pid) => match session(&mut want, root, pid, wants, events, &mut tell) {
                     Ok(true) => continue,
                     Ok(false) => return,
                     Err(e) => tell(State::Failed(format!("{e:#}"))),
                 },
             }
-            if over(alive, RETRY) {
-                return;
+            match news(wants, RETRY) {
+                Ok(new) => want = new.unwrap_or(want),
+                Err(()) => return,
             }
         }
+    }
+
+    /// The wearer's microphone or VRChat's sound, with a recogniser for each language.
+    struct Ear {
+        sound: Sound,
+        gate: Gate,
+        readers: Vec<Reader>,
+        backup: Backup<Hear>,
+        peak: Peak,
+    }
+
+    impl Ear {
+        fn new(source: Source, least: u8, readers: Vec<Reader>) -> Result<Self> {
+            Ok(Self { sound: Sound::open(source)?, gate: Gate::new(least), readers, backup: Backup::default(), peak: Peak::default() })
+        }
+
+        /// What was said since the last time, and how loud.
+        fn hear(&mut self) -> Result<Vec<(Hear, u8)>> {
+            let pcm = self.gate.pass(self.sound.pull()?);
+            if !pcm.is_empty() {
+                self.peak.add(loudness(&pcm));
+            }
+            let mut found = self.readers.iter_mut().map(|r| r.read(&pcm));
+            let (first, second) = (found.next().unwrap_or_default(), found.next().unwrap_or_default());
+            drop(found);
+            Ok(self.backup.step(Instant::now(), first, second).into_iter().map(|h| (h, self.peak.get())).collect())
+        }
+    }
+
+    fn readers(tongues: &[(Lang, Model)], ask: impl Fn(Lang) -> Ask) -> Result<Vec<Reader>> {
+        tongues.iter().map(|(l, m)| Ok(Reader::new(m.recognizer(&grammar(*l, &ask(*l), |w| m.knows(w)))?, *l, ask(*l)))).collect()
     }
 
     /// Listens until VRChat closes (true) or the listener is dropped (false). The language is only in
     /// memory in between.
     fn session(
-        want: &Want,
+        want: &mut Want,
         root: &Path,
         pid: u32,
-        alive: &std_mpsc::Receiver<()>,
+        wants: &std_mpsc::Receiver<Want>,
         events: &mpsc::UnboundedSender<SpeechEvent>,
         tell: &mut impl FnMut(State),
     ) -> Result<bool> {
@@ -332,45 +442,90 @@ mod ear {
             tongues.push((lang, Model::load(&dll, &dir)?));
         }
         let strange = |w: &&String| !w.is_empty() && !tongues.iter().any(|(_, m)| w.split(' ').all(|w| m.knows(w)));
-        let _ = events.send(SpeechEvent::WordsUnknown(want.words.iter().filter(strange).cloned().collect()));
-        let mut ears = Vec::new();
-        let words = want.words.iter().any(|w| !w.is_empty());
-        let asks = [(Ask { size: want.others, words: Vec::new() }, Source::Game(pid)), (Ask { size: want.mine, words: want.words.clone() }, Source::Mic)];
-        for (ask, source) in asks {
-            if ask.size || (words && source == Source::Mic) {
-                let mine = source == Source::Mic;
-                let gate = Gate::new(if mine { 0 } else { want.loud });
-                let readers = tongues.iter().map(|(l, m)| Ok(Reader::new(m.recognizer(&grammar(*l, &ask, |w| m.knows(w)))?, *l, ask.clone()))).collect::<Result<Vec<_>>>()?;
-                ears.push((Sound::open(source)?, gate, readers, Backup::default(), Peak::default(), mine));
-            }
+        let tell_strange = |want: &Want| {
+            let _ = events.send(SpeechEvent::WordsUnknown(want.words.iter().filter(strange).cloned().collect()));
+        };
+        tell_strange(want);
+        let using = |want: &Want| want.uses().into_iter().map(|u| MicOpen::new(u, events)).collect::<Vec<_>>();
+        let (mut mic, mut uses) = (None, Vec::new());
+        if want.mic() {
+            mic = Some(Ear::new(Source::Mic, 0, readers(&tongues, |l| want.ask(l))?)?);
+            uses = using(want);
         }
-        tell(State::Listening);
+        // VRChat's sound comes and goes on its own: whatever happens to it, the microphone stays as it is.
+        let mut game_ear: Option<Ear> = None;
+        let mut game_at: Option<Instant> = None;
         let mut looked = Instant::now();
         loop {
-            for (sound, gate, readers, backup, peak, mine) in &mut ears {
-                let pcm = gate.pass(sound.pull()?);
-                if !pcm.is_empty() {
-                    peak.add(loudness(&pcm));
-                }
-                let mut found = readers.iter_mut().map(|r| r.read(&pcm));
-                let (first, second) = (found.next().unwrap_or_default(), found.next().unwrap_or_default());
-                for heard in backup.step(Instant::now(), first, second) {
-                    let _ = events.send(match heard {
-                        Hear::Way(way) => SpeechEvent::Size { way, mine: *mine, loud: peak.get() },
-                        Hear::Word(n) => SpeechEvent::Word(n),
-                    });
+            if !want.others {
+                (game_ear, game_at) = (None, None);
+            } else if game_ear.is_none() && game_at.is_none_or(|t| t.elapsed() >= RETRY) {
+                game_at = Some(Instant::now());
+                let only_size = |_| Ask { size: true, ..Ask::default() };
+                match readers(&tongues, only_size).and_then(|r| Ear::new(Source::Game(pid), want.loud, r)) {
+                    Ok(e) => game_ear = Some(e),
+                    Err(e) if mic.is_none() => return Err(e),
+                    Err(e) => tell(State::Failed(format!("{e:#}"))),
                 }
             }
-            match ears.first() {
-                Some((sound, ..)) => sound.wait(),
+            if game_ear.is_some() || !want.others {
+                tell(State::Listening);
+            }
+            let mut heard = Vec::new();
+            if let Some(e) = &mut mic {
+                heard.extend(e.hear()?.into_iter().map(|h| (h, true)));
+            }
+            if let Some(e) = &mut game_ear {
+                match e.hear() {
+                    Ok(h) => heard.extend(h.into_iter().map(|h| (h, false))),
+                    Err(e) => {
+                        tracing::debug!("VRChat's sound: {e:#}");
+                        game_ear = None;
+                    }
+                }
+            }
+            for ((what, loud), mine) in heard {
+                let _ = events.send(match what {
+                    Hear::Way(way) => SpeechEvent::Size { way, mine, loud },
+                    Hear::Word(n) => SpeechEvent::Word(n),
+                });
+            }
+            match mic.as_ref().or(game_ear.as_ref()) {
+                Some(e) => e.sound.wait(),
                 None => std::thread::sleep(Duration::from_millis(500)),
             }
-            if over(alive, Duration::ZERO) {
-                return Ok(false);
+            match news(wants, Duration::ZERO) {
+                Err(()) => return Ok(false),
+                Ok(None) => {}
+                Ok(Some(new)) => {
+                    let was = std::mem::replace(want, new);
+                    if let Some(e) = &mut game_ear {
+                        e.gate.least = want.loud;
+                    }
+                    let what = turn(mic.is_some(), &was, want);
+                    match (what, &mut mic) {
+                        (Turn::Keep, _) => {}
+                        (Turn::Learn, Some(e)) => {
+                            (e.readers, e.backup) = (readers(&tongues, |l| want.ask(l))?, Backup::default());
+                            // The new ones first, so the window never shows it closed.
+                            let new = using(want);
+                            uses = new;
+                        }
+                        (Turn::Close, _) => (mic, uses) = (None, Vec::new()),
+                        (Turn::Open | Turn::Learn, _) => {
+                            mic = Some(Ear::new(Source::Mic, 0, readers(&tongues, |l| want.ask(l))?)?);
+                            uses = using(want);
+                        }
+                    }
+                    if was.words != want.words {
+                        tell_strange(want);
+                    }
+                }
             }
             if looked.elapsed() >= RETRY {
                 looked = Instant::now();
                 if game() != Some(pid) {
+                    drop(uses);
                     return Ok(true);
                 }
             }
@@ -407,7 +562,7 @@ mod ear {
         use super::*;
 
         fn size() -> Ask {
-            Ask { size: true, words: Vec::new() }
+            Ask { size: true, ..Ask::default() }
         }
 
         /// Needs the downloaded packs in `packs/` and spoken files `size/<lang>-<b|s|n>...-<nn>.wav` (16 kHz,
@@ -493,28 +648,28 @@ mod tests {
 
     #[test]
     fn commands_in_what_was_said() {
-        let en = |s| find(Lang::En, s);
+        let en = |s| find(Lang::En, &[], s);
         assert_eq!(en("bigger"), [Bigger]);
         assert_eq!(en("[unk] get smaller"), [Smaller]);
         assert_eq!(en("bigger bigger smaller"), [Bigger, Bigger, Smaller]);
         for s in ["", "[unk]", "big", "don't get bigger", "not smaller", "bigger than me"] {
             assert!(en(s).is_empty(), "{s}");
         }
-        assert_eq!(find(Lang::Fr, "plus grand"), [Bigger]);
-        assert!(find(Lang::Fr, "pas plus grand").is_empty() && find(Lang::Fr, "grand").is_empty());
-        assert_eq!(find(Lang::De, "kleiner"), [Smaller]);
-        assert_eq!(find(Lang::Es, "más pequeña"), [Smaller]);
+        assert_eq!(find(Lang::Fr, &[], "plus grand"), [Bigger]);
+        assert!(find(Lang::Fr, &[], "pas plus grand").is_empty() && find(Lang::Fr, &[], "grand").is_empty());
+        assert_eq!(find(Lang::De, &[], "kleiner"), [Smaller]);
+        assert_eq!(find(Lang::Es, &[], "más pequeña"), [Smaller]);
     }
 
     #[test]
     fn unknown_words_stay_out_of_the_grammar() {
-        let g: Vec<String> = serde_json::from_str(&grammar(Lang::Fr, &Ask { size: true, words: vec![] }, |w| w != "petite")).unwrap();
+        let g: Vec<String> = serde_json::from_str(&grammar(Lang::Fr, &Ask { size: true, ..Ask::default() }, |w| w != "petite")).unwrap();
         assert!(g.contains(&"plus petit".into()) && !g.contains(&"plus petite".into()) && g.contains(&"[unk]".into()));
     }
 
     #[test]
     fn trigger_words_in_what_was_said() {
-        let ask = Ask { size: false, words: ["red", "good girl", "good", "", "red"].map(String::from).to_vec() };
+        let ask = Ask { words: ["red", "good girl", "good", "", "red"].map(String::from).to_vec(), ..Ask::default() };
         let got = |s| hear(Lang::En, &ask, s);
         assert_eq!(got("[unk] red"), [Hear::Word(0)], "the first of two that are the same");
         assert_eq!(got("good girl good"), [Hear::Word(1), Hear::Word(2)], "the longer one, once");
@@ -523,7 +678,37 @@ mod tests {
         let g = grammar(Lang::En, &ask, |w| w != "girl");
         assert_eq!(g, r#"["red","good","[unk]"]"#);
         assert!(hear(Lang::En, &Ask::default(), "red bigger").is_empty());
-        assert_eq!(hear(Lang::En, &Ask { size: true, words: vec!["red".into()] }, "bigger red"), [Hear::Way(Bigger), Hear::Word(0)]);
+        assert_eq!(hear(Lang::En, &Ask { size: true, words: vec!["red".into()], ..Ask::default() }, "bigger red"), [Hear::Way(Bigger), Hear::Word(0)]);
+    }
+
+    #[test]
+    fn learned_spellings_mean_the_same() {
+        let ask = Ask { size: true, words: vec!["red".into(), "good girl".into()], ways_too: vec![(Bigger, "beggar".into())], words_too: vec![(1, "could curl".into())] };
+        let got = |s| hear(Lang::En, &ask, s);
+        assert_eq!(got("beggar"), [Hear::Way(Bigger)]);
+        assert!(got("not beggar").is_empty() && got("beggar than me").is_empty(), "the words around it still turn it around");
+        assert_eq!(got("could curl red"), [Hear::Word(1), Hear::Word(0)]);
+        let g = grammar(Lang::En, &ask, |_| true);
+        assert!(g.contains("beggar") && g.contains("could curl"));
+
+        let want = Want { mine: true, second: Some(Lang::Fr), ways_too: ask.ways_too.clone(), words_too: ask.words_too.clone(), ..Want::default() };
+        assert!(want.ask(Lang::Fr).ways_too.is_empty() && !want.ask(Lang::En).ways_too.is_empty(), "in the language it was taught in");
+    }
+
+    #[test]
+    fn only_the_wearers_own_wishes_touch_their_microphone() {
+        let want = Want { mine: true, others: true, loud: 50, words: vec!["red".into()], ..Want::default() };
+        for new in [Want { loud: 80, ..want.clone() }, Want { others: false, ..want.clone() }, Want { others: false, loud: 1, ..want.clone() }] {
+            assert_eq!(turn(true, &want, &new), Turn::Keep);
+            assert!(new.same_langs(&want), "the listener stays");
+        }
+        assert_eq!(turn(true, &want, &Want { words: vec!["blue".into()], ..want.clone() }), Turn::Learn, "it stays open");
+        assert_eq!(turn(true, &want, &Want { mine: false, ..want.clone() }), Turn::Learn);
+        let crowd = Want { mine: false, words: vec![String::new()], ..want.clone() };
+        assert_eq!(turn(true, &want, &crowd), Turn::Close);
+        assert_eq!((turn(false, &crowd, &want), turn(false, &crowd, &crowd)), (Turn::Open, Turn::Keep));
+        assert!(!want.same_langs(&Want { lang: Lang::De, ..want.clone() }));
+        assert_eq!((want.uses(), crowd.uses()), (vec![MicUse::Height, MicUse::Words], vec![]));
     }
 
     #[test]

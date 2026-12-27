@@ -132,8 +132,8 @@ impl Engine {
 
     fn meet_auto(&mut self, out: &mut Vec<Action>, on: bool) {
         let Some(a) = self.avatar.as_mut().filter(|a| a.params.contains_key(AUTO)) else {
-            let body = "Update your avatar with our newest Unity package.".into();
-            return self.notice(out, NoticeLevel::Warn, "Not on this avatar".into(), body);
+            let body = if self.nearby.live.ready { "Update your avatar with our newest Unity package." } else { "It needs \"Talk to other avatars\" from our Unity package." };
+            return self.notice(out, NoticeLevel::Warn, "Not on this avatar".into(), body.into());
         };
         a.values.insert(AUTO.into(), Value::Bool(on));
         self.meet.live.auto = Some(on);

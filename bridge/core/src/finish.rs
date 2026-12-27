@@ -37,7 +37,7 @@ pub const IN: f32 = 0.02;
 /// Everything starts over after this long without contact.
 const SESSION_GAP: i64 = 120_000;
 /// Two in a row are at least this far apart.
-const AGAIN: i64 = 60_000;
+pub const AGAIN: i64 = 60_000;
 /// The run-up: this many thrusts in this time, right before it goes still.
 const RUN_UP: usize = 8;
 const RUN_UP_MS: i64 = 30_000;
@@ -54,7 +54,7 @@ const OUT_MS: i64 = 1_500;
 /// Pulling out comes this soon after being still.
 const OUT_BY: i64 = 30_000;
 /// The wearer's own parameter counts this long after the last contact.
-const NEAR_MS: i64 = 30_000;
+pub const NEAR_MS: i64 = 30_000;
 
 #[derive(Debug, Clone, Copy)]
 struct Still {
@@ -156,6 +156,16 @@ impl Finish {
     /// someone is in, so someone has to be.
     pub fn told(&mut self, sensed: bool, now: i64) -> bool {
         (!sensed || self.near(NEAR_MS, now)) && self.count(now)
+    }
+
+    /// It went deep and still after thrusts, now or a moment ago: whoever is in most likely just finished.
+    pub fn ended(&self, now: i64) -> bool {
+        self.still.is_some_and(|s| now - s.since >= STILL_MS) || [self.waited, self.counted_at].into_iter().flatten().any(|t| (0..OUT_BY).contains(&(now - t)))
+    }
+
+    /// When someone was last in.
+    pub fn last_in(&self) -> Option<i64> {
+        self.last_in
     }
 
     /// Someone is in, or was until `ms` ago.

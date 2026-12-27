@@ -14,7 +14,7 @@ use super::{Action, Engine, PregCmd, UiEvent, Vrc};
 use crate::depth::{Zone, ZoneKind};
 use crate::diary::{self, Award, KickHour, Nature, Note, NoteKind, Scan};
 use crate::family::{Kid, PersonView, Step};
-use crate::finish::Came;
+use crate::finish::{Came, AGAIN};
 use crate::integrations::xsoverlay::Topic;
 use crate::plays::{pat_ready, Guess, Right};
 use crate::pregnancy::{Chance, Happened, Past, Plan};
@@ -53,8 +53,11 @@ pub(super) struct More {
     pub(super) vrc_safe: bool,
     me: Option<String>,
     here: Vec<Here>,
-    /// Did the wearer finish in someone? Asked then.
+    /// Did the wearer finish in someone? Asked then, with who was there.
     pub asked: Option<i64>,
+    asked_who: Vec<String>,
+    /// The last time they did: whose it is about, and when. A name can still come.
+    sired: Option<(i64, i64)>,
     stirred: i64,
     stirred_at: i64,
     shock_at: i64,
@@ -185,8 +188,14 @@ impl Engine {
     /// Who comes and goes, from VRChat's log.
     pub fn on_people(&mut self, ev: LogEvent) {
         match ev {
-            LogEvent::Left => self.chat_loads(true),
-            LogEvent::Player { here: true, .. } => self.chat_loads(false),
+            LogEvent::Left => {
+                self.chat_loads(true);
+                self.together_moved(true);
+            }
+            LogEvent::Player { here: true, .. } => {
+                self.chat_loads(false);
+                self.together_arrived();
+            }
             _ => {}
         }
         let now = self.preg.now;
@@ -250,6 +259,7 @@ impl Engine {
         match plan.came {
             Came::Auto => self.sired(out),
             Came::Ask => {
+                self.preg.more.asked_who = self.near_in_them();
                 self.preg.more.asked = Some(now);
                 out.push(Action::Ui(UiEvent::Came));
                 self.push_apps(out);
@@ -274,13 +284,32 @@ impl Engine {
     }
 
     pub(super) fn sired(&mut self, out: &mut Vec<Action>) {
-        self.preg.more.asked = None;
-        let (plan, people, now) = (self.plan().clone(), self.company(), self.preg.now);
+        let who = std::mem::take(&mut self.preg.more.asked_who);
+        // They were asked about whoever was there then.
+        let people = if self.preg.more.asked.take().is_some() { who } else { self.near_in_them() };
+        let (plan, now) = (self.plan().clone(), self.preg.now);
         let own = self.body().and_then(|b| b.species);
-        self.preg.book.sire(&plan, own, people, now, &mut rand::thread_rng());
+        let id = self.preg.book.sire(&plan, own, people, now, &mut rand::thread_rng());
+        self.preg.more.sired = id.map(|id| (id, now));
         self.preg.dirty = true;
         self.preg_save(out);
         self.push_apps(out);
+    }
+
+    /// The avatar of whoever the wearer is in says who that is.
+    pub(super) fn sire_named(&mut self, out: &mut Vec<Action>, who: &str) {
+        let m = &mut self.preg.more;
+        if m.asked.is_some_and(|t| self.preg.now - t < AGAIN) {
+            m.asked_who = vec![who.to_owned()];
+            return;
+        }
+        // Once: the next name is about the next time.
+        let Some((id, _)) = m.sired.take().filter(|(_, t)| self.preg.now - t < AGAIN) else { return };
+        if self.preg.book.sire_named(id, who) {
+            self.preg.dirty = true;
+            self.preg_save(out);
+            self.push_apps(out);
+        }
     }
 
     /// Someone is in while there is a baby: it wakes up.
@@ -760,7 +789,7 @@ impl Engine {
                     }
                 })
                 .collect(),
-            awards: diary::awards(&book.awards),
+            awards: diary::awards(book, &self.sps.book, now),
             kids: book
                 .kids
                 .iter()

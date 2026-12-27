@@ -84,7 +84,7 @@ mod ear {
     use super::super::phrases::Phrases;
     use super::super::sound::{Sound, Source};
     use super::super::vosk::{Model, Recognizer};
-    use super::super::{pack, Kind, Lang, SpeechEvent, SpeechSettings, State};
+    use super::super::{pack, Kind, Lang, MicOpen, MicUse, SpeechEvent, SpeechSettings, State};
     use super::{Said, RATE};
 
     /// The language stays in memory this long after the last use.
@@ -187,6 +187,7 @@ mod ear {
         let mut looked: Option<Instant> = None;
         let mut game: Option<(u32, Ear)> = None;
         let mut mic = if s.mic { Some(Ear::new(r, Source::Mic)?) } else { None };
+        let _open = mic.is_some().then(|| MicOpen::new(MicUse::Cum, events));
         loop {
             // VRChat may start, or start again.
             if looked.is_none_or(|t| t.elapsed() >= RETRY) {
@@ -345,7 +346,7 @@ mod ear {
             let (tx, mut rx) = mpsc::unbounded_channel();
             let l = Listener::start(SpeechSettings { enabled: true, mic: true, ..Default::default() }, packs.clone(), tx.clone());
             l.near(true);
-            let want = size::Want { lang: Lang::En, second: None, mine: true, others: true, loud: 20 };
+            let want = size::Want { mine: true, others: true, loud: 20, ..Default::default() };
             let both = (l, size::SizeListener::start(want, packs, tx));
             let (secs, start) = (std::env::var("NYAMOTE_SECONDS").unwrap().parse().unwrap(), Instant::now());
             while start.elapsed() < Duration::from_secs(secs) {

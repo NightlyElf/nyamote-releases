@@ -168,10 +168,16 @@ impl Engine {
         if self.avatar.is_some() { self.balls() } else { self.last_balls().map(|b| f32::from(b.1) / 100.0) }
     }
 
-    /// Where the slider for the balls is, 0 to 1.
+    /// Where the wearer has the slider for the balls, 0 to 1. Not bigger for what is swollen now: that counts elsewhere.
     pub(super) fn balls(&self) -> Option<f32> {
-        let v = self.avatar.as_ref()?.values.get(self.found.balls.as_ref()?)?.as_f32();
+        let v = self.own_size(self.found.balls.as_ref()?)?;
         v.is_finite().then_some(v.clamp(0.0, 1.0))
+    }
+
+    /// Where the wearer has a slider, also while a swelling or a kink moves it.
+    fn own_size(&self, name: &str) -> Option<f32> {
+        let a = self.avatar.as_ref()?;
+        self.vore.book.was.get(&a.id).and_then(|w| w.get(name).copied()).or_else(|| self.kink_own(name)).or_else(|| Some(a.values.get(name)?.as_f32()))
     }
 
     pub(super) fn body_view(&self) -> BodyLive {
@@ -233,7 +239,7 @@ impl Engine {
         let shape = self.found.shape.iter().map(|(part, slider)| {
             // Not told yet: as it was.
             let before = was.shape.iter().find(|s| s.part == *part && s.slider == *slider).filter(|_| !a.values.contains_key(slider));
-            PartSize { part: *part, slider: slider.clone(), pct: before.map_or_else(|| self.slider_pct(slider), |s| s.pct) }
+            PartSize { part: *part, slider: slider.clone(), pct: before.map_or_else(|| (self.own_size(slider).filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 1.0) * 100.0).round() as u8, |s| s.pct) }
         });
         let adult = &self.integ.settings.adult;
         let live = &self.status.integrations;

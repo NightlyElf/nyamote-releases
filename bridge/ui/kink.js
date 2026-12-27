@@ -135,6 +135,7 @@ const kinkCards = (() => {
         x.does === 'buzz' && numberRow('Strength', x.power, 1, 100, (s, v) => { at(n)(s).power = v; }, '%'),
         x.does === 'buzz' && numberRow('For', x.secs, 1, MAX.buzz, (s, v) => { at(n)(s).secs = v; }, 's'),
         x.does === 'buzz' && note('Of your toy\'s own maximum, and only while you share.'),
+        x.phrase.trim() && i.speech.enabled && row('Not understood?', btn('Teach it', () => goTeach({ what: 'word', phrase: x.phrase }))),
         remover('words', n))) : []),
       w.on && w.list.length < MAX.words && adder('words', 'Add a word', (list) => ({ phrase: '', does: list.length ? 'set' : 'stop', set: { param: '', value: 1, secs: 30 }, power: 40, secs: 5 })),
       w.on && note('Only your own microphone counts. The sound is never saved or sent.'));
@@ -269,7 +270,7 @@ const kinkCards = (() => {
   }
 
   function ear(l, speech) {
-    if (!anyPack(speech)) return 'Needs the language pack, under Speech recognition';
+    if (!anyPack(speech)) return 'Needs the language pack';
     const text = { loading: 'Starting', no_vrchat: 'VRChat isn\'t running', listening: 'Listening', failed: l.ear?.why };
     return text[l.ear?.is] ?? 'Not listening';
   }
@@ -297,7 +298,7 @@ const kinkCards = (() => {
   /** Avatar Comms: what the wearer does to whoever stands close, and what they may do back. */
   function nearCard(i) {
     const n = i.nearby, does = ['Milk them', 'Give a treat', 'Sit', 'Kneel', 'Beg', 'Roll over', 'Speak', 'Come here'];
-    return card(toggle('Kinks (NSFW)', 'Milk, treat and command each other in person.', n.kinks, (s, v) => { s.nearby.kinks = v; }),
+    return card(toggle('Kinks', 'Milk, treat and command each other in person.', n.kinks, (s, v) => { s.nearby.kinks = v; }),
       n.kinks && el('div', { class: 'row wrap' }, ...does.map((text, at) => btn(text, () => send({ do: 'near', n: at + 1 })))),
       n.kinks && !i.adult.kink?.enabled && openRow('kink', false, 'Kinks', 'For them to do it to you, turn on Kinks.'),
       n.kinks && note('They can only do what is open to everyone in Kinks. It never moves your devices.'));

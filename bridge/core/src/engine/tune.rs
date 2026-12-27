@@ -49,13 +49,13 @@ impl Engine {
 
     /// The server's numbers. What it leaves out is built in, and nothing goes past what makes sense.
     pub(super) fn set_tuning(&mut self, t: Tuning) {
-        self.tunes.server = t.tidy();
+        self.tunes.server = t.tidy().settled();
         self.tuned();
     }
 
     /// Others for this PC only; `None` goes back to the server's.
     pub fn try_tuning(&mut self, t: Option<Tuning>) {
-        self.tunes.own = t.map(Tuning::tidy);
+        self.tunes.own = t.map(|t| t.tidy().settled());
         self.tuned();
     }
 
@@ -75,6 +75,23 @@ mod tests {
 
     use super::super::tests::ready;
     use crate::species::Body;
+
+    #[test]
+    fn settings_from_before_that_showed_realistic_amounts_still_load() {
+        use crate::integrations::IntegrationSettings;
+        let old: IntegrationSettings = serde_json::from_str(r#"{"adult":{"real_amounts":true,"sps":{"enabled":true}}}"#).unwrap();
+        assert!(old.adult.sps.enabled);
+        assert!(!serde_json::to_string(&old).unwrap().contains("real_amounts"));
+    }
+
+    #[test]
+    fn what_is_left_inside_goes_along_with_the_amount() {
+        let mut e = ready();
+        e.on_server(ServerMsg::Tuning { tuning: Tuning { ml: 250.0, ..Tuning::default() } }, Instant::now());
+        assert_eq!(e.tune().inside, [72, 256]);
+        e.try_tuning(Some(Tuning { ml: 250.0, inside: [5, 6], ..Tuning::default() }));
+        assert_eq!(e.tune().inside, [5, 6]);
+    }
 
     #[test]
     fn the_servers_numbers_count_and_own_ones_come_first() {

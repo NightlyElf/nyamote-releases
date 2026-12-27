@@ -23,6 +23,22 @@ pub struct MaintenanceNotice {
     pub until: Option<i64>,
 }
 
+/// The account is suspended: the body of the 403 a bridge gets when it connects. The bridge says so, keeps
+/// sharing off and tries again now and then.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SuspendedNotice {
+    /// Always "suspended", so another 403 (a proxy's, say) isn't taken for one.
+    pub error: String,
+    /// A few words from the admin.
+    pub reason: Option<String>,
+    /// When it started (unix seconds).
+    pub since: Option<i64>,
+}
+
+/// [`SuspendedNotice::error`], and the error code the website gets.
+pub const SUSPENDED: &str = "suspended";
+
 /// Bridge → server.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
@@ -110,6 +126,16 @@ pub enum BridgeMsg {
     },
     /// The wearer's answer to [`ServerMsg::LinkAsk`].
     LinkAnswer { id: u64, yes: bool },
+    /// The avatar can link with partners who are close ("Meeting in game"). Sent when that changes. `on: false`
+    /// ends every link, also when the wearer left the world. Older servers ignore these two.
+    Together {
+        on: bool,
+        /// "Unlink when far": without hearing each other for [`TOGETHER_SECS`] a link ends.
+        #[serde(default)]
+        far: bool,
+    },
+    /// An avatar close by said this number, a [`ServerMsg::TogetherCode`]. Sent each time it is heard.
+    TogetherHeard { code: u16 },
     /// The wearer sends one of their saved toy patterns to whoever is close, by its button in the avatar's menu
     /// (1 to [`PATTERN_SLOTS`]). `None` ends it. Older servers ignore these three.
     PatternSend { slot: Option<u8> },
@@ -144,6 +170,9 @@ pub enum LinkKind {
 pub const PATTERN_SLOTS: u8 = 6;
 /// How long someone else's pattern may run, in seconds.
 pub const PATTERN_SECS: std::ops::RangeInclusive<u16> = 10..=1800;
+
+/// With "Unlink when far", two who don't hear each other for this many seconds aren't linked any more.
+pub const TOGETHER_SECS: u64 = 90;
 
 /// A number works this long, in seconds.
 pub const LINK_SECS: u64 = 60;
@@ -658,6 +687,13 @@ pub enum ServerMsg {
     SetMany { changes: BTreeMap<String, Value> },
     /// Stop forwarding these noisy parameters.
     Suppress { names: Vec<String> },
+    /// Forward these again: an admin allowed them. Older bridges ignore it.
+    Unsuppress { names: Vec<String> },
+    /// The account was suspended just now; the connection closes after it. Older bridges ignore it.
+    Suspended {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
     /// Switch into an avatar (`/avatar/change`).
     ChangeAvatar { id: String },
     /// Height in metres, already clamped to the wearer's range.
@@ -744,6 +780,11 @@ pub enum ServerMsg {
     },
     /// The wearer's partners by display name, on connect and when they change.
     Partners { names: Vec<String> },
+    /// The number the avatar says now and then so that partners close by link up. `None`: say nothing. Older
+    /// bridges ignore these two.
+    TogetherCode { code: Option<u16> },
+    /// The partners linked with the wearer right now, by display name.
+    Together { names: Vec<String> },
     /// The number the avatar says while the wearer's pattern plays, with its name and who feels it now. Without a
     /// number it is over. Older bridges ignore these two.
     PatternCode {
@@ -841,6 +882,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(none.cooldown_ms, 0);
+        let far: BridgeMsg = serde_json::from_str(r#"{"t":"together","on":true}"#).unwrap();
+        assert_eq!(far, BridgeMsg::Together { on: true, far: false });
+        let other: SuspendedNotice = serde_json::from_str("{}").unwrap();
+        assert_ne!(other.error, SUSPENDED, "another 403 isn't a suspension");
         let looks = ServerMsg::Looks { list: vec![LookInfo { id: 7, name: "Cozy".into(), panel: "Main".into() }] };
         assert_eq!(
             serde_json::to_string(&looks).unwrap(),

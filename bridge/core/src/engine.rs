@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::time::{Duration, Instant};
 
-use nyamote_protocol::bridge::{BridgeMsg, BridgeRelease, LookInfo, NoticeLevel, ServerMsg, ShockAction, StopReason, ViewerId, ViewerInfo};
+use nyamote_protocol::bridge::{BridgeMsg, BridgeRelease, LookInfo, NoticeLevel, ServerMsg, ShockAction, StopReason, ViewerId, ViewerInfo, SUSPENDED};
 use nyamote_protocol::oscquery::AvatarDesc;
 use nyamote_protocol::osc::is_avatar_id;
 use nyamote_protocol::prefabs::CounterKind;
@@ -30,6 +30,9 @@ mod preg;
 mod pregmore;
 mod record;
 mod sps;
+mod systems;
+mod taken;
+mod together;
 mod vest;
 mod cum;
 mod hold;
@@ -41,6 +44,8 @@ mod caption;
 mod nearby;
 mod pattern;
 pub mod meet;
+mod voice;
+mod teach;
 mod vore;
 #[cfg(test)]
 mod fuzz;
@@ -58,6 +63,7 @@ pub use react::CockReacts;
 pub use arousal::{ArousalLive, ArousalSettings};
 pub use kink::{KinkCmd, KinkLive};
 pub use robot::{RobotLive, RobotSettings};
+pub use teach::{TeachCmd, TeachLive};
 pub use vore::{VoreBook, VoreCmd, VoreLive};
 pub use integ::LiveIntegrations;
 pub use check::Check;
@@ -96,12 +102,16 @@ pub enum Action {
     Vest(crate::integrations::vest::VestCmd),
     /// Change a lock's timer, already checked and capped.
     Lock(crate::integrations::locks::LockCmd),
-    /// The speech test: its settings (`None`: off), and whether someone is in.
+    /// Phrases for cumming: the settings (`None`: off), and whether someone is in.
     Speech { settings: Option<crate::speech::SpeechSettings>, near: bool },
     /// The voice control of the height: whom to listen to (`None`: off).
     SizeVoice(Option<crate::speech::size::Want>),
     /// Live captions in this language, and whether the microphone is open; `None` is off.
     Caption(Option<(crate::speech::Lang, bool)>),
+    /// "Teach it" in this language, with the number of the lesson; `None` closes the microphone.
+    Teach(Option<(crate::speech::Lang, u32)>),
+    /// Write the file with what the wearer taught it.
+    SaveVoice(Box<crate::speech::teach::Book>),
     /// Write the file with the time viewers added.
     SaveLocks(Vec<crate::integrations::locks::Added>),
     /// Write the pregnancy file.
@@ -163,6 +173,8 @@ pub enum Link {
     Rejected,
     /// The server is under maintenance; the bridge keeps checking.
     Maintenance,
+    /// The account is suspended: sharing stays off. The bridge checks now and then.
+    Suspended,
 }
 
 /// How VRChat was found.
@@ -192,7 +204,7 @@ pub struct Status {
     pub avatar_id: Option<String>,
     pub avatar_name: Option<String>,
     pub param_count: usize,
-    /// Prefabs and systems found on the avatar by their parameter names (SPS, GoGo Loco, ...).
+    /// Prefabs and systems found on the avatar by their parameter names (SPS, GoGo Loco, ...), see `systems.rs`.
     pub systems: Vec<&'static str>,
     pub sharing: bool,
     pub safe_mode: bool,
@@ -212,6 +224,8 @@ pub struct Status {
     pub record: RecordView,
     /// Why the server is under maintenance and until when, while it is.
     pub maintenance: Option<nyamote_protocol::bridge::MaintenanceNotice>,
+    /// Why and since when the account is suspended, while it is.
+    pub suspended: Option<nyamote_protocol::bridge::SuspendedNotice>,
     /// Parameters on the avatar worn now that are never sent to the server, by name.
     pub blocked: Vec<BlockedParam>,
 }
@@ -326,6 +340,7 @@ pub struct Engine {
     fertile_sent: Option<(String, bool)>,
     preg: preg::Preg,
     sps: sps::Sps,
+    taken: taken::Taken,
     found: body::Found,
     keep: body::Keep,
     felt: vest::Felt,
@@ -333,6 +348,7 @@ pub struct Engine {
     nearby: nearby::Nearby,
     meet: meet::Meet,
     patterns: pattern::Patterns,
+    together: together::Together,
     cum: cum::Cum,
     react: react::React,
     arousal: arousal::Arousal,
@@ -340,6 +356,8 @@ pub struct Engine {
     kink: kink::Kink,
     size: height::Size,
     caption: caption::Caption,
+    voice: voice::Voice,
+    teach: teach::Teach,
     status: Status,
 }
 
@@ -368,6 +386,7 @@ impl Engine {
             fertile_sent: None,
             preg: preg::Preg::default(),
             sps: sps::Sps::default(),
+            taken: taken::Taken::default(),
             found: body::Found::default(),
             keep: body::Keep::default(),
             felt: vest::Felt::default(),
@@ -375,6 +394,7 @@ impl Engine {
             nearby: Default::default(),
             meet: Default::default(),
             patterns: Default::default(),
+            together: Default::default(),
             cum: cum::Cum::default(),
             react: react::React::default(),
             arousal: arousal::Arousal::default(),
@@ -382,6 +402,8 @@ impl Engine {
             kink: kink::Kink::default(),
             size: height::Size::default(),
             caption: Default::default(),
+            voice: Default::default(),
+            teach: Default::default(),
             status: Status { sharing: true, safe_mode, ..Status::default() },
         }
     }
@@ -395,6 +417,8 @@ impl Engine {
         s.integrations.counters = self.counters_live();
         s.integrations.preg = self.preg_view();
         s.integrations.speech = self.speech_view();
+        s.integrations.mics = self.mics();
+        s.integrations.teach = self.teach_view();
         s.integrations.body = self.body_view();
         s.integrations.sps = self.sps.live.clone();
         s.integrations.vore = self.vore.live.clone();
@@ -402,6 +426,7 @@ impl Engine {
         s.integrations.nearby = self.nearby.live.clone();
         s.integrations.meet = self.meet.live.clone();
         s.integrations.patterns = self.patterns.live.clone();
+        s.integrations.together = self.together.live.clone();
         s.integrations.height = self.height_view();
         s.safety = (1..=self.safety_count())
             .map(|n| {
@@ -429,7 +454,7 @@ impl Engine {
         let Some(a) = &self.avatar else { return Default::default() };
         (
             a.params.keys().filter(|n| !self.blocked(n)).count(),
-            nyamote_protocol::prefabs::detect(a.params.keys().map(String::as_str)).iter().map(|sys| sys.name).collect(),
+            systems::found(a.params.values()),
             a.params.keys().filter_map(|n| self.blocked_why(n).map(|why| BlockedParam { name: n.clone(), why })).collect(),
         )
     }
@@ -521,6 +546,9 @@ impl Engine {
         if link != Link::Maintenance {
             self.status.maintenance = None;
         }
+        if link != Link::Suspended {
+            self.status.suspended = None;
+        }
     }
 
     pub fn link(&self) -> Link {
@@ -534,9 +562,19 @@ impl Engine {
         out
     }
 
+    /// The account is suspended. Sharing goes off and can't come back on before the server lets the bridge in
+    /// again, and then only when the wearer starts it.
+    pub fn on_suspended(&mut self, note: nyamote_protocol::bridge::SuspendedNotice) -> Vec<Action> {
+        let mut out = self.set_sharing(false, StopReason::Dashboard);
+        out.extend(self.on_disconnected(Link::Suspended));
+        self.status.suspended = Some(note);
+        out
+    }
+
     pub fn set_vrchat(&mut self, vrc: Vrc) {
         if vrc == Vrc::NotFound {
             self.preg_vrc_safe(false);
+            self.size_gone();
         }
         self.status.vrchat = vrc;
     }
@@ -603,6 +641,7 @@ impl Engine {
         self.connected = true;
         self.status.link = Link::Connected;
         self.status.maintenance = None;
+        self.status.suspended = None;
         let mut out = vec![Action::Server(self.hello())];
         // Hello carries both states; they are sent again for servers that read only these messages.
         if !self.sharing {
@@ -616,6 +655,7 @@ impl Engine {
         self.sps_unsent();
         self.vore_unsent();
         self.kink_unsent();
+        self.together_unsent();
         self.push_integrations(&mut out);
         let i = &self.status.integrations;
         out.push(Action::Server(BridgeMsg::HeartRate { bpm: i.heart_rate }));
@@ -633,11 +673,15 @@ impl Engine {
         if link != Link::Maintenance {
             self.status.maintenance = None;
         }
+        if link != Link::Suspended {
+            self.status.suspended = None;
+        }
         self.status.viewers.clear();
         self.status.asks.clear();
         self.status.looks.clear();
         self.pending.clear();
         self.patterns_lost();
+        self.together_lost();
         // Nobody can run a toy while the server is gone.
         self.stop_toys()
     }
@@ -849,6 +893,21 @@ impl Engine {
                 }
                 self.list_avatar();
             }
+            ServerMsg::Unsuppress { names } => {
+                for n in &names {
+                    self.suppressed.remove(n);
+                }
+                // The server may not know these any more, so it gets the whole avatar again.
+                self.list_avatar();
+                let snapshot = self.snapshot();
+                out.push(Action::Server(snapshot));
+            }
+            ServerMsg::Suspended { reason } => {
+                out.extend(self.on_suspended(nyamote_protocol::bridge::SuspendedNotice { error: SUSPENDED.into(), reason, since: None }));
+            }
+            // The number is for the avatar to say, see "Meeting in game".
+            ServerMsg::TogetherCode { code } => self.on_together_code(code),
+            ServerMsg::Together { names } => self.on_together(&names),
             ServerMsg::ChangeAvatar { id } => {
                 if is_avatar_id(&id) {
                     out.push(Action::Osc(OscOut::AvatarChange(id)));
@@ -941,7 +1000,8 @@ impl Engine {
 
     /// The Stop / Start button (window, tray or app closing).
     pub fn set_sharing(&mut self, on: bool, reason: StopReason) -> Vec<Action> {
-        if self.sharing == on {
+        // The window, the tray, waking up and recording all come through here.
+        if self.sharing == on || (on && self.status.link == Link::Suspended) {
             return Vec::new();
         }
         self.sharing = on;
@@ -964,6 +1024,7 @@ impl Engine {
         self.preg_vrc_safe(on);
         if on {
             self.preg_panic(&mut out);
+            self.size_stop(&mut out);
             if self.sharing {
                 out.extend(self.set_sharing(false, StopReason::SafeMode));
                 self.stopped_by_vrc_safe_mode = true;
@@ -1009,6 +1070,9 @@ impl Engine {
         }
         self.safe_mode = on;
         let mut out = if on { self.stop_toys() } else { Vec::new() };
+        if on {
+            self.size_stop(&mut out);
+        }
         out.extend(self.drive_leash());
         self.server(&mut out, BridgeMsg::SafeMode { on });
         out
@@ -1119,6 +1183,34 @@ mod tests {
         let names: Vec<_> = params.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["Hat", PANEL_LOCK, "Outfit", "ReadOnly", "Tail"], "blocked ones removed");
         assert_eq!(e.status().param_count, 5);
+    }
+
+    #[test]
+    fn a_suspended_account_cannot_share_until_the_server_lets_it_in() {
+        use nyamote_protocol::bridge::SuspendedNotice;
+        let mut e = ready();
+        assert!(e.status().sharing);
+        let out = e.on_server(ServerMsg::Suspended { reason: Some("Spam".into()) }, Instant::now());
+        assert!(out.contains(&Action::Server(BridgeMsg::Sharing { on: false, reason: Some(StopReason::Dashboard) })));
+        assert_eq!((e.link(), e.status().sharing), (Link::Suspended, false));
+        assert!(e.set_sharing(true, StopReason::Wearer).is_empty() && !e.status().sharing);
+        // The connection goes, and the next try is turned away.
+        e.on_disconnected(Link::Suspended);
+        e.on_suspended(SuspendedNotice { error: SUSPENDED.into(), reason: Some("Spam".into()), since: Some(5) });
+        assert!(e.set_sharing(true, StopReason::Wearer).is_empty());
+        assert_eq!(e.status().suspended.and_then(|s| s.reason).as_deref(), Some("Spam"));
+        // Lifted: nothing starts by itself, the wearer can.
+        e.on_connected();
+        assert!(e.status().suspended.is_none() && !e.status().sharing);
+        assert!(!e.set_sharing(true, StopReason::Wearer).is_empty() && e.status().sharing);
+    }
+
+    #[test]
+    fn an_allowed_parameter_is_sent_again() {
+        let mut e = ready();
+        e.on_server(ServerMsg::Suppress { names: vec!["Tail".into()] }, Instant::now());
+        let out = e.on_server(ServerMsg::Unsuppress { names: vec!["Tail".into()] }, Instant::now());
+        assert!(matches!(&out[..], [Action::Server(BridgeMsg::Avatar { params, .. })] if params.iter().any(|p| p.name == "Tail")), "{out:?}");
     }
 
     #[test]

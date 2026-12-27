@@ -33,7 +33,7 @@ pub struct CumEffect {
     pub param: String,
     /// Seconds it stays on, 1–60.
     pub secs: u8,
-    /// The wearer says it, with "My voice counts" on.
+    /// The wearer says it, with cumming recognition and its "My voice counts" on.
     pub voice: bool,
     /// The bridge noticed it by itself.
     pub auto: bool,
@@ -43,7 +43,7 @@ pub struct CumEffect {
 
 impl Default for CumEffect {
     fn default() -> Self {
-        Self { on: false, param: String::new(), secs: 5, voice: true, auto: false, count: true }
+        Self { on: false, param: String::new(), secs: 5, voice: false, auto: false, count: true }
     }
 }
 
@@ -85,6 +85,15 @@ fn find<'a>(toggles: impl Iterator<Item = &'a str>, picked: &str) -> (Option<Str
         finish.extend(all.iter().filter(|n| parts(n).is_some_and(|(g, e)| g == group && FINISH.contains(&e))).map(|n| (*n).to_owned()));
     }
     (Some(start.to_owned()), finish)
+}
+
+/// Something that shoots, and whether it is surely Thicc Water: its stop button or two of its effects.
+pub(super) fn system<'a>(toggles: impl Iterator<Item = &'a str>) -> Option<&'static str> {
+    let all: Vec<&str> = toggles.collect();
+    let start = find(all.iter().copied(), "").0?;
+    let group = parts(&start).map_or("", |p| p.0).to_owned();
+    let thicc = all.iter().any(|n| plain(n) == "TWEmergencyStop") || group.to_lowercase().contains("thicc") || all.iter().filter(|n| parts(n).is_some_and(|p| p.0 == group)).count() > 1;
+    Some(if thicc { "Thicc Water" } else { "Cum effect" })
 }
 
 /// Which of Thicc Water's toggles drips from the breasts, or from below. With one group only, that one does.
@@ -159,27 +168,29 @@ impl Engine {
         }
     }
 
-    /// The wearer finished: start the effect, three times as long after digesting someone in the balls.
-    pub(super) fn cum_start(&mut self, out: &mut Vec<Action>, voice: bool, more: bool) {
+    /// The wearer finished: start the effect, three times as long after digesting someone in the balls. True when that
+    /// was news.
+    pub(super) fn cum_start(&mut self, out: &mut Vec<Action>, voice: bool, more: bool) -> bool {
         let now = self.cum.now;
-        let Some(cfg) = self.cum_cfg().filter(|c| if voice { c.voice } else { c.auto }) else { return };
+        let Some(cfg) = self.cum_cfg().filter(|c| if voice { c.voice } else { c.auto }) else { return false };
         let secs = (i64::from(cfg.secs.clamp(1, 60)) * if more { 3 } else { 1 }).min(MOST);
         if self.safe_mode || self.safety != 0 || self.cum.started.is_some_and(|t| now - t < ONCE) {
-            return;
+            return false;
         }
-        let Some(name) = self.cum_inside().or(self.cum.effect.clone()) else { return };
-        let Some(a) = &self.avatar else { return };
+        let Some(name) = self.cum_inside().or(self.cum.effect.clone()) else { return false };
+        let Some(a) = &self.avatar else { return false };
         self.cum.started = Some(now);
         // A pack's own effect takes the condom off, and empties it: it only fills.
         if self.fills() {
-            return;
+            return true;
         }
         // The wearer has it on already: theirs to switch off.
         if a.values.get(&name).is_some_and(|v| v.as_f32() > 0.5) {
-            return;
+            return true;
         }
         self.cum.ours = Some((a.id.clone(), name.clone(), now + secs * 1000));
         self.cum_set(out, &name, true);
+        true
     }
 
     fn cum_set(&mut self, out: &mut Vec<Action>, name: &str, on: bool) {
@@ -240,7 +251,7 @@ mod tests {
     impl Rig {
         fn new(change: impl Fn(&mut CumEffect)) -> Self {
             let mut s = IntegrationSettings::default();
-            (s.adult.sps.enabled, s.adult.sps.effect.on) = (true, true);
+            (s.adult.sps.enabled, s.adult.sps.effect.on, s.adult.sps.effect.voice) = (true, true, true);
             change(&mut s.adult.sps.effect);
             let mut e = ready();
             e.set_integrations(s);

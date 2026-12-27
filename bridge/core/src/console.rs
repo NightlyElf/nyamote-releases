@@ -353,6 +353,8 @@ pub fn describe_out(msg: &BridgeMsg) -> Option<Entry> {
         BridgeMsg::LinkOffer { kind, .. } => entry(Viewers, "Meeting in game", match kind { Some(k) => format!("showing a number, {k:?}").to_lowercase(), None => "stopped".into() }),
         BridgeMsg::LinkHeard { kind, .. } => entry(Viewers, "Meeting in game", format!("yes to someone close, {kind:?}").to_lowercase()),
         BridgeMsg::LinkAnswer { yes, .. } => entry(Viewers, "Meeting in game", if *yes { "you said yes" } else { "you said no" }),
+        BridgeMsg::Together { on, .. } => entry(Viewers, "Partner links", on_off(*on)),
+        BridgeMsg::TogetherHeard { .. } => return None,
         BridgeMsg::PatternSend { slot } => entry(Viewers, "Toy pattern", match slot { Some(n) => format!("sending number {n}"), None => "stopped".into() }),
         // Said every few seconds while one plays.
         BridgeMsg::PatternHeard { .. } => return None,
@@ -419,6 +421,11 @@ pub fn describe_in(msg: &ServerMsg) -> Option<Entry> {
             Some(b) => entry(Viewers, format!("{} plays on your toys", b.name), b.pattern.clone()).private(),
             None => entry(Viewers, "Toy pattern", "their pattern stopped"),
         },
+        // Said again and again while partners are close.
+        ServerMsg::TogetherCode { .. } => return None,
+        ServerMsg::Together { names } => entry(Viewers, "Linked partners", names.len().to_string()),
+        ServerMsg::Unsuppress { names } => entry(Values, format!("Send {} again", many(names.len(), "parameter", "parameters")), list(names.iter().map(String::as_str))),
+        ServerMsg::Suspended { .. } => entry(Connection, "Account suspended", ""),
         ServerMsg::Partners { names } => entry(Viewers, "Partners", names.len().to_string()),
         ServerMsg::StopSharing => entry(Connection, "Stop sharing", "from the dashboard or the app"),
         ServerMsg::Notice { level, title, body } => entry(Connection, format!("Notice: {title}"), if body.is_empty() { format!("{level:?}").to_lowercase() } else { body.clone() }).private(),

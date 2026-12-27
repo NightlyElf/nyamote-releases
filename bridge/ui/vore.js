@@ -4,7 +4,7 @@
 
 const vorePage = (() => {
   const KINDS = ['oral', 'cock', 'breast', 'anal'];
-  const NAME = { oral: 'Vore', cock: 'Cock vore', breast: 'Breast vore', anal: 'Anal vore' };
+  const NAME = { oral: 'Oral vore', cock: 'Cock vore', breast: 'Breast vore', anal: 'Anal vore' };
   const WHERE = { oral: 'belly', cock: 'balls', breast: 'breasts', anal: 'butt' };
   /** What grows with them. */
   const GROWS = { ...WHERE, anal: 'belly' };
@@ -40,14 +40,19 @@ const vorePage = (() => {
     return ['ok', n ? `${n} inside` : 'Nobody inside'];
   }
 
+  /** What this avatar has for it. */
+  const systemRow = (name) => el('div', { class: 'row keep' }, el('span', { class: 'dim' }, 'On this avatar'), el('span', { class: name ? '' : 'dim' }, name || 'No system we know'));
+
   function wayCard(v, kind, l) {
     const w = v[kind], set = (f) => (n, x) => { n.adult.vore[kind][f] = x; };
     const found = (l.vore?.ways ?? []).find((x) => x.kind === kind)?.slider;
     const pick = (f) => (x) => saveInteg((n) => { n.adult.vore[kind][f] = x.slice(0, 128); });
     // As found on this avatar: VRCFury can change the start of a name.
     const own = (l.vore?.ways ?? []).find((x) => x.kind === kind) ?? {}, auto = (name) => name ? `Automatic: ${name}` : 'None';
+    const systems = (l.vore?.found?.kinds?.[KINDS.indexOf(kind)] ?? []).join(', ');
     const note = status?.avatar_id && ['sensor', 'tell'].some((f) => w[f] && !own[f]) ? 'Not on the avatar you wear.' : '';
     return card(toggle(NAME[kind], `They end up in your ${WHERE[kind]}.`, w.on, set('on')),
+      status?.avatar_id && (w.on || systems) && systemRow(systems),
       w.on && status?.avatar_id && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Size slider'),
         el('span', { class: 'num' }, el('span', { class: `ellipsis${found ? ' mono' : ' warn'}`, title: found ?? '' }, found ?? 'None found'), btn(found ? 'Change' : 'Pick one', () => showTab('body')))),
       w.on && numberRow(['Biggest', 'How far your size slider goes.'], w.max, 10, 100, set('max'), '%'),
@@ -65,7 +70,6 @@ const vorePage = (() => {
   function cards(i, l) {
     const v = i.adult.vore, set = (f) => (n, x) => { n.adult.vore[f] = x; }, eset = (f) => (n, x) => { n.adult.vore.eaten[f] = x; };
     const main = card(toggle('Vore', 'Your body grows with whoever is inside.', v.enabled, set('enabled')),
-      v.enabled && status?.avatar_id && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Vore system on this avatar'), el('span', {}, (l.vore?.systems ?? []).join(', ') || 'None we know')),
       v.enabled && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Who is inside, and your numbers'), btn('Open Vore', () => showTab('vore'))));
     if (!v.enabled) return [main];
     return [main, ...KINDS.map((k) => wayCard(v, k, l)),
@@ -82,6 +86,7 @@ const vorePage = (() => {
         v.viewers_ask && (l.vore?.opens || v.open_seat) && toggle('Open seat', 'Your vore system goes on when you say yes, and off again after.', v.open_seat, set('open_seat')),
         el('p', { class: 'hint foot-note' }, 'Only on panels with the Vore widget on. They never see names.')),
       card(toggle('Get eaten', 'Notices it from PreyThing, or another sensor.', v.eaten.on, eset('on')),
+        status?.avatar_id && systemRow((l.vore?.found?.eaten ?? []).join(', ')),
         v.eaten.on && toggle('Show on panels', 'Never who.', v.eaten.show, eset('show')),
         v.eaten.on && (l.vore?.shows || v.eaten.prey_thing) && toggle('Move PreyThing', 'Shows your digestion, when Avatar Comms tells how far you are.', v.eaten.prey_thing, eset('prey_thing')),
         v.eaten.on && advanced('eaten', status?.avatar_id && !l.vore?.me_sensor,
@@ -233,7 +238,7 @@ const vorePage = (() => {
     $('vore-got').textContent = `${book.awards.filter((a) => a.at).length} of ${book.awards.length}`;
     $('vore-awards').replaceChildren(...[...book.awards].sort((a, b) => !!b.at - !!a.at).map((a) => el('div', { class: a.at ? 'got' : '' },
       el('img', { src: `awards/vore_${a.id}.webp`, width: '64', height: '64', alt: '', loading: 'lazy' }),
-      el('div', {}, el('b', {}, a.name), el('span', { class: 'hint' }, a.hint), el('span', { class: 'hint' }, a.at ? when(a.at / 1000) : 'Not yet')))));
+      el('div', {}, el('b', {}, a.name), el('span', { class: 'hint' }, a.hint), awardStep(a) ?? el('span', { class: 'hint' }, a.at ? when(a.at / 1000) : 'Not yet')))));
   }
 
   /** The page was opened. */

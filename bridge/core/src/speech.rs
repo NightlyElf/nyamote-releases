@@ -1,7 +1,8 @@
-//! The speech test: while someone is in, a small speech recogniser on this PC listens to VRChat's sound for
-//! phrases like "I'm cumming". It only shows what it would have counted, except for the wearer's own voice
-//! while their plug is in someone, when they switched that on. The sound is never kept or sent, and neither
-//! is what else was said: only the wearer's own phrase, and when.
+//! Speech recognition on this PC. Here: phrases like "I'm cumming", listened for while someone is in. They are
+//! only listed, except the wearer's own voice while their plug is in someone, when they switched that on. The sound
+//! is never kept or sent, and neither is what else was said: only the phrase, and when.
+//!
+//! Nothing opens the microphone by itself: each use has its own listener, and tells with [`MicOpen`] when it does.
 
 use serde::{Deserialize, Serialize};
 
@@ -15,6 +16,7 @@ pub mod size;
 #[cfg(any(windows, target_os = "linux"))]
 #[cfg_attr(target_os = "linux", path = "speech/sound_linux.rs")]
 mod sound;
+pub mod teach;
 #[cfg(any(windows, target_os = "linux"))]
 mod vosk;
 
@@ -43,7 +45,7 @@ impl Lang {
 #[serde(default)]
 pub struct SpeechSettings {
     pub enabled: bool,
-    /// Comes from the Speech recognition integration, like `second`: neither is saved here.
+    /// Comes from the settings around this one, like `second`: neither is saved here.
     #[serde(skip)]
     pub lang: Lang,
     /// A backup for people who speak two, from the same place. It has only its usual phrases.
@@ -53,11 +55,46 @@ pub struct SpeechSettings {
     pub mic: bool,
     /// Listen while the wearer's plug is in someone too. Its own switch: the question asked before 0.14 only named sockets.
     pub plug: bool,
-    /// The wearer's own voice counts then: in the SPS stats, and for the partner's pregnancy.
+    /// The wearer's own voice counts then, for everything that uses it.
     pub counts: bool,
     /// Phrases that count, and ones that only say it is close. Empty: the usual ones of the language.
     pub count: Vec<String>,
     pub close: Vec<String>,
+    /// More ways to spell them, from "Teach it": the phrase, and the spelling. Kept in a file of its own.
+    #[serde(skip)]
+    pub learned: Vec<(Kind, String, String)>,
+}
+
+/// What has the microphone open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MicUse {
+    Height,
+    Words,
+    Cum,
+    Captions,
+    Teach,
+}
+
+/// Lives as long as the microphone is open for that.
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+pub(crate) struct MicOpen {
+    what: MicUse,
+    events: tokio::sync::mpsc::UnboundedSender<SpeechEvent>,
+}
+
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+impl MicOpen {
+    pub fn new(what: MicUse, events: &tokio::sync::mpsc::UnboundedSender<SpeechEvent>) -> Self {
+        let _ = events.send(SpeechEvent::Mic(what, true));
+        Self { what, events: events.clone() }
+    }
+}
+
+impl Drop for MicOpen {
+    fn drop(&mut self) {
+        let _ = self.events.send(SpeechEvent::Mic(self.what, false));
+    }
 }
 
 impl SpeechSettings {
@@ -101,7 +138,7 @@ pub enum State {
     Failed(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Count,
@@ -130,6 +167,12 @@ pub enum SpeechEvent {
     CaptionState(State),
     /// What the wearer says: so far, or all of it.
     Caption { text: String, end: bool },
+    /// Something opened the wearer's microphone, or closed it again.
+    Mic(MicUse, bool),
+    /// What the listener of "Teach it" does, for the lesson with this number. Off: it is over.
+    TeachState(u32, State),
+    /// What the recogniser wrote down, of all the words it knows.
+    Taught(u32, String),
 }
 
 /// What came of a phrase.
@@ -140,7 +183,7 @@ pub enum Outcome {
     Counted,
     /// This time was counted already.
     Already,
-    /// Only a test: it would have counted.
+    /// It would have, but only the wearer's own voice can, and only when they switched that on.
     Would,
     No,
 }
@@ -156,7 +199,7 @@ pub struct Heard {
     pub outcome: Outcome,
 }
 
-/// The speech test as the window shows it.
+/// Phrases for cumming, as the window shows it.
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
 pub struct SpeechLive {
     pub state: State,

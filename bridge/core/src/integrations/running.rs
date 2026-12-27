@@ -14,6 +14,7 @@ use super::{apps, coyote, heart_rate, lovense, music, openshock, oyasumi, pishoc
 use crate::engine::UiEvent;
 use crate::speech::caption::CaptionListener;
 use crate::speech::size::{SizeListener, Want as SizeWant};
+use crate::speech::teach::TeachListener;
 use crate::speech::{pack, Lang, Listener, Pack, SpeechEvent, SpeechSettings, State as SpeechState};
 
 /// A task that ends when its sender is dropped (so it can stop its devices first).
@@ -50,7 +51,7 @@ pub struct Running {
     emlalock: Option<Feed<LockCmd, (String, String)>>,
     xs: Option<xsoverlay::Notifier>,
     xs_settings: XsOverlaySettings,
-    /// Where the speech recogniser and its language packs are; `None`: the speech test never runs.
+    /// Where the speech recogniser and its language packs are; `None`: nothing ever listens.
     speech_dir: Option<PathBuf>,
     speech: Option<(SpeechSettings, Listener)>,
     speech_near: bool,
@@ -62,6 +63,8 @@ pub struct Running {
     size_missing: Vec<Lang>,
     /// The live captions: language, microphone open, and the listener once the language is there.
     caption: Option<(Lang, bool, Option<CaptionListener>)>,
+    /// Only while the wearer teaches it a phrase.
+    teach: Option<TeachListener>,
     speech_tx: mpsc::UnboundedSender<SpeechEvent>,
     download: Option<Task<Lang>>,
 }
@@ -77,7 +80,7 @@ impl Running {
                 }
             }
         });
-        Self { speech_dir, speech: None, speech_near: false, size: None, langs: Vec::new(), size_missing: Vec::new(), caption: None, speech_tx, download: None, events, apps: None, sleep: None, music: None, heart: None, shock: None, pishock: None, intiface: None, lovense: None, coyote: None, vest: None, chaster: None, emlalock: None, xs: None, xs_settings: XsOverlaySettings::default() }
+        Self { speech_dir, speech: None, speech_near: false, size: None, langs: Vec::new(), size_missing: Vec::new(), caption: None, teach: None, speech_tx, download: None, events, apps: None, sleep: None, music: None, heart: None, shock: None, pishock: None, intiface: None, lovense: None, coyote: None, vest: None, chaster: None, emlalock: None, xs: None, xs_settings: XsOverlaySettings::default() }
     }
 
     /// Start what was turned on, stop what was turned off, restart what changed.
@@ -243,7 +246,7 @@ impl Running {
         }
     }
 
-    /// The speech test: with these settings, or off, and whether someone is in.
+    /// Phrases for cumming: with these settings, or off, and whether someone is in.
     pub fn speech(&mut self, want: Option<SpeechSettings>, near: bool) {
         self.speech_near = near;
         if self.speech.as_ref().map(|s| &s.0) != want.as_ref() {
@@ -286,6 +289,14 @@ impl Running {
         if self.size.as_ref().map(|s| &s.0) == want.as_ref() {
             return;
         }
+        // It takes what it can as it goes, so the microphone isn't closed and opened again for someone else's sake.
+        if let (Some((was, Some(l))), Some(w)) = (&mut self.size, &want) {
+            if was.same_langs(w) {
+                l.set(w.clone());
+                was.clone_from(w);
+                return;
+            }
+        }
         self.size = None;
         let _ = self.speech_tx.send(SpeechEvent::SizeState(SpeechState::Off));
         if let Some(w) = want {
@@ -315,6 +326,19 @@ impl Running {
         if let Some((w, old)) = self.size.take() {
             drop(old);
             self.size_start(w);
+        }
+    }
+
+    /// "Teach it" in this language, or no more.
+    pub fn teach(&mut self, want: Option<(Lang, u32)>) {
+        self.teach = None;
+        let Some((lang, id)) = want else { return };
+        let dir = self.speech_dir.clone().filter(|_| crate::speech::CAN_LISTEN);
+        match dir {
+            Some(dir) => self.teach = Some(TeachListener::start(lang, id, dir, self.speech_tx.clone())),
+            None => {
+                let _ = self.speech_tx.send(SpeechEvent::TeachState(id, SpeechState::Unsupported));
+            }
         }
     }
 

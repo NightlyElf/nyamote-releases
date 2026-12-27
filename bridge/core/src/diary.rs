@@ -1,7 +1,6 @@
 //! What makes a pregnancy its own: a journal, what each baby is like, scans and achievements. Pure logic
 //! like [`crate::pregnancy`]. All of it stays on this PC.
 
-use std::collections::BTreeMap;
 
 use chrono::{DateTime, Local, Timelike};
 use rand::seq::SliceRandom;
@@ -332,67 +331,97 @@ pub fn award_name(id: &str) -> &'static str {
     AWARDS.iter().find(|a| a.0 == id).map_or("", |a| a.1)
 }
 
-/// The achievements that mostly come from the SPS stats. A session counts once it is over.
-fn from_stats(book: &Book, sps: &Stats, id: &str) -> bool {
-    let (t, r) = (&sps.total, &sps.records);
-    match id {
-        "spark" => t.sessions >= 1,
-        "slow_burn" => r.longest_ms >= 30 * 60_000,
-        "all_night" => r.longest_ms >= 120 * 60_000,
-        "thrusts_1000" => r.most_thrusts >= 1000,
-        "fast" => r.fastest >= 150,
-        "deep" => t.deepest >= 0.98,
-        "finish" => t.came >= 1,
-        "finish_50" => t.came >= 50,
-        "mess" => t.ml >= 10_000.0,
-        "partners_10" => t.partners >= 10,
-        "three" => sps.sessions.iter().any(|s| s.sum.partners >= 3),
-        "solo" => t.solo >= 500,
-        "hours_24" => t.ms >= 24 * 3_600_000,
-        "midnight" => sps.sessions.iter().any(|s| DateTime::from_timestamp_millis(s.start).is_some_and(|d| d.with_timezone(&Local).hour() < 4)),
-        "encore" => book.slots.values().any(|s| s.wait.as_ref().is_some_and(|w| w.times >= 5) || s.now.as_ref().is_some_and(|p| p.times >= 5)) || book.others.iter().any(|o| o.times >= 5),
-        "flame" => book.people().iter().any(|p| p.carried + p.gave >= 3),
-        _ => false,
+/// How far an achievement is that counts something.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Step {
+    pub have: u64,
+    pub need: u64,
+    /// "min", "h" or "L"; empty for a plain number.
+    pub unit: &'static str,
+}
+
+impl Step {
+    /// Nothing for what happens once: there is no halfway.
+    pub fn of(have: u64, need: u64, unit: &'static str) -> Option<Self> {
+        (need > 1).then_some(Self { have: have.min(need), need, unit })
     }
 }
 
-/// Give what is earned now and was not before; the new ones.
-pub fn award(book: &mut Book, sps: &Stats, now: i64) -> Vec<&'static str> {
+const fn yes(b: bool) -> (u64, u64, &'static str) {
+    (b as u64, 1, "")
+}
+
+/// How much there is and how much it takes, for the ones that mostly come from the SPS stats. A session counts
+/// once it is over.
+fn from_stats(book: &Book, sps: &Stats, id: &str) -> (u64, u64, &'static str) {
+    let (t, r) = (&sps.total, &sps.records);
+    let longest = (r.longest_ms / 60_000).max(0) as u64;
+    match id {
+        "spark" => yes(t.sessions >= 1),
+        "slow_burn" => (longest, 30, "min"),
+        "all_night" => (longest, 120, "min"),
+        "thrusts_1000" => (r.most_thrusts, 1000, ""),
+        "fast" => (r.fastest.into(), 150, ""),
+        "deep" => yes(t.deepest >= 0.98),
+        "finish" => yes(t.came >= 1),
+        "finish_50" => (t.came.into(), 50, ""),
+        "mess" => ((t.ml / 1000.0) as u64, 10, "L"),
+        "partners_10" => (t.partners.into(), 10, ""),
+        "three" => (sps.sessions.iter().map(|s| s.sum.partners).max().unwrap_or(0).into(), 3, ""),
+        "solo" => (t.solo, 500, ""),
+        "hours_24" => (t.ms / 3_600_000, 24, "h"),
+        "midnight" => yes(sps.sessions.iter().any(|s| DateTime::from_timestamp_millis(s.start).is_some_and(|d| d.with_timezone(&Local).hour() < 4))),
+        "encore" => {
+            let mine = book.slots.values().flat_map(|s| [s.wait.as_ref().map(|w| w.times), s.now.as_ref().map(|p| p.times)]).flatten();
+            (mine.chain(book.others.iter().map(|o| o.times)).max().unwrap_or(0).into(), 5, "")
+        }
+        "flame" => (book.people().iter().map(|p| p.carried + p.gave).max().unwrap_or(0) as u64, 3, ""),
+        _ => yes(false),
+    }
+}
+
+/// The same for all of them. What is earned and the bar in the window both come from here.
+fn steps(book: &Book, sps: &Stats, now: i64) -> Vec<(&'static str, (u64, u64, &'static str))> {
     let all: Vec<_> = book.slots.values().collect();
     let past: Vec<_> = all.iter().flat_map(|s| &s.past).collect();
     let live: Vec<_> = all.iter().filter_map(|s| s.now.as_ref()).collect();
     let diaries: Vec<&Diary> = live.iter().map(|p| &p.diary).chain(past.iter().map(|p| &p.diary)).collect();
-    let any = |f: &dyn Fn(&Diary) -> bool| diaries.iter().any(|d| f(d));
-    let born = |n: u8| past.iter().any(|p| p.babies >= n && !p.eggs);
-    let carried = book.others.iter().any(|o| o.pregnant());
-    let earned = |id: &str| match id {
-        "begun" => !live.is_empty() || !past.is_empty(),
-        "first_try" => live.iter().any(|p| p.times == 1),
-        "kick" => any(&|d| d.total_kicks() > 0),
-        "kicks_1000" => any(&|d| d.total_kicks() >= 1000),
-        "scan" => any(&|d| !d.scans.is_empty()),
-        "scans_10" => any(&|d| d.scans.len() >= 10),
-        "notes_10" => any(&|d| d.notes.iter().filter(|n| n.kind == NoteKind::Mine).count() >= 10),
-        "born" => born(1),
-        "twins" => born(2),
-        "full_house" => born(5),
-        "clutch" => past.iter().any(|p| p.eggs),
+    let most = |f: &dyn Fn(&Diary) -> usize| diaries.iter().map(|d| f(d)).max().unwrap_or(0) as u64;
+    let kicks = most(&|d| d.total_kicks() as usize);
+    let scans = most(&|d| d.scans.len());
+    let born: u64 = past.iter().filter(|p| !p.eggs).map(|p| p.babies).max().unwrap_or(0).into();
+    let grown = |what: &str| yes(book.kids.iter().any(|k| k.firsts().iter().any(|f| f.name == what && f.at <= now)));
+    let of = |id: &str| match id {
+        "begun" => yes(!live.is_empty() || !past.is_empty()),
+        "first_try" => yes(live.iter().any(|p| p.times == 1)),
+        "kick" => yes(kicks > 0),
+        "kicks_1000" => (kicks, 1000, ""),
+        "scan" => yes(scans > 0),
+        "scans_10" => (scans, 10, ""),
+        "notes_10" => (most(&|d| d.notes.iter().filter(|n| n.kind == NoteKind::Mine).count()), 10, ""),
+        "born" => yes(born >= 1),
+        "twins" => yes(born >= 2),
+        "full_house" => (born, 5, ""),
+        "clutch" => yes(past.iter().any(|p| p.eggs)),
         // Its clutch is gone again, so the eggs are out.
-        "hatched" => all.iter().any(|s| s.past.iter().any(|p| p.eggs && !s.clutches.iter().any(|c| c.laid == p.born))),
-        "overdue" => past.iter().any(|p| p.week10 >= 410),
-        "births_5" => past.len() >= 5,
-        "babies_25" => past.iter().map(|p| u32::from(p.babies)).sum::<u32>() >= 25,
-        "other" => book.others.iter().any(|o| o.babies > 0 && o.known),
-        "named" => book.kids.iter().any(|k| k.name.is_some()),
-        "cuddles_50" => book.kids.iter().any(|k| k.cuddles >= 50),
-        "steps" | "grown" => {
-            let what = if id == "steps" { "First steps" } else { "All grown up" };
-            book.kids.iter().any(|k| k.firsts().iter().any(|f| f.name == what && f.at <= now))
-        }
-        "both" => carried && !live.is_empty(),
+        "hatched" => yes(all.iter().any(|s| s.past.iter().any(|p| p.eggs && !s.clutches.iter().any(|c| c.laid == p.born)))),
+        "overdue" => yes(past.iter().any(|p| p.week10 >= 410)),
+        "births_5" => (past.len() as u64, 5, ""),
+        "babies_25" => (past.iter().map(|p| u64::from(p.babies)).sum(), 25, ""),
+        "other" => yes(book.others.iter().any(|o| o.babies > 0 && o.known)),
+        "named" => yes(book.kids.iter().any(|k| k.name.is_some())),
+        "cuddles_50" => (book.kids.iter().map(|k| k.cuddles).max().unwrap_or(0).into(), 50, ""),
+        "steps" => grown("First steps"),
+        "grown" => grown("All grown up"),
+        "both" => yes(book.others.iter().any(|o| o.pregnant()) && !live.is_empty()),
         _ => from_stats(book, sps, id),
     };
-    let new: Vec<&'static str> = AWARDS.iter().map(|a| a.0).filter(|id| !book.awards.contains_key(*id) && earned(id)).collect();
+    AWARDS.iter().map(|a| (a.0, of(a.0))).collect()
+}
+
+/// Give what is earned now and was not before; the new ones.
+pub fn award(book: &mut Book, sps: &Stats, now: i64) -> Vec<&'static str> {
+    let new: Vec<&'static str> = steps(book, sps, now).into_iter().filter(|(id, (have, need, _))| have >= need && !book.awards.contains_key(*id)).map(|s| s.0).collect();
     for id in &new {
         book.awards.insert((*id).to_owned(), now);
     }
@@ -406,15 +435,37 @@ pub struct Award {
     pub name: &'static str,
     pub how: &'static str,
     pub at: Option<i64>,
+    /// How far, for the ones that count something.
+    pub step: Option<Step>,
 }
 
-pub fn awards(got: &BTreeMap<String, i64>) -> Vec<Award> {
-    AWARDS.iter().map(|(id, name, how)| Award { id, name, how, at: got.get(*id).copied() }).collect()
+pub fn awards(book: &Book, sps: &Stats, now: i64) -> Vec<Award> {
+    let steps = steps(book, sps, now);
+    AWARDS
+        .iter()
+        .zip(steps)
+        .map(|((id, name, how), (_, (have, need, unit)))| Award { id, name, how, at: book.awards.get(*id).copied(), step: Step::of(have, need, unit) })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bar_is_full_exactly_when_it_is_earned() {
+        let step = |sps: &Stats, id: &str| awards(&Book::default(), sps, 1).into_iter().find(|a| a.id == id).unwrap().step;
+        let mut sps = Stats::default();
+        for (ml, liters) in [(9_999.0, 9), (10_000.0, 10), (50_000.0, 10)] {
+            sps.total.ml = ml;
+            assert_eq!(step(&sps, "mess"), Some(Step { have: liters, need: 10, unit: "L" }));
+            assert_eq!(award(&mut Book::default(), &sps, 1).contains(&"mess"), liters == 10);
+        }
+        sps.records.longest_ms = 30 * 60_000 - 1;
+        assert_eq!(step(&sps, "slow_burn").map(|s| s.have), Some(29));
+        assert!(!award(&mut Book::default(), &sps, 1).contains(&"slow_burn"));
+        assert!(step(&sps, "finish").is_none(), "nothing between no and yes");
+    }
 
     fn rng() -> StdRng {
         StdRng::seed_from_u64(3)
@@ -454,7 +505,7 @@ mod tests {
             ["all_night", "finish_50", "mess", "partners_10", "hours_24"]);
         // Resetting the stats takes nothing away.
         assert!(award(&mut b, &Stats::default(), 3).is_empty() && b.awards.len() == 14);
-        assert_eq!(awards(&b.awards).iter().filter(|a| a.at.is_some()).count(), 14);
+        assert_eq!(awards(&b, &Stats::default(), 3).iter().filter(|a| a.at.is_some()).count(), 14);
     }
 
     #[test]

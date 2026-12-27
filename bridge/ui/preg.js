@@ -263,9 +263,6 @@ const pregPage = (() => {
     const s = Math.max(0, Math.round(secs));
     return s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : s < 129600 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} days`;
   }
-  /** The wearer's pick of amounts. What is kept is the fantasy one: 125 ml for theirs is 4 ml in real life, and
-   * 36 to 128 ml inside them is about 2 to 6. */
-  const real = (ml, inside) => (integ?.adult.real_amounts ? ml * (inside ? 0.047 : 0.032) : ml);
   /** An amount in ml, in words: 12 ml, 2.5 L, 61K L. */
   function volume(ml) {
     const n = (x) => new Intl.NumberFormat('en', { maximumSignificantDigits: x < 1 ? 1 : 2, notation: x < 10000 ? 'standard' : 'compact' }).format(x);
@@ -305,8 +302,8 @@ const pregPage = (() => {
       else if (v.unnamed) add('Other parent', 'Not picked yet');
     } else if (view === 'waiting') {
       add('The answer', p.wait_until > now ? `In ${long(p.wait_until - now)}` : 'Soon');
-      // 36 to 128 ml each time. Another app doesn't tell how often.
-      if (v.times) add('Fluid inside', `About ${volume(real(v.ml, true))} (${count(v.times, 'time', 'times')})`);
+      // Another app doesn't tell how often.
+      if (v.times) add('Fluid inside', `About ${volume(v.ml)} (${count(v.times, 'time', 'times')})`);
     }
     if (p.clutch) add('Eggs keeping warm', p.hatch_at == null ? String(p.clutch) : `${p.clutch}, ${p.hatch_at > now ? `hatching in ${long(p.hatch_at - now)}` : 'hatching any moment'}`);
     if (p.fertile != null && view !== 'pregnant') add('Fertility', `${FERTILITY[p.fertile] ?? '-'}${v.fertile_hour ? ', your fertile hours' : ''}`);
@@ -332,7 +329,6 @@ const pregPage = (() => {
       : view === 'born' ? { count: last, eggs: !!p.eggs, kin: p.kin } : view === 'nest' ? { count: p.clutch, kin: p.kin } : {};
     const cutaway = !!integ.adult.pregnancy.cutaway;
     $('preg-anime').checked = !cutaway;
-    $('preg-real').checked = !!integ.adult.real_amounts;
     if (document.activeElement !== $('preg-color')) $('preg-color').value = color() ?? '#e8788a';
     $('preg-color-reset').hidden = !color();
     const key = JSON.stringify([scene, o, cutaway, color()]);
@@ -350,7 +346,7 @@ const pregPage = (() => {
     $('preg-steps').hidden = view !== 'pregnant' || !labor;
     if (labor) $('preg-steps').replaceChildren(...steps(p.eggs).map(([n, t]) => el('li', { class: n < labor ? 'done' : n === labor ? 'on' : '' }, say(t))));
     $('preg-sub').textContent = view === 'pregnant' && !labor ? `${say(third(week))} · ${toGo(week)}`
-      : live.pregnancy ? '' : v.kept ? '' : `${unworn('No pregnancy system on this avatar')}.`;
+      : live.pregnancy ? '' : v.kept ? '' : `${unworn('Not on this avatar')}.`;
     $('preg-away').hidden = !!live.pregnancy || !v.kept;
 
     const lines = p ? facts(p, v, view, now) : [];
@@ -381,5 +377,5 @@ const pregPage = (() => {
   setInterval(() => { if (!$('tab-preg').hidden) render(); }, 5000);
   /** The picture file of an egg of this species. */
   const eggFile = (k) => (EGGS.includes(k) ? `egg-${k}` : 'egg');
-  return { render, art, paint, eggFile, volume, real, long, weekOf, third, toGo };
+  return { render, art, paint, eggFile, volume, long, weekOf, third, toGo };
 })();

@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use nyamote_protocol::bridge::{BridgeMsg, MaintenanceNotice, ServerMsg};
+use nyamote_protocol::bridge::{BridgeMsg, MaintenanceNotice, ServerMsg, SuspendedNotice, SUSPENDED};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::{HeaderValue, StatusCode};
@@ -17,6 +17,8 @@ const SILENCE: Duration = Duration::from_secs(70);
 const MIN_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 const MAINT_RETRY: Duration = Duration::from_secs(10);
+/// A suspended account looks this often whether it was lifted.
+const SUSPENDED_RETRY: Duration = Duration::from_secs(60);
 
 #[derive(Debug)]
 pub enum LinkEvent {
@@ -27,6 +29,8 @@ pub enum LinkEvent {
     Disconnected { error: String },
     /// The server is under maintenance; the link keeps trying.
     Maintenance(MaintenanceNotice),
+    /// The account is suspended; the link keeps trying, slowly.
+    Suspended(SuspendedNotice),
     /// The token was refused (the device was removed). The link stops trying.
     Rejected,
 }
@@ -58,6 +62,15 @@ pub async fn run(server: String, token: String, events: mpsc::UnboundedSender<Li
                 // Check about every 20 s until it is back.
                 backoff = MAINT_RETRY;
             }
+            Err(Failure::Suspended(note)) => {
+                tracing::info!("server link: the account is suspended");
+                if events.send(LinkEvent::Suspended(note)).is_err() {
+                    return;
+                }
+                tokio::time::sleep(SUSPENDED_RETRY + Duration::from_millis(rand::random::<u64>() % 5000)).await;
+                backoff = MIN_BACKOFF;
+                continue;
+            }
             Err(Failure::Other(e)) => {
                 tracing::info!("server link: {e}");
                 if events.send(LinkEvent::Disconnected { error: e }).is_err() {
@@ -75,7 +88,13 @@ pub async fn run(server: String, token: String, events: mpsc::UnboundedSender<Li
 enum Failure {
     Rejected,
     Maintenance(MaintenanceNotice),
+    Suspended(SuspendedNotice),
     Other(String),
+}
+
+/// A 403 that says the account is suspended. Any other 403 (a proxy's, say) is an ordinary failure.
+fn suspended_notice(body: Option<&[u8]>) -> Option<SuspendedNotice> {
+    body.and_then(|b| serde_json::from_slice::<SuspendedNotice>(b).ok()).filter(|n| n.error == SUSPENDED)
 }
 
 /// The notice in a 503's body; older servers send plain text, which gives an empty notice.
@@ -99,6 +118,9 @@ async fn session(
         Ok(Err(WsError::Http(res))) if res.status() == StatusCode::UNAUTHORIZED => return Err(Failure::Rejected),
         Ok(Err(WsError::Http(res))) if res.status() == StatusCode::SERVICE_UNAVAILABLE => {
             return Err(Failure::Maintenance(maintenance_notice(res.body().as_deref())))
+        }
+        Ok(Err(WsError::Http(res))) if res.status() == StatusCode::FORBIDDEN => {
+            return Err(suspended_notice(res.body().as_deref()).map_or_else(|| Failure::Other("refused (403)".into()), Failure::Suspended))
         }
         Ok(Err(e)) => return Err(Failure::Other(e.to_string())),
         Ok(Ok(c)) => c,
@@ -145,6 +167,15 @@ async fn session(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_our_own_403_is_a_suspension() {
+        let n = suspended_notice(Some(br#"{"error":"suspended","reason":"Spam","since":5}"#)).unwrap();
+        assert_eq!((n.reason.as_deref(), n.since), (Some("Spam"), Some(5)));
+        for body in [Some(&b"{}"[..]), Some(b"<html>Forbidden</html>"), Some(br#"{"error":"forbidden"}"#), None] {
+            assert!(suspended_notice(body).is_none());
+        }
+    }
 
     #[test]
     fn reads_the_maintenance_notice() {

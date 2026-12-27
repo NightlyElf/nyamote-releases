@@ -359,7 +359,7 @@ const pregBook = (() => {
       !integ?.adult.sps.enabled && el('p', { class: 'hint' }, 'Some of these need the SPS stats integration.'),
       el('div', { class: 'awards' }, ...[...list].sort((a, b) => !!b.at - !!a.at).map((a) => el('div', { class: a.at ? 'got' : '' },
         el('img', { src: `awards/${a.id}.webp`, width: '64', height: '64', alt: '', loading: 'lazy' }),
-        el('div', {}, el('b', {}, a.name), el('span', { class: 'hint' }, a.how), el('span', { class: 'hint' }, a.at ? date(a.at) : 'Not yet'))))))];
+        el('div', {}, el('b', {}, a.name), el('span', { class: 'hint' }, a.how), awardStep(a) ?? el('span', { class: 'hint' }, a.at ? date(a.at) : 'Not yet'))))))];
   };
 
   /** A picture to share. It never has a name on it. */

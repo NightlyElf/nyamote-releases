@@ -152,6 +152,13 @@ fn even(name: &str) -> String {
     plain(name).chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect()
 }
 
+/// The systems for one kind on an avatar.
+pub(in crate::engine) fn names<'a>(kind: VoreKind, params: impl Iterator<Item = (&'a str, ParamKind)>) -> Vec<&'static str> {
+    let all: Vec<(String, ParamKind)> = params.map(|(n, k)| (even(n), k)).collect();
+    let has = |m: &&str| all.iter().any(|(n, k)| *n == even(m) && *k != ParamKind::Float);
+    SYSTEMS.iter().filter(|s| s.kind == kind && s.marks.iter().all(has)).map(|s| s.name).collect()
+}
+
 /// The seats of the systems on an avatar.
 pub(super) fn seats<'a>(params: impl Iterator<Item = (&'a str, ParamKind)>) -> Vec<Seat> {
     let params: Vec<(String, &str, ParamKind)> = params.map(|(n, k)| (even(n), n, k)).collect();
@@ -215,7 +222,7 @@ mod tests {
     #[test]
     fn revs_goes_by_the_menu_and_one_can_change_sides() {
         let mut r = Rig::on(REV, all_on);
-        assert_eq!(r.e.vore.live.systems, ["Rev's CV System"]);
+        assert_eq!(r.e.vore.live.found.kinds[1], ["Rev's CV System"]);
         set(&mut r, "VF3_Rev_CV/Enable", true);
         assert_eq!(inside(&r), [], "only switched on");
         set(&mut r, "VF4_Rev CV/A/Into Ball.L", true);
@@ -261,7 +268,7 @@ mod tests {
     #[test]
     fn the_breast_system_needs_someone_there_and_its_switch() {
         let mut r = Rig::on(BREAST, all_on);
-        assert_eq!(r.e.vore.live.systems, ["Breast Vore System"]);
+        assert_eq!(r.e.vore.live.found.kinds[2], ["Breast Vore System"]);
         for n in ["BV_On", "L_BreastPreyDetected", "R_BreastPreyDetected"] {
             set(&mut r, n, true);
         }
@@ -287,7 +294,7 @@ mod tests {
     #[test]
     fn phiraes_goes_by_where_the_seat_is() {
         let mut r = Rig::on(AV, all_on);
-        assert_eq!(r.e.vore.live.systems, ["Phirae's AV System"]);
+        assert_eq!(r.e.vore.live.found.kinds[3], ["Phirae's AV System"]);
         for (to, n) in [(1, 0), (3, 0), (5, 1), (6, 1), (0, 0)] {
             r.e.on_param("Seat1/Location", Value::Int(to));
             r.run(5);

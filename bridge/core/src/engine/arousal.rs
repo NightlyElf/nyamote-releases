@@ -145,6 +145,7 @@ impl Engine {
         if std::mem::take(&mut self.arousal.climax) && cfg.enabled && now - loaded >= LOAD_GRACE && self.arousal.last.is_none_or(|t| now - t >= ONCE) {
             self.arousal.last = Some(now);
             self.arousal.calm_at = Some(now + AFTER);
+            self.react.spent = true;
             if cfg.count {
                 let more = self.vore_boost() > 1.0;
                 self.sps_said(out, now);
@@ -181,7 +182,7 @@ impl Engine {
     /// Tell the framework that they are touched, while a toy runs or someone is in.
     fn arousal_touch(&mut self, out: &mut Vec<Action>, cfg: &ArousalSettings, deepest: f32, stop: bool, now: i64) {
         let Some(name) = self.arousal.touch.clone() else { return };
-        let toy = cfg.toys && self.integ.toy_levels.values().any(|l| *l > 0.0) && self.aroused().is_some_and(|v| v < EDGE);
+        let toy = cfg.toys && self.viewer_toys() > 0.0 && self.aroused().is_some_and(|v| v < EDGE);
         let hot = self.kink_arousal().is_some_and(|most| self.aroused().is_some_and(|v| v < most));
         // Not while it calms down after a finish.
         let want = !stop && !self.arousal_locked() && self.arousal.calm_at.is_none() && (toy || hot || cfg.depth && deepest > IN);
@@ -402,6 +403,30 @@ mod tests {
         assert_eq!(only(&r.run(1), "Cock_Throb"), [1.0]);
         r.level(0.3);
         assert_eq!(only(&r.run(1), "Cock_Throb"), [0.0]);
+    }
+
+    #[test]
+    fn throbbing_stops_after_a_finish_also_without_calming_down() {
+        let set = |s: &mut IntegrationSettings| (s.adult.sps.reacts.throb, s.adult.arousal.calm) = (true, false);
+        // The avatar gets there by itself, or Nyamote notices it and sets the level to the top.
+        for ours in [false, true] {
+            let mut r = Rig::new(set);
+            r.deep(0.8);
+            r.level(0.7);
+            assert_eq!(only(&r.run(1), "Cock_Throb"), [1.0]);
+            if ours {
+                assert!(r.e.sps_said(&mut Vec::new(), r.now));
+                assert_eq!(r.e.aroused(), Some(1.0));
+            } else {
+                r.level(1.0);
+            }
+            assert_eq!(only(&r.run(20), "Cock_Throb"), [0.0], "{ours}: it stays at the top");
+            // It goes down by itself, and up again.
+            r.level(0.5);
+            assert!(only(&r.run(1), "Cock_Throb").is_empty());
+            r.level(0.7);
+            assert_eq!(only(&r.run(1), "Cock_Throb"), [1.0]);
+        }
     }
 
     #[test]

@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::depth::ZoneKind;
 use crate::engine::Strokes;
+use crate::pregnancy::{anal, vaginal};
+use crate::shape::is_cock;
 
 /// Deeper than this is contact.
 const CONTACT: f32 = 0.05;
@@ -25,6 +27,8 @@ const PACE_RECORD: usize = 8;
 /// The rhythm check compares the strokes of this long, once both zones have this many.
 const RHYTHM_MS: i64 = 15_000;
 const RHYTHM_MIN: usize = 5;
+/// Out for less than this is still the same stay.
+const STAY_GAP: i64 = 2_000;
 /// Two zones that nobody was in together for this long have to match anew.
 const RHYTHM_FORGET: i64 = 10_000;
 const MAX_SESSIONS: usize = 100;
@@ -52,6 +56,18 @@ pub struct Sum {
     pub ml: f64,
     /// Eggs that came with it.
     pub eggs: u64,
+    /// How often someone finished inside the wearer, how much that was in ml, and the most of it in one session.
+    pub creampies: u32,
+    pub taken: f64,
+    pub fullest: f64,
+    /// The longest that anything stayed in without coming out.
+    pub stay_ms: u64,
+    /// Thrusts per minute at its fastest, for one zone.
+    pub pace: u16,
+    /// Time with something in a pussy and an ass at once.
+    pub both_ms: u64,
+    /// The last contact (unix ms); 0 for never.
+    pub last: i64,
 }
 
 /// How much a humanoid comes each time, in ml, when it is `usual` at an eye height of 1.6 m: a fantasy amount. It
@@ -108,6 +124,19 @@ impl Sum {
         self.came += o.came;
         self.ml += o.ml;
         self.eggs += o.eggs;
+        self.creampies += o.creampies;
+        self.taken += o.taken;
+        self.fullest = self.fullest.max(o.fullest);
+        self.stay_ms = self.stay_ms.max(o.stay_ms);
+        self.pace = self.pace.max(o.pace);
+        self.both_ms += o.both_ms;
+        self.last = self.last.max(o.last);
+    }
+
+    /// `times` more finishes inside, and `ml` more or less of it.
+    fn inside(&mut self, times: u32, ml: f64) {
+        self.creampies += times;
+        self.taken = (self.taken + ml).max(0.0);
     }
 
     fn contact(&mut self, depth: f32, dt: u64) {
@@ -160,8 +189,16 @@ impl Session {
         (self.end - self.start).max(0)
     }
 
+    /// What it took is the most so far for a session of one.
+    fn fill(&mut self) {
+        self.sum.fullest = self.sum.taken;
+        for z in &mut self.zones {
+            z.sum.fullest = z.sum.taken;
+        }
+    }
+
     fn worth_keeping(&self) -> bool {
-        self.sum.thrusts >= KEEP_THRUSTS || self.sum.ms >= KEEP_MS || self.sum.partners > 0 || self.sum.came > 0
+        self.sum.thrusts >= KEEP_THRUSTS || self.sum.ms >= KEEP_MS || self.sum.partners > 0 || self.sum.came > 0 || self.sum.creampies > 0
     }
 }
 
@@ -213,6 +250,7 @@ impl Book {
         });
         // The bridge ended in the middle of one.
         book.finish();
+        book.date();
         book
     }
 
@@ -231,6 +269,45 @@ impl Book {
         Ok(())
     }
 
+    /// Files from before that was kept: when each zone was last used, from the sessions.
+    fn date(&mut self) {
+        for s in &self.sessions {
+            self.total.last = self.total.last.max(s.end);
+            for z in &s.zones {
+                if let Some(all) = self.zones.iter_mut().find(|a| a.kind == z.kind && a.name == z.name) {
+                    all.sum.last = all.sum.last.max(if z.sum.last > 0 { z.sum.last } else { s.end });
+                }
+            }
+        }
+    }
+
+    /// Someone finished in this socket `times` more, with `ml` more or less, in the session that began at `start`.
+    /// False when that session wasn't kept.
+    pub fn inside(&mut self, start: i64, name: &str, times: u32, ml: f64) -> bool {
+        let of = |s: &mut Session| {
+            s.sum.inside(times, ml);
+            if let Some(z) = zone_in(&mut s.zones, ZoneKind::Socket, name) {
+                z.sum.inside(times, ml);
+            }
+        };
+        if let Some(s) = self.now.as_mut().filter(|s| s.start == start) {
+            of(s);
+            return true;
+        }
+        let Some(s) = self.sessions.iter_mut().rev().find(|s| s.start == start) else { return false };
+        of(s);
+        s.fill();
+        let zone = s.zones.iter().find(|z| z.kind == ZoneKind::Socket && z.name == name).map_or(0.0, |z| z.sum.fullest);
+        let all = s.sum.fullest;
+        for (sum, most) in [(Some(&mut self.total), all), (self.days.get_mut(&day_of(start)), all), (zone_in(&mut self.zones, ZoneKind::Socket, name).map(|z| &mut z.sum), zone)] {
+            if let Some(sum) = sum {
+                sum.inside(times, ml);
+                sum.fullest = sum.fullest.max(most);
+            }
+        }
+        true
+    }
+
     /// End the session going on. True when it was kept.
     pub fn finish(&mut self) -> bool {
         let Some(mut s) = self.now.take() else { return false };
@@ -241,6 +318,7 @@ impl Book {
         for z in &mut s.zones {
             z.sum.sessions = 1;
         }
+        s.fill();
         self.count(&s);
         self.sessions.push_back(s);
         while self.sessions.len() > MAX_SESSIONS {
@@ -299,6 +377,10 @@ struct Following {
     /// Strokes by someone else, for the rhythm check, and when they were last in.
     others: VecDeque<i64>,
     others_at: i64,
+    /// All strokes, for the pace.
+    recent: VecDeque<i64>,
+    /// In since, and the last time it was.
+    stay: Option<(i64, i64)>,
 }
 
 type ZoneId = (ZoneKind, String);
@@ -418,6 +500,8 @@ impl Tracker {
             closed = true;
         }
         self.depth = 0.0;
+        // Something is in a pussy, in an ass.
+        let mut both = [false; 2];
         for r in readings {
             // The wearer's own plug in their own socket is counted at the socket.
             let own = if r.kind == ZoneKind::Plug { 0.0 } else { r.depth[0] };
@@ -441,6 +525,17 @@ impl Tracker {
                     f.others.push_back(now);
                 }
                 self.recent.push_back(now);
+                f.recent.push_back(now);
+            }
+            while f.recent.front().is_some_and(|t| now - t > PACE_MS) {
+                f.recent.pop_front();
+            }
+            let since = f.stay.filter(|(_, t)| (0..=STAY_GAP).contains(&(now - t))).map_or(now, |s| s.0);
+            f.stay = Some((since, now));
+            let pace = if f.recent.len() >= PACE_RECORD { pace_of(&f.recent, now) } else { 0 };
+            if r.kind == ZoneKind::Socket {
+                both[0] |= vaginal(r.name);
+                both[1] |= anal(r.name);
             }
             self.depth = self.depth.max(depth);
             // They in the wearer, or the wearer in them.
@@ -455,7 +550,13 @@ impl Tracker {
                 z.sum.contact(depth, dt);
                 z.sum.thrusts += u64::from(stroke);
                 z.sum.solo += u64::from(stroke && solo);
+                z.sum.stay_ms = z.sum.stay_ms.max((now - since) as u64);
+                z.sum.pace = z.sum.pace.max(pace);
+                z.sum.last = now;
             }
+            s.sum.stay_ms = s.sum.stay_ms.max((now - since) as u64);
+            s.sum.pace = s.sum.pace.max(pace);
+            s.sum.last = now;
             s.sum.thrusts += u64::from(stroke);
             s.sum.solo += u64::from(stroke && solo);
         }
@@ -478,6 +579,7 @@ impl Tracker {
             if let Some(s) = &mut book.now {
                 s.end = now;
                 s.sum.contact(self.depth, dt);
+                s.sum.both_ms += if both == [true; 2] { dt } else { 0 };
                 if steady {
                     s.fastest = s.fastest.max(pace);
                 }
@@ -488,11 +590,36 @@ impl Tracker {
 
     /// Thrusts per minute now; 0 when it stopped.
     pub fn pace(&self, now: i64) -> u16 {
-        let (Some(first), Some(last)) = (self.recent.front(), self.recent.back()) else { return 0 };
-        if self.recent.len() < 3 || now - last > 3000 || last <= first {
-            return 0;
+        pace_of(&self.recent, now)
+    }
+}
+
+fn pace_of(strokes: &VecDeque<i64>, now: i64) -> u16 {
+    let (Some(first), Some(last)) = (strokes.front(), strokes.back()) else { return 0 };
+    if strokes.len() < 3 || now - last > 3000 || last <= first {
+        return 0;
+    }
+    ((strokes.len() - 1) as i64 * 60_000 / (last - first)).clamp(0, 999) as u16
+}
+
+/// All pussies together, or all cocks: for the Body page.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Part {
+    pub today: Sum,
+    pub total: Sum,
+    /// The average depth, over all time.
+    pub average: f32,
+}
+
+impl Part {
+    fn of(book: &Book, now: i64, want: impl Fn(&ZoneSum) -> bool) -> Self {
+        let mut p = Self::default();
+        for s in book.sessions.iter().filter(|s| day_of(s.start) == day_of(now)) {
+            s.zones.iter().filter(|z| want(z)).for_each(|z| p.today.add(&z.sum));
         }
-        ((self.recent.len() - 1) as i64 * 60_000 / (last - first)).clamp(0, 999) as u16
+        book.zones.iter().filter(|z| want(z)).for_each(|z| p.total.add(&z.sum));
+        p.average = p.total.average();
+        p
     }
 }
 
@@ -510,6 +637,8 @@ pub struct View {
     pub zones: Vec<(ZoneSum, f32)>,
     /// Newest first, each with its average depth.
     pub sessions: Vec<(Session, f32)>,
+    pub pussy: Part,
+    pub cock: Part,
 }
 
 impl View {
@@ -527,6 +656,8 @@ impl View {
             zones,
             // The one going on has its own place on the page.
             sessions: book.sessions.iter().rev().map(|s| (s.clone(), s.sum.average())).collect(),
+            pussy: Part::of(&b, now, |z| z.kind == ZoneKind::Socket && vaginal(&z.name)),
+            cock: Part::of(&b, now, |z| z.kind == ZoneKind::Plug && is_cock(&z.name)),
             total: b.total,
             records: b.records,
         }
@@ -723,6 +854,80 @@ mod tests {
         assert_eq!(duo(true, 40, (600, 600, 300), 0), 2, "in turns");
         assert_eq!(duo(true, 40, (250, 300, 0), 0), 2, "both fast");
         assert_eq!(duo(true, 0, (500, 500, 0), 40), 2, "nobody moves: nothing to compare once going in is long ago");
+    }
+
+    #[test]
+    fn each_part_has_its_own_numbers() {
+        let mut r = Rig::new();
+        let ass = |d| Reading { kind: ZoneKind::Socket, name: "Ass", depth: [0.0, d] };
+        let pussy = |d| Reading { kind: ZoneKind::Socket, name: "Pussy", depth: [0.0, d] };
+        let cock = |d| Reading { kind: ZoneKind::Plug, name: "HorseCock", depth: [0.0, d] };
+        r.thrusts(20, "Pussy", false);
+        for i in 0..200 {
+            let d = if i % 10 < 5 { 0.6 } else { 0.2 };
+            r.at(&[pussy(d), ass(0.5)]);
+        }
+        for i in 0..400 {
+            r.at(&[cock(if i % 20 < 10 { 0.9 } else { 0.3 })]);
+        }
+        let v = View::of(&r.book, r.now);
+        let (p, c) = (&v.pussy.total, &v.cock.total);
+        assert_eq!((p.thrusts, c.thrusts, v.pussy.today.thrusts, v.cock.today.thrusts), (40, 20, 40, 20));
+        assert_eq!((p.pace, c.pace, p.deepest, c.deepest), (120, 60, 0.8, 0.9));
+        assert!((19_900..=20_000).contains(&p.stay_ms) && (19_900..=20_000).contains(&c.stay_ms), "{} {}", p.stay_ms, c.stay_ms);
+        assert!((9_900..=10_000).contains(&v.total.both_ms), "{}", v.total.both_ms);
+        assert_eq!((p.last, c.last, p.sessions), (r.now - 400 * 50, r.now, 1));
+        // Tomorrow, today is empty and the rest is still there.
+        r.rest(IDLE + 1000);
+        let v = View::of(&r.book, r.now + 86_400_000);
+        assert_eq!((v.pussy.today.clone(), v.pussy.total.thrusts), (Sum::default(), 40));
+        // Out for long starts a new stay, a slip doesn't.
+        let mut r = Rig::new();
+        r.thrusts(10, "Pussy", false);
+        r.rest(1_500);
+        r.thrusts(10, "Pussy", false);
+        assert!((11_000..12_000).contains(&r.book.now.as_ref().unwrap().sum.stay_ms));
+        r.rest(5_000);
+        r.thrusts(10, "Pussy", false);
+        assert!(r.book.now.as_ref().unwrap().sum.stay_ms < 12_000);
+    }
+
+    #[test]
+    fn finishes_inside_reach_every_sum_also_later() {
+        let mut r = Rig::new();
+        r.thrusts(1, "Pussy", false);
+        let start = r.book.now.as_ref().unwrap().start;
+        assert!(r.book.inside(start, "Pussy", 1, 80.0));
+        assert!(r.book.inside(start, "Pussy", 0, -30.0));
+        let v = View::of(&r.book, r.now);
+        assert_eq!((v.today.creampies, v.week.taken, v.pussy.total.taken, v.pussy.total.fullest), (1, 50.0, 50.0, 50.0));
+        // Short, but kept for that; and the answer comes after it closed.
+        assert!(r.rest(IDLE + 1000));
+        assert!(r.book.inside(start, "Pussy", 1, 100.0));
+        let b = &r.book;
+        assert_eq!((b.total.creampies, b.total.taken, b.total.fullest, b.sessions[0].sum.taken), (2, 150.0, 150.0, 150.0));
+        assert_eq!((b.zones[0].sum.creampies, b.zones[0].sum.fullest, b.last_days(1, r.now).taken), (2, 150.0, 150.0));
+        r.thrusts(10, "Pussy", false);
+        let next = r.book.now.as_ref().unwrap().start;
+        r.book.inside(next, "Pussy", 1, 20.0);
+        let t = r.book.with_now().total;
+        assert_eq!((t.taken, t.fullest), (170.0, 150.0));
+        assert!(!r.book.inside(5, "Pussy", 1, 20.0), "no such session");
+        assert_eq!(r.book.with_now().total.taken, 170.0);
+    }
+
+    #[test]
+    fn a_file_from_before_loads_with_everything_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sps-stats.json");
+        let sum = r#""thrusts":12,"solo":2,"ms":9000,"deepest":0.8,"depth_ms":4500.0,"sessions":1,"partners":1,"came":1,"ml":125.0,"eggs":0"#;
+        let day = day_of(T0);
+        std::fs::write(&path, format!(r#"{{"total":{{{sum}}},"records":{{"longest_ms":9000,"most_thrusts":12,"fastest":90}},"zones":[{{"kind":"socket","name":"Pussy",{sum}}}],"days":{{"{day}":{{{sum}}}}},"sessions":[{{"start":{T0},"end":{},{sum},"fastest":90,"zones":[{{"kind":"socket","name":"Pussy",{sum}}}]}}]}}"#, T0 + 9000)).unwrap();
+        let b = Book::load(&path);
+        let v = View::of(&b, T0 + 10_000);
+        assert_eq!((v.total.thrusts, v.pussy.today.thrusts, v.pussy.total.last, v.pussy.total.creampies), (12, 12, T0 + 9000, 0));
+        b.save(&path).unwrap();
+        assert_eq!(Book::load(&path), b);
     }
 
     #[test]

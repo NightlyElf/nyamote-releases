@@ -14,6 +14,7 @@ use crate::family::{Kid, Person};
 use crate::finish::{Came, Guess};
 use crate::plays::{Join, Plays, Right};
 use crate::species::Species;
+use nyamote_protocol::prefabs::words;
 use nyamote_protocol::tuning::Tuning;
 
 pub const WEEKS: f64 = 40.0;
@@ -585,8 +586,8 @@ impl Book {
         known.next().filter(|_| known.next().is_none()).cloned()
     }
 
-    /// The wearer finished in someone else.
-    pub fn sire(&mut self, plan: &Plan, own: Option<Species>, people: Vec<String>, now: i64, rng: &mut impl Rng) {
+    /// The wearer finished in someone else. Gives back whose it is about, by its id, when `people` were kept with it: a name can still come after.
+    pub fn sire(&mut self, plan: &Plan, own: Option<Species>, people: Vec<String>, now: i64, rng: &mut impl Rng) -> Option<i64> {
         let hit = rng.gen_range(0..100) < plan.nums.sire;
         let guess = self.guess(&people);
         // The same company again while the wait goes on: most likely the same one.
@@ -606,15 +607,16 @@ impl Book {
                     o.people = people;
                     o.guessed = guess.is_some();
                     o.name = guess;
+                    return Some(o.at);
                 }
             }
-            return;
+            return None;
         }
         if self.others.len() >= MAX_OTHERS {
             // Room for a new one: the oldest that is over.
             match self.others.iter().position(|o| o.born.is_some() || o.missed()) {
                 Some(i) => _ = self.others.remove(i),
-                None => return,
+                None => return None,
             }
         }
         let babies = if hit { Slot::roll_babies(plan, rng) } else { 0 };
@@ -623,6 +625,14 @@ impl Book {
             at += 1;
         }
         self.others.push(Other { at, until: now + plan.wait_ms(), length: plan.length_ms(), babies, times: 1, known: false, people, guessed: guess.is_some(), name: guess, asked: false, born: None, own, raised: false });
+        Some(at)
+    }
+
+    /// The avatar of the one the wearer finished in says who it was. A guess, like any other. True when that is new.
+    pub fn sire_named(&mut self, id: i64, name: &str) -> bool {
+        let Some(o) = self.others.iter_mut().find(|o| o.at == id && !o.known && !o.asked && (o.guessed || o.name.is_none())) else { return false };
+        (o.people, o.name, o.guessed) = (vec![name.to_owned()], Some(name.to_owned()), true);
+        true
     }
 
     /// Waits that are over, and births. One that didn't take stays a day without its names, so the wearer sees it.
@@ -1098,8 +1108,17 @@ impl Slot {
 
 /// Whether a socket's name says vagina.
 pub fn vaginal(socket: &str) -> bool {
-    let s = socket.to_ascii_lowercase();
-    ["vag", "pussy", "puss", "womb", "coochie", "kitty", "cunt"].iter().any(|w| s.contains(w))
+    let s = socket.to_lowercase();
+    ["vag", "pussy", "puss", "womb", "cooch", "kitty", "cunt", "vulva", "cervix", "uterus", "labia", "manko", "まんこ", "膣"].iter().any(|w| s.contains(w))
+        // Short ones that are also in the middle of other words.
+        || words(socket).iter().any(|w| ["slit", "snatch", "twat", "yoni", "quim"].contains(&w.as_str()))
+}
+
+/// Whether a socket's name says ass.
+pub fn anal(socket: &str) -> bool {
+    let s = socket.to_lowercase();
+    ["asshole", "tailhole", "butthole", "アナル", "尻"].iter().any(|w| s.contains(w))
+        || words(socket).iter().any(|w| ["anal", "anus", "ass", "arse", "butt", "booty", "bum", "rectum", "backdoor"].contains(&w.as_str()))
 }
 
 #[cfg(test)]
@@ -1425,5 +1444,15 @@ mod tests {
     #[test]
     fn socket_names() {
         assert!(vaginal("Vagina") && vaginal("Wet Pussy") && !vaginal("Anal") && !vaginal("Mouth"));
+        for n in ["Vulva", "Front Slit", "slit2", "VULVA_1", "SnatchHole", "Cervix", "おまんこ"] {
+            assert!(vaginal(n) && !anal(n), "{n}");
+        }
+        for n in ["Anal", "Ass", "TightAss", "Butt Hole", "Anus", "asshole", "Tailhole"] {
+            assert!(anal(n) && !vaginal(n), "{n}");
+        }
+        for n in ["Vaginal Canal", "Glass", "Bass", "Mouth", "Button", "Sash", "Slither", "Handjob"] {
+            assert!(!anal(n), "{n}");
+        }
+        assert!(!vaginal("Slither") && !vaginal("Handjob"));
     }
 }

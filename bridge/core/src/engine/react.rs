@@ -19,8 +19,6 @@ const RISE: f64 = 180.0;
 const FALL: f64 = 90.0;
 /// The plug was in someone this long ago at most.
 const STILL: i64 = 2_000;
-/// One time of someone 1.6 m tall.
-const LOAD: f64 = 125.0;
 /// How much of a condom fills in a second, and how often that is sent.
 const FLOW: f64 = 0.1;
 const FLOW_EVERY: i64 = 200;
@@ -82,6 +80,21 @@ const ERECT_PACKS: &[Pack] = &[
     ("zw_ris_pState", ParamKind::Float, "zw_ris_spsToggle", Some((&[-0.2, -0.3, -0.7], -0.45))),
     ("Dick", ParamKind::Float, "Dick Interaction", None),
 ];
+
+/// The cock pack on this avatar, by its name if we know it.
+pub(super) fn pack<'a>(params: impl Iterator<Item = &'a ParamInfo> + Clone) -> Option<&'static str> {
+    let has = |n: &str, kind: Option<ParamKind>| params.clone().any(|p| plain(&p.name) == n && kind.is_none_or(|k| k == p.kind));
+    let known = ERECT_PACKS.iter().find(|(n, kind, with, _)| has(n, Some(*kind)) && has(with, None));
+    if let Some((n, ..)) = known {
+        return Some(match *n {
+            "HeftyBits/JunkState" => "HeftyBits",
+            "EM State" => "Equine Member",
+            _ => "Cock pack",
+        });
+    }
+    let p = parts(params.clone());
+    (p.erect.is_some() || p.throb.is_some() || p.throb_speed.is_some() || p.fill.is_some()).then_some("Cock pack")
+}
 
 fn erect(all: &[(&str, ParamKind, Vec<String>)]) -> Option<Erect> {
     let named = |n: &str, k: Option<ParamKind>| all.iter().find(|p| plain(p.0) == n && k.is_none_or(|k| k == p.1));
@@ -177,6 +190,8 @@ pub(super) struct React {
     pub parts: Parts,
     /// How close the wearer is, 0 to 1. A guess.
     pub close: f64,
+    /// They finished: no throbbing until they get close again, wherever an avatar leaves its own level.
+    pub spent: bool,
     /// What we switched on, and where.
     ours: Option<(String, String)>,
     /// They switched it off themself: not again until they calmed down.
@@ -221,8 +236,8 @@ impl Engine {
             if !s.reacts.hard_param.trim().is_empty() {
                 found.erect = named(s.reacts.hard_param.trim()).filter(|p| p.kind != ParamKind::Int).map(|p| Erect { name: p.name.clone(), steps: None });
             }
-            // The Z Arousal Framework gets it hard itself.
-            if a.params.keys().any(|n| plain(n).eq_ignore_ascii_case("ZArousal")) && s.reacts.hard_param.trim().is_empty() {
+            // The Z Arousal Framework gets it hard itself, and Arousal here works with it.
+            if self.integ.settings.adult.arousal.enabled && a.params.keys().any(|n| plain(n).eq_ignore_ascii_case("ZArousal")) && s.reacts.hard_param.trim().is_empty() {
                 found.erect = None;
             }
             if !s.reacts.condom_param.trim().is_empty() {
@@ -246,7 +261,7 @@ impl Engine {
 
     /// The wearer finished, with this much.
     pub(super) fn react_came(&mut self, ml: f64) {
-        self.react.close = 0.0;
+        (self.react.close, self.react.spent) = (0.0, true);
         self.react.stirred = self.react.stirred.map(|t| t.min(self.react.at - STAYS + STAYS_AFTER));
         let reacts = &self.integ.settings.adult.sps.reacts;
         // Without a toggle for the condom it is always on.
@@ -255,7 +270,8 @@ impl Engine {
         if self.safe_mode || self.safety != 0 || !ml.is_finite() {
             return;
         }
-        let more = ml.max(0.0) / (LOAD * f64::from(reacts.loads.clamp(1, 20)));
+        // One time of someone 1.6 m tall.
+        let more = ml.max(0.0) / (self.tune().ml * f64::from(reacts.loads.clamp(1, 20)));
         let is = f64::from(a.values.get(name).map_or(0.0, |v| v.as_f32())).clamp(0.0, 1.0);
         let f = self.react.fill.take().filter(|f| f.avatar == a.id).unwrap_or(Fill { avatar: a.id.clone(), to: is, is, at: 0 });
         self.react.fill = Some(Fill { to: (f.to + more).min(1.0), ..f });
@@ -272,7 +288,9 @@ impl Engine {
         // An avatar that keeps this itself knows better than our guess.
         let known = self.aroused().map(f64::from);
         let r = &mut self.react;
-        r.close = known.unwrap_or((r.close + if busy { secs * (0.25 + pace / 60.0 * 0.75) / RISE } else { -secs / FALL }).clamp(0.0, 1.0));
+        let close = known.unwrap_or((r.close + if busy { secs * (0.25 + pace / 60.0 * 0.75) / RISE } else { -secs / FALL }).clamp(0.0, 1.0));
+        r.spent &= close >= CLOSE;
+        r.close = if r.spent { 0.0 } else { close };
 
         // Throbbing.
         let id = self.avatar.as_ref().map(|a| a.id.clone());
@@ -297,13 +315,18 @@ impl Engine {
         self.react_hold(out, now, secs, stop);
     }
 
+    /// The strongest toy that a viewer runs. A buzz of our own, for a word or a treat, is none.
+    pub(super) fn viewer_toys(&self) -> f32 {
+        self.integ.toy_levels.iter().filter(|(k, l)| !self.kink_runs(k, **l)).map(|(_, l)| *l).fold(0.0, f32::max)
+    }
+
     /// Someone touches or uses the wearer, or a viewer runs a toy.
     fn stirs(&self, now: i64) -> bool {
         let used = |t: Option<i64>| t.is_some_and(|t| now - t <= STILL);
         let touch = |n: &str| (n.starts_with("OGB/Pen/") || n.starts_with("VFH/Zone/Pen/")) && ["/TouchOthers", "/TouchSelf", "/FrotOthers"].iter().any(|e| n.ends_with(e));
         used(self.cum.plug_at())
             || self.sps.tracker_depth() > 0.0
-            || self.integ.toy_levels.values().any(|l| *l > 0.0)
+            || self.viewer_toys() > 0.0
             || self.avatar.as_ref().is_some_and(|a| a.values.iter().any(|(n, v)| v.as_f32() > 0.0 && touch(n)))
     }
 
@@ -323,8 +346,12 @@ impl Engine {
         r.leave &= r.stiff > 0.0;
         let erect = r.parts.erect.clone().filter(|_| cfg.hard && !stop && !r.leave && r.stiff > 0.0);
         let speed = r.parts.throb_speed.clone().filter(|_| cfg.throb && !stop && r.close > CALM);
+        // While something else here holds it, it is theirs: two that both set it would never stop.
+        let theirs: Vec<String> = [&self.react.parts.erect.as_ref().map(|e| e.name.clone()), &self.react.parts.throb_speed].into_iter().flatten().filter(|n| self.kink_holds(n) || self.vore_holds(n)).cloned().collect();
+        let (erect, speed) = (erect.filter(|e| !theirs.contains(&e.name)), speed.filter(|n| !theirs.contains(n)));
+        let r = &mut self.react;
         let Some(a) = self.avatar.as_mut() else { return };
-        let back = r.hold.back(a, out, |n| erect.as_ref().is_none_or(|e| e.name != n) && speed.as_deref() != Some(n));
+        let back = r.hold.back(a, out, |n| !theirs.iter().any(|t| t == n) && erect.as_ref().is_none_or(|e| e.name != n) && speed.as_deref() != Some(n));
         if (0..FLOW_EVERY).contains(&(now - r.held_at)) {
             return self.tell_server(back);
         }
@@ -435,7 +462,7 @@ mod tests {
         fn new(names: &[(&str, ParamKind)]) -> Self {
             let mut s = IntegrationSettings::default();
             let sps = &mut s.adult.sps;
-            (sps.enabled, sps.recover, sps.reacts.throb, sps.reacts.condom, sps.effect.on) = (true, false, true, true, true);
+            (sps.enabled, sps.recover, sps.reacts.throb, sps.reacts.condom, sps.effect.on, sps.effect.voice) = (true, false, true, true, true, true);
             male(&mut s);
             let mut e = ready();
             e.set_integrations(s);
@@ -641,9 +668,61 @@ mod tests {
         let mut out = Vec::new();
         r.e.react_end(&mut out);
         assert_eq!(only(&sent(out), "ShaftErection"), [0.6]);
-        // The framework does it itself.
-        let mut r = hard(&[(PLUG, Float), ("WH Lollipop/Erection", Float), ("ZArousal", Float)]);
-        assert!(only(&r.use_it(15), "WH Lollipop/Erection").is_empty());
+        // The framework does it itself, where Nyamote works with it.
+        for works in [true, false] {
+            let mut r = hard(&[(PLUG, Float), ("WH Lollipop/Erection", Float), ("ZArousal", Float)]);
+            let mut s = r.e.integrations().clone();
+            s.adult.arousal.enabled = works;
+            r.e.set_integrations(s);
+            assert_eq!(only(&r.use_it(15), "WH Lollipop/Erection").is_empty(), works);
+        }
+    }
+
+    #[test]
+    fn a_condom_goes_by_the_usual_amount() {
+        let mut r = Rig::new(PACK);
+        r.e.try_tuning(Some(nyamote_protocol::tuning::Tuning { ml: 250.0, ..Default::default() }));
+        r.e.on_param("Condom_Toggle", Value::Bool(true));
+        r.came(250.0);
+        assert!((r.is("Condom_Fill") - 1.0 / 3.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_buzz_of_our_own_gets_nobody_hard() {
+        use crate::integrations::{Event, ToySource};
+        let names = [(PLUG, Float), ("ShaftErection", Float)];
+        let mut r = hard(&names);
+        let mut s = r.e.integrations().clone();
+        (s.adult.toys.enabled, s.adult.kink.enabled) = (true, true);
+        r.e.set_integrations(s);
+        r.e.on_integration(Event::Toys { source: ToySource::Intiface, toys: vec![super::super::integ::vibe("bp:0")] }, std::time::Instant::now());
+        r.run(1);
+        let mut out = Vec::new();
+        r.e.kink_buzz(&mut out, 100, 20);
+        assert!(!r.e.integ.toy_levels.is_empty() && r.e.viewer_toys() == 0.0, "it runs");
+        assert!(only(&r.run(15), "ShaftErection").is_empty());
+        // A viewer took it over.
+        r.e.integ.toy_levels.values_mut().for_each(|l| *l = 0.123);
+        assert!(r.e.viewer_toys() > 0.0 && !only(&r.run(5), "ShaftErection").is_empty());
+    }
+
+    #[test]
+    fn what_kinks_hold_is_left_to_them() {
+        let names = [(PLUG, Float), ("ShaftErection", Float)];
+        let mut r = hard(&names);
+        let mut s = r.e.integrations().clone();
+        let k = &mut s.adult.kink;
+        (k.enabled, k.milk.on, k.milk.leak) = (true, true, true);
+        r.e.set_integrations(s);
+        r.use_it(15);
+        assert_eq!(r.is("ShaftErection"), 1.0);
+        r.e.kink_hold_it("ShaftErection", 0.2, 10);
+        assert_eq!(only(&r.use_it(8), "ShaftErection"), [0.2], "set once, not back and forth");
+        r.use_it(5);
+        assert_eq!(r.is("ShaftErection"), 1.0);
+        let mut out = Vec::new();
+        r.e.react_end(&mut out);
+        assert_eq!(only(&sent(out), "ShaftErection"), [0.0], "the wearer's own");
     }
 
     #[test]

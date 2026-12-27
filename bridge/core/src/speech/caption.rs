@@ -36,7 +36,7 @@ impl CaptionListener {
 
 /// The small packs hear a short word in a breath or a click.
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
-fn noise(text: &str) -> bool {
+pub(super) fn noise(text: &str) -> bool {
     matches!(text.trim(), "" | "the" | "huh" | "[unk]")
 }
 
@@ -51,7 +51,7 @@ mod ear {
 
     use super::super::sound::{Sound, Source};
     use super::super::vosk::{Model, Recognizer};
-    use super::super::{pack, Lang, SpeechEvent, State};
+    use super::super::{pack, Lang, MicOpen, MicUse, SpeechEvent, State};
     use super::noise;
 
     /// The language stays in memory this long while the microphone is closed: people mute all the time.
@@ -115,6 +115,7 @@ mod ear {
         }
         let mut reader = Reader { rec: model.as_ref().context("no language")?.dictation()?, last: String::new() };
         let mut sound = Sound::open(Source::Mic)?;
+        let open_now = MicOpen::new(MicUse::Captions, events);
         tell(State::Listening);
         loop {
             sound.wait();
@@ -124,7 +125,7 @@ mod ear {
             match open.try_recv() {
                 Ok(true) | Err(std_mpsc::TryRecvError::Empty) => {}
                 Ok(false) => {
-                    drop(sound);
+                    drop((sound, open_now));
                     let text = reader.rec.finish();
                     if !noise(&text) {
                         let _ = events.send(SpeechEvent::Caption { text, end: true });

@@ -546,10 +546,16 @@ fn test_overlay(state: State<'_, App>) {
     state.bridge.send(Command::TestOverlay);
 }
 
-/// The wearer pressed Download on the speech test or the Height integration.
+/// The wearer pressed Download on the Speech recognition page.
 #[tauri::command]
 fn download_speech(state: State<'_, App>, lang: nyamote_bridge::speech::Lang) {
     state.bridge.send(Command::DownloadSpeech(lang));
+}
+
+/// "Teach it": more ways to spell a phrase.
+#[tauri::command]
+fn teach(state: State<'_, App>, cmd: nyamote_bridge::engine::TeachCmd) {
+    state.bridge.send(Command::Teach(cmd));
 }
 
 /// The Height integration's Bigger and Smaller buttons.
@@ -689,6 +695,7 @@ fn tray_tooltip(status: &Status) -> String {
         Link::Connected => "online",
         Link::Rejected => "pair again",
         Link::Maintenance => "server maintenance",
+        Link::Suspended => "suspended",
     };
     let sharing = if status.sharing { "sharing" } else { "stopped" };
     format!("Nyamote: {link}, {sharing}")
@@ -726,6 +733,7 @@ pub fn run(context: tauri::Context, extra: Extra) {
                 vore_file: Some(data_dir.join("vore.json")),
                 kink_file: Some(data_dir.join("kinks.json")),
                 bodies_file: Some(data_dir.join("bodies.json")),
+                voice_file: Some(data_dir.join("voice.json")),
                 speech_dir: Some(data_dir.join("speech")),
                 ..Options::default()
             };
@@ -871,6 +879,7 @@ pub fn run(context: tauri::Context, extra: Extra) {
             meet,
             vore_book,
             download_speech,
+            teach,
             resize,
             test_overlay,
             pregnancy,

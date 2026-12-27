@@ -60,9 +60,11 @@ pub async fn pair(server: &str, code: &str, device_name: &str) -> Result<Paired>
     #[derive(Deserialize)]
     struct Error {
         error: String,
+        /// The same for people, where `error` is only a code.
+        message: Option<String>,
     }
     match res.json::<Error>().await {
-        Ok(e) => bail!("{}", e.error),
+        Ok(e) => bail!("{}", e.message.unwrap_or(e.error)),
         Err(_) => bail!("The server said {status}. Is the address right?"),
     }
 }

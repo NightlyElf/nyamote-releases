@@ -16,11 +16,10 @@ use super::pregmore::{day_time, Hole, More};
 use super::robot;
 use super::{Action, Engine, OscOut, UiEvent, Vrc};
 use crate::depth::{Zone, ZoneKind};
-use crate::finish::{Came, Finish, IN};
+use crate::finish::{Came, Finish, AGAIN, IN, NEAR_MS};
 use crate::integrations::xsoverlay::Topic;
 use crate::integrations::ToySource;
 use crate::pregnancy::{vaginal, Book, Chance, Happened, Kin, Mood, Moves, Now, Past, Plan, Slot, BORN, LABOR_FROM};
-use crate::speech::{phrases, Heard, Kind, Outcome, Pack, Quiet, SpeechEvent, SpeechLive, SpeechSettings};
 use crate::species::{Body, Species};
 use crate::vrclog::Instance;
 
@@ -39,15 +38,6 @@ const HOLD: i64 = 2000;
 pub(super) const COUNT_FROM: f64 = 12.0;
 /// The question whether someone finished inside goes away after this.
 const ASK_FOR: i64 = 30 * 60_000;
-/// The speech test listens this long after the last contact.
-const LISTEN_FOR: i64 = 15_000;
-/// Two phrases that count are at least this far apart.
-const SAID_AGAIN: i64 = 60_000;
-/// The recogniser may need this long to tell what was said.
-const SAY_LATE: i64 = 5_000;
-/// Phrases the window lists.
-const HEARD_KEPT: usize = 20;
-
 /// What the wearer can do from the window.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
@@ -179,6 +169,19 @@ pub struct PregView {
     pub rev: u32,
 }
 
+/// Someone finished inside: what is known about it so far. More can come a little later, from their avatar.
+#[derive(Debug)]
+struct Just {
+    at: i64,
+    ml: f64,
+    people: Vec<String>,
+    /// Their avatar said how much, and who it was.
+    told: bool,
+    named: bool,
+    /// The try it became: the pregnancy, when its wait began, and which one of its tries.
+    put: Option<(String, i64, Option<usize>)>,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Preg {
     pub book: Book,
@@ -190,21 +193,12 @@ pub(super) struct Preg {
     rev: u32,
     /// Asked the wearer whether someone finished inside, then.
     asked: Option<i64>,
+    /// The last time it looked like that, or was told.
+    just: Option<Just>,
     /// The belly test began then.
     trial: Option<i64>,
     /// Someone was last in a socket that counts.
     pub(super) touched: Option<i64>,
-    /// What the speech listener was last told.
-    speech: (Option<SpeechSettings>, bool),
-    /// When a phrase last would have counted.
-    said_at: Option<i64>,
-    /// The same for the wearer's own voice, while their plug is in someone.
-    said_out: Option<i64>,
-    /// The last contact in a socket that counts, and of the wearer's plug, for the listener.
-    in_at: Option<i64>,
-    out_at: Option<i64>,
-    /// The time of the last look at the zones.
-    heard_now: i64,
     pub(super) now: i64,
     beat: bool,
     beat_at: i64,
@@ -342,6 +336,7 @@ impl Engine {
     /// The instance VRChat joined, from its log.
     pub fn on_instance(&mut self, i: Instance) -> Vec<Action> {
         self.chat_loads(true);
+        self.together_moved(false);
         self.preg.instance = Some(i);
         self.preg.shown_here = false;
         let mut out = Vec::new();
@@ -436,8 +431,10 @@ impl Engine {
         // Their own sign that someone finished inside: a menu toggle, or the partner's contact.
         if name == self.plan().came_param && is && !on(before) && !self.preg.loading && now - self.preg.loaded_at > LOAD_GRACE {
             let sensed = self.avatar_has(PREG_DEPTH) || self.sps.zones.iter().any(|z| self.counts(z));
+            let now = self.in_now();
             if self.plan().sps && self.preg.finish.told(sensed, now) {
-                self.preg_came(out);
+                self.preg_noticed(None, String::new(), now);
+                self.preg_came(out, now);
             }
         }
         for own in [PREG_HIDE, PREG_SOUNDS, PREG_VISIBILITY] {
@@ -556,8 +553,8 @@ impl Engine {
                 self.preg_moved(&mut out);
             }
             PregCmd::Came { yes, .. } => {
-                if self.preg.asked.take().is_some() && yes {
-                    self.preg_came(&mut out);
+                if self.preg.asked.is_some() {
+                    self.preg_answer(&mut out, yes);
                 }
             }
             PregCmd::Start { week } => {
@@ -619,7 +616,7 @@ impl Engine {
             if self.preg.more.asked.is_some_and(|t| now - t > ASK_FOR) {
                 self.preg.more.asked = None;
             }
-            if (self.sires() || self.speech_on()) && !self.preg.loading {
+            if self.sires() && !self.preg.loading {
                 self.sps_wake(&mut out);
             }
         }
@@ -672,7 +669,7 @@ impl Engine {
         }
         let moot = self.slot().is_some_and(|s| s.now.is_some());
         if self.preg.asked.is_some_and(|t| moot || now - t > ASK_FOR) {
-            self.preg.asked = None;
+            self.preg_answer(&mut out, false);
         }
 
         let hidden = on(self.avatar_value(PREG_HIDE)) || self.preg.loading;
@@ -860,13 +857,17 @@ impl Engine {
 
     /// The avatar's zones are read for a pregnancy.
     pub(super) fn preg_wants_zones(&self) -> bool {
-        let i = &self.integ.settings;
-        self.preg_tries() || self.sires() || (i.pregnancy_on() && i.speech.enabled && i.adult.pregnancy.speech.enabled)
+        self.preg_tries() || self.sires()
     }
 
     /// Someone finishing in the wearer counts.
     fn preg_tries(&self) -> bool {
         self.integ.settings.pregnancy_on() && self.plan().run && self.plan().sps
+    }
+
+    /// Whether someone finished in a socket that counts is up to the pregnancy now.
+    pub(super) fn preg_decides(&self) -> bool {
+        self.preg_tries() && self.running() && !self.preg.loading
     }
 
     /// A socket that counts.
@@ -894,148 +895,22 @@ impl Engine {
             return;
         }
         match plan.came {
-            Came::Auto => self.preg_came(out),
-            Came::Ask => self.preg_ask(out),
-            Came::Param => {}
+            Came::Auto => {
+                self.preg_noticed(None, String::new(), now);
+                self.preg_came(out, now);
+            }
+            Came::Ask => {
+                self.preg_noticed(None, String::new(), now);
+                self.preg_ask(out, now);
+            }
+            // Nothing came of it, so the wearer's own sign still can.
+            Came::Param => self.preg.finish.unused(),
         }
     }
 
-    /// The speech test may run: switched on, and allowed.
-    fn speech_on(&self) -> bool {
-        self.integ.settings.speech.enabled && self.integ.settings.adult.pregnancy.speech.enabled && self.status.experiment && self.integ.settings.pregnancy_on()
-    }
-
-    /// Tell the listener when it is wanted, and when someone is in, or the wearer in someone.
-    pub(super) fn speech_watch(&mut self, out: &mut Vec<Action>, zones: &[Zone], depths: &[[f32; 2]], now: i64) {
-        let v = self.integ.settings.speech;
-        let cfg = self.integ.settings.adult.pregnancy.speech.clone();
-        let own = self.avatar_value(PREG_DEPTH).map(|v| v.as_f32()).is_some_and(|d| d > IN);
-        let touch = |want: &dyn Fn(&Zone) -> bool| zones.iter().zip(depths).any(|(z, d)| d[1] > IN && want(z));
-        let (into, plug) = (own || touch(&|z| self.counts(z)), touch(&|z| z.kind == ZoneKind::Plug));
-        let quiet = if self.preg.loading || self.avatar.is_none() {
-            Quiet::NoAvatar
-        } else if plug && !cfg.plug {
-            Quiet::PlugOff
-        } else if touch(&|_| true) {
-            Quiet::OtherSocket
-        } else if !self.avatar_has(PREG_DEPTH) && !zones.iter().any(|z| self.counts(z) || (cfg.plug && z.kind == ZoneKind::Plug)) {
-            Quiet::NoZones
-        } else {
-            Quiet::NoContact
-        };
-        let on = self.speech_on();
-        let p = &mut self.preg;
-        p.heard_now = now;
-        if p.loading || !on {
-            (p.in_at, p.out_at) = (None, None);
-        } else {
-            p.in_at = if into { Some(now) } else { p.in_at };
-            p.out_at = if plug && cfg.plug { Some(now) } else { p.out_at };
-        }
-        let near = [p.in_at, p.out_at].into_iter().flatten().any(|t| now - t <= LISTEN_FOR);
-        // What the listener has no use for would only start it again.
-        let settings = on.then(|| SpeechSettings { lang: v.lang, second: v.second(), plug: false, counts: false, ..cfg });
-        if self.preg.speech != (settings.clone(), near) {
-            self.preg.speech = (settings.clone(), near);
-            if settings.is_none() {
-                // The language pack is not only for the test.
-                let was = std::mem::take(&mut self.status.integrations.speech);
-                self.status.integrations.speech = SpeechLive { pack: was.pack, mb: was.mb, pack2: was.pack2, mb2: was.mb2, ..SpeechLive::default() };
-            }
-            out.push(Action::Speech { settings, near });
-        }
-        if on && self.status.integrations.speech.quiet != quiet {
-            self.status.integrations.speech.quiet = quiet;
-            self.push_apps(out);
-        }
-    }
-
-    /// What comes of a phrase that counts.
-    fn said(&mut self, mic: bool, out: &mut Vec<Action>) -> Outcome {
-        let now = self.preg.heard_now;
-        let since = |t: Option<i64>| t.is_some_and(|t| now - t <= LISTEN_FOR + SAY_LATE);
-        let again = |t: Option<i64>| t.is_some_and(|t| now - t < SAID_AGAIN);
-        // The wearer's own voice, while they are in someone: that is them finishing.
-        if mic && since(self.preg.out_at) {
-            if !self.sires() && !self.sps_cock() {
-                return Outcome::No;
-            }
-            if self.integ.settings.adult.pregnancy.speech.mine_counts() {
-                let more = self.vore_boost() > 1.0;
-                let (stats, sired) = (self.sps_said(out, now), self.sire_said(out, now));
-                self.cum_start(out, true, more);
-                return if stats || sired { Outcome::Counted } else { Outcome::Already };
-            }
-            if again(self.preg.said_out) {
-                return Outcome::No;
-            }
-            self.preg.said_out = Some(now);
-            return Outcome::Would;
-        }
-        // For anyone else it is only a test.
-        let can = since(self.preg.in_at) && self.preg_tries() && self.running() && self.slot().is_none_or(|s| s.now.is_none());
-        if !can || again(self.preg.said_at) {
-            return Outcome::No;
-        }
-        self.preg.said_at = Some(now);
-        Outcome::Would
-    }
-
-    /// The speech test for the window, with the usual phrases of the picked language.
-    pub(super) fn speech_view(&self) -> SpeechLive {
-        let lang = self.integ.settings.speech.lang;
-        SpeechLive {
-            count: phrases::usual(lang, Kind::Count).to_vec(),
-            close: phrases::usual(lang, Kind::Close).to_vec(),
-            ..self.status.integrations.speech.clone()
-        }
-    }
-
-    /// The listener has nothing to work with yet, or gave up.
-    pub fn speech_waits_for_pack(&self, lang: crate::speech::Lang) -> bool {
-        {
-            let live = &self.status.integrations.speech;
-            self.preg.speech.0.as_ref().is_some_and(|s| (s.lang == lang && live.pack != Pack::Ready) || (s.second == Some(lang) && live.pack2 != Pack::Ready))
-        }
-    }
-
-    pub(super) fn on_speech(&mut self, ev: SpeechEvent, out: &mut Vec<Action>) {
-        match ev {
-            SpeechEvent::State(s) => self.status.integrations.speech.state = s,
-            SpeechEvent::Pack(lang, p, mb) => {
-                let (v, live) = (self.integ.settings.speech, &mut self.status.integrations.speech);
-                if v.lang == lang {
-                    (live.pack, live.mb) = (p, mb);
-                } else if v.second() == Some(lang) {
-                    (live.pack2, live.mb2) = (p, mb);
-                }
-            }
-            SpeechEvent::SizeState(s) => {
-                self.kink_ear(s.clone());
-                self.status.integrations.height.state = s;
-            }
-            SpeechEvent::Word(n) => self.on_kink_word(n, out),
-            SpeechEvent::WordsUnknown(list) => self.kink_unknown(list),
-            SpeechEvent::Size { way, mine, loud } => self.on_size_said(way, mine, loud, out),
-            SpeechEvent::CaptionState(s) => self.status.integrations.caption.state = s,
-            SpeechEvent::Caption { text, end } => self.on_caption(&text, end),
-            SpeechEvent::Unknown(list) => self.status.integrations.speech.unknown = list,
-            SpeechEvent::Heard { kind, phrase, mic } => {
-                if !self.speech_on() {
-                    return;
-                }
-                let outcome = if kind == Kind::Count { self.said(mic, out) } else { Outcome::No };
-                let list = &mut self.status.integrations.speech.heard;
-                list.insert(0, Heard { at: self.preg.heard_now, kind, phrase: phrase.clone(), mic, outcome });
-                list.truncate(HEARD_KEPT);
-                match outcome {
-                    Outcome::Counted => self.vr(out, Topic::Speech, 0, "Counted", format!("Heard \"{phrase}\".")),
-                    Outcome::Would => self.vr(out, Topic::Speech, 0, "Speech test", format!("Heard \"{phrase}\". It would have counted.")),
-                    Outcome::Already | Outcome::No => {}
-                }
-            }
-        }
-        self.push_apps(out);
+    /// Someone finishing in the wearer now could make them pregnant.
+    pub(super) fn preg_could(&self) -> bool {
+        self.preg_tries() && self.running() && self.slot().is_none_or(|s| s.now.is_none())
     }
 
     /// What changed in the pregnancy, for XSOverlay. When Nyamote runs it, [`tell`] says the big things.
@@ -1095,42 +970,114 @@ impl Engine {
 
     /// The avatar of whoever is inside says that they finished, with this much.
     pub(super) fn preg_told(&mut self, out: &mut Vec<Action>, ml: f64, who: String) {
-        let now = self.preg.now;
-        if self.preg.loading || !self.preg_tries() || !self.running() || !self.preg.finish.told(true, now) {
+        let now = self.in_now();
+        if !self.preg_decides() {
             return;
         }
+        if !self.preg.finish.told(true, now) {
+            // Counted already, or asked about: this says more about the same one.
+            return self.preg_fix(out, Some(ml), &who, now);
+        }
+        self.preg_noticed(Some(ml), who, now);
         // Anyone's avatar can say so.
         if self.plan().came == Came::Ask {
-            return self.preg_ask(out);
+            return self.preg_ask(out, now);
         }
-        let people = if who.is_empty() { self.company() } else { vec![who] };
-        self.preg_came_with(out, people, Some(ml));
+        self.preg_came(out, now);
     }
 
-    /// Someone finished inside: the chance they had.
-    fn preg_came(&mut self, out: &mut Vec<Action>) {
-        let people = self.company();
-        self.preg_came_with(out, people, None);
+    /// The time the zones were last looked at, which is more often than the pregnancy.
+    fn in_now(&self) -> i64 {
+        self.preg.now.max(self.near_now())
     }
 
-    fn preg_came_with(&mut self, out: &mut Vec<Action>, people: Vec<String>, ml: Option<f64>) {
-        self.preg.asked = None;
-        let (fertile, [least, most]) = (self.fertile_now(), self.tune().inside);
-        self.with_slot(out, |s, plan, _, now, rng| {
-            let before = s.wait.as_ref().map_or(0, |w| w.times);
-            let happened = s.try_now(plan, fertile, people, now, rng);
-            if let Some(w) = s.wait.as_mut().filter(|w| w.times != before) {
-                w.ml += ml.unwrap_or_else(|| f64::from(rng.gen_range(least..=most)));
-            }
-            happened.into_iter().collect()
-        });
+    /// How much someone of unknown size leaves inside.
+    pub(super) fn some_inside(&self) -> f64 {
+        let [least, most] = self.tune().inside;
+        f64::from(rand::thread_rng().gen_range(least..=most))
+    }
+
+    /// Keep what is known about it. `who` is empty when their avatar didn't say.
+    fn preg_noticed(&mut self, ml: Option<f64>, who: String, now: i64) {
+        let named = !who.is_empty();
+        let people = if named { vec![who] } else { self.near_in_me() };
+        self.preg.just = Some(Just { at: now, ml: ml.unwrap_or_else(|| self.some_inside()), people, told: ml.is_some(), named, put: None });
+    }
+
+    /// Their avatar was a little later than the guess: put its amount and its name in the place of the guessed ones, once.
+    pub(super) fn preg_fix(&mut self, out: &mut Vec<Action>, ml: Option<f64>, who: &str, now: i64) {
+        if !self.preg.finish.near(NEAR_MS, now) {
+            return;
+        }
+        let Some(j) = self.preg.just.as_mut().filter(|j| (0..AGAIN).contains(&(now - j.at))) else { return };
+        let more = ml.filter(|_| !j.told).map(|ml| ml - std::mem::replace(&mut j.ml, ml));
+        j.told |= more.is_some();
+        let name = (!who.is_empty() && !j.named).then(|| vec![who.to_owned()]);
+        if let Some(n) = &name {
+            (j.people, j.named) = (n.clone(), true);
+        }
+        let Some((key, since, at)) = j.put.clone().filter(|_| more.is_some() || name.is_some()) else { return };
+        let Some(w) = self.preg.book.slots.get_mut(&key).and_then(|s| s.wait.as_mut()).filter(|w| w.since == since) else { return };
+        w.ml = (w.ml + more.unwrap_or(0.0)).max(0.0);
+        if let (Some(n), Some(people)) = (name, at.and_then(|i| w.tries.get_mut(i))) {
+            *people = n;
+        }
+        self.preg.dirty = true;
         self.preg_save(out);
         self.push_apps(out);
     }
 
-    fn preg_ask(&mut self, out: &mut Vec<Action>) {
+    fn preg_answer(&mut self, out: &mut Vec<Action>, yes: bool) {
+        self.preg.asked = None;
+        if yes {
+            self.preg_try(out);
+        } else {
+            self.preg.just = None;
+        }
+        self.taken_answer(out, yes);
+    }
+
+    /// Someone finished inside: it counts.
+    fn preg_came(&mut self, out: &mut Vec<Action>, now: i64) {
+        self.preg.asked = None;
+        self.taken_answer(out, false);
+        self.preg_try(out);
+        if let Some((ml, told)) = self.preg.just.as_ref().map(|j| (j.ml, j.told)) {
+            self.taken_by_preg(out, ml, told, false, now);
+        }
+    }
+
+    /// The chance they had.
+    fn preg_try(&mut self, out: &mut Vec<Action>) {
+        let Some((people, ml)) = self.preg.just.as_ref().map(|j| (j.people.clone(), j.ml)) else { return };
+        let (fertile, key) = (self.fertile_now(), self.slot_key());
+        let mut put = None;
+        self.with_slot(out, |s, plan, _, now, rng| {
+            let was = s.wait.as_ref().map_or((0, 0, None), |w| (w.times, w.tries.len(), w.hit));
+            let happened = s.try_now(plan, fertile, people, now, rng);
+            if let Some(w) = s.wait.as_mut().filter(|w| w.times != was.0) {
+                w.ml += ml;
+                // The one that worked can have taken the place of another.
+                let at = if w.hit != was.2 { w.hit } else { w.tries.len().checked_sub(1).filter(|i| *i >= was.1) };
+                put = Some((w.since, at));
+            }
+            happened.into_iter().collect()
+        });
+        if let Some(j) = &mut self.preg.just {
+            j.put = put.map(|(since, at)| (key, since, at));
+        }
+        self.preg_save(out);
+        self.push_apps(out);
+    }
+
+    fn preg_ask(&mut self, out: &mut Vec<Action>, now: i64) {
         // Nothing would come of a yes.
-        if self.slot().is_some_and(|s| s.now.is_some()) || self.plan().chance == Chance::Never {
+        let asks = self.slot().is_none_or(|s| s.now.is_none()) && self.plan().chance != Chance::Never;
+        if let Some((ml, told)) = self.preg.just.as_ref().map(|j| (j.ml, j.told)) {
+            self.taken_answer(out, false);
+            self.taken_by_preg(out, ml, told, asks, now);
+        }
+        if !asks {
             return;
         }
         self.preg.asked = Some(self.preg.now);
@@ -1662,159 +1609,6 @@ mod tests {
         r.run(2);
         r.e.on_param("Cum", Value::Bool(true));
         assert!(r.status().waiting);
-    }
-
-    #[test]
-    fn the_speech_test_listens_only_while_someone_is_in() {
-        let mut r = Rig::new(true, FULL);
-        let told = |out: &[Action]| {
-            out.iter().filter_map(|a| if let Action::Speech { settings, near } = a { Some((settings.is_some(), *near)) } else { None }).collect::<Vec<_>>()
-        };
-        let mut s = r.e.integrations().clone();
-        s.adult.pregnancy.speech.enabled = true;
-        s.speech.enabled = true;
-        r.e.set_integrations(s);
-        assert!(told(&r.run(1)).is_empty(), "their group may not");
-        r.e.on_server(nyamote_protocol::bridge::ServerMsg::Features { experiment: true }, Instant::now());
-        assert_eq!(told(&r.run(1)), [(true, false)]);
-        r.e.on_param("OGB/Orf/Pussy/PenOthers", Value::Float(0.5));
-        assert_eq!(told(&r.run(5)), [(true, true)]);
-
-        let say = |r: &mut Rig, kind| {
-            let ev = SpeechEvent::Heard { kind, phrase: "I came".into(), mic: false };
-            r.e.on_integration(Event::Speech(ev), Instant::now());
-            r.e.status.integrations.speech.heard[0].outcome == Outcome::Would
-        };
-        assert!(!say(&mut r, Kind::Close));
-        assert!(say(&mut r, Kind::Count));
-        assert!(!say(&mut r, Kind::Count), "the same one");
-        assert!(!r.status().waiting && !r.e.preg_view().asking, "only a test");
-
-        r.e.on_param("OGB/Orf/Pussy/PenOthers", Value::Float(0.0));
-        assert!(told(&r.run(10)).is_empty());
-        assert_eq!(told(&r.run(10)), [(true, false)]);
-        r.e.on_server(nyamote_protocol::bridge::ServerMsg::Features { experiment: false }, Instant::now());
-        assert_eq!(told(&r.run(1)), [(false, false)]);
-    }
-
-    fn heard(r: &mut Rig, mic: bool) -> Outcome {
-        let ev = SpeechEvent::Heard { kind: Kind::Count, phrase: "I'm cumming".into(), mic };
-        r.e.on_integration(Event::Speech(ev), Instant::now());
-        r.e.status.integrations.speech.heard[0].outcome
-    }
-
-    /// An avatar with a plug and no pregnancy system, in someone.
-    fn in_someone(change: impl Fn(&mut IntegrationSettings)) -> Rig {
-        let mut r = Rig::new(true, &[("OGB/Pen/Pop/PenOthers", Float), ("OGB/Orf/Hand/PenOthers", Float)]);
-        let mut s = r.e.integrations().clone();
-        s.speech.enabled = true;
-        s.adult.sps.enabled = true;
-        s.adult.pregnancy.speech = SpeechSettings { enabled: true, mic: true, plug: true, counts: true, ..Default::default() };
-        s.adult.pregnancy.plan.sire = true;
-        change(&mut s);
-        r.e.set_integrations(s);
-        r.e.try_tuning(Some(Tuning { sire: 100, ..Tuning::default() }));
-        r.e.on_server(nyamote_protocol::bridge::ServerMsg::Features { experiment: true }, Instant::now());
-        r.run(1);
-        r.e.on_param("OGB/Pen/Pop/PenOthers", Value::Float(0.6));
-        r.run(2);
-        r
-    }
-
-    fn came(r: &Rig) -> u64 {
-        u64::from(r.e.sps_view(r.now).total.came)
-    }
-
-    #[test]
-    fn the_wearers_own_voice_counts_while_they_are_in_someone() {
-        let mut r = in_someone(|_| {});
-        assert!(r.e.preg.speech.1, "it listens without a pregnancy system");
-        assert_eq!(heard(&mut r, false), Outcome::No, "someone else saying it is only listed");
-        assert_eq!((came(&r), r.e.preg_book().others.len()), (0, 0));
-        assert_eq!(heard(&mut r, true), Outcome::Counted);
-        assert_eq!((came(&r), r.e.preg_book().others.len()), (1, 1));
-        assert_eq!(heard(&mut r, true), Outcome::Already);
-        r.run(61);
-        assert_eq!(heard(&mut r, true), Outcome::Counted);
-        assert_eq!(came(&r), 2);
-
-        r.e.on_param("OGB/Pen/Pop/PenOthers", Value::Float(0.0));
-        r.run(14);
-        assert!(r.e.preg.speech.1);
-        r.run(80);
-        assert!(!r.e.preg.speech.1);
-        assert_eq!(heard(&mut r, true), Outcome::No, "long out");
-        assert_eq!(r.e.status.integrations.speech.quiet, Quiet::NoContact);
-    }
-
-    #[test]
-    fn only_the_wearers_own_voice_starts_the_effect() {
-        let on = |r: &Rig| r.e.avatar_value("Cock_Shoot").is_some_and(|v| v.as_f32() > 0.5);
-        for counts in [true, false] {
-            let mut r = in_someone(|s| (s.adult.sps.effect.on, s.adult.pregnancy.speech.counts) = (true, counts));
-            r.e.on_avatar(desc_with(&[("OGB/Pen/Pop/PenOthers", Float), ("Cock_Shoot", nyamote_protocol::value::ParamKind::Bool)]));
-            r.run(6);
-            r.e.on_param("OGB/Pen/Pop/PenOthers", Value::Float(0.6));
-            r.run(1);
-            heard(&mut r, false);
-            assert!(!on(&r), "someone else said it");
-            heard(&mut r, true);
-            assert_eq!(on(&r), counts, "only with My voice counts");
-            r.run(6);
-            assert!(!on(&r));
-        }
-    }
-
-    #[test]
-    fn a_guess_and_the_voice_are_one_time() {
-        // The guess first, then the voice, and the other way around.
-        for voice_first in [false, true] {
-            let mut r = in_someone(|_| {});
-            for d in [0.9, 0.3].repeat(16).into_iter().chain([0.9]) {
-                r.e.on_param("OGB/Pen/Pop/PenOthers", Value::Float(d));
-                r.now += 200;
-                r.e.sps_tick(r.now);
-            }
-            if voice_first {
-                assert_eq!(heard(&mut r, true), Outcome::Counted);
-            }
-            r.run(4);
-            r.e.on_param("OGB/Pen/Pop/PenOthers", Value::Float(0.0));
-            r.run(3);
-            assert_eq!((came(&r), r.e.preg_book().others.len()), (1, 1), "{voice_first}");
-            assert_eq!(heard(&mut r, true), Outcome::Already);
-        }
-    }
-
-    #[test]
-    fn the_voice_is_only_a_test_until_it_is_switched_on() {
-        let mut r = in_someone(|s| s.adult.pregnancy.speech.counts = false);
-        assert_eq!(heard(&mut r, true), Outcome::Would);
-        assert_eq!((came(&r), r.e.preg_book().others.len()), (0, 0));
-
-        // Turned on before 0.14, when the question only named sockets.
-        let mut r = in_someone(|s| s.adult.pregnancy.speech.plug = false);
-        assert!(!r.e.preg.speech.1);
-        assert_eq!(r.e.status.integrations.speech.quiet, Quiet::PlugOff);
-        assert_eq!(heard(&mut r, true), Outcome::No);
-        r.e.on_param("OGB/Pen/Pop/PenOthers", Value::Float(0.0));
-        r.e.on_param("OGB/Orf/Hand/PenOthers", Value::Float(0.6));
-        r.run(1);
-        assert_eq!((r.e.preg.speech.1, r.e.status.integrations.speech.quiet), (false, Quiet::OtherSocket));
-
-        // Without anything to count in.
-        let mut r = in_someone(|s| (s.adult.sps.enabled, s.adult.pregnancy.plan.sire) = (false, false));
-        assert_eq!(heard(&mut r, true), Outcome::No);
-    }
-
-    #[test]
-    fn saying_it_answers_the_question() {
-        let mut r = in_someone(|s| s.adult.pregnancy.plan.came = Came::Ask);
-        r.e.preg.finish_out.said(r.now);
-        r.e.preg.more.asked = Some(r.now);
-        assert_eq!(heard(&mut r, true), Outcome::Counted);
-        assert!(r.e.preg.more.asked.is_none());
-        assert_eq!(r.e.preg_book().others.len(), 1);
     }
 
     #[test]

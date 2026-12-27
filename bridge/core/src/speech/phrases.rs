@@ -39,6 +39,19 @@ fn guards(lang: Lang) -> (&'static [&'static str], &'static [&'static str]) {
     }
 }
 
+/// The phrases in use: the wearer's own, or the usual ones.
+pub fn chosen(s: &SpeechSettings, kind: Kind) -> Vec<String> {
+    let own = if kind == Kind::Count { &s.count } else { &s.close };
+    let own: Vec<&str> = own.iter().map(|t| t.trim()).filter(|t| !t.is_empty()).collect();
+    let list = if own.is_empty() { usual(s.lang, kind).to_vec() } else { own };
+    list.into_iter().take(MAX_PHRASES).map(|t| t.chars().take(MAX_LEN).collect()).collect()
+}
+
+/// A phrase as the recogniser would write it, to tell whether two are the same.
+pub fn same(text: &str, lang: Lang) -> String {
+    words(text, lang).join(" ")
+}
+
 /// Lower case, plain apostrophes, no other signs, and one spelling for words that sound the same.
 fn words(text: &str, lang: Lang) -> Vec<String> {
     text.to_lowercase()
@@ -85,11 +98,8 @@ impl Phrases {
     pub fn new(s: &SpeechSettings, knows: impl Fn(&str) -> bool) -> Self {
         let (before, after) = guards(s.lang);
         let mut out = Self { list: Vec::new(), before, after, lang: s.lang, unknown: Vec::new() };
-        for (kind, own) in [(Kind::Count, &s.count), (Kind::Close, &s.close)] {
-            let own: Vec<&str> = own.iter().map(|t| t.trim()).filter(|t| !t.is_empty()).collect();
-            let list = if own.is_empty() { usual(s.lang, kind).to_vec() } else { own };
-            for text in list.into_iter().take(MAX_PHRASES) {
-                let text: String = text.chars().take(MAX_LEN).collect();
+        for kind in [Kind::Count, Kind::Close] {
+            for text in chosen(s, kind) {
                 let words = words(&text, s.lang);
                 if words.is_empty() {
                     continue;
@@ -99,6 +109,12 @@ impl Phrases {
                 } else {
                     out.unknown.push(text);
                 }
+            }
+        }
+        for (kind, text, spelling) in &s.learned {
+            let words = words(spelling, s.lang);
+            if !words.is_empty() && words.iter().all(|w| knows(w)) {
+                out.list.push(Phrase { kind: *kind, text: text.clone(), words });
             }
         }
         // The longest one says the most.
@@ -174,6 +190,16 @@ mod tests {
         assert_eq!(kind(Lang::De, "ich komme gleich"), Some(Kind::Close));
         assert_eq!(kind(Lang::Es, "me vengo"), Some(Kind::Count));
         assert_eq!(kind(Lang::Es, "casi me vengo"), None);
+    }
+
+    #[test]
+    fn learned_spellings_mean_their_phrase() {
+        let learned = vec![(Kind::Count, "I'm cumming".into(), "um humming".into()), (Kind::Close, "I'm close".into(), "blorp".into())];
+        let p = Phrases::new(&SpeechSettings { learned, ..Default::default() }, |w| w != "blorp");
+        assert_eq!(p.find("oh um humming"), Some((Kind::Count, "I'm cumming")));
+        assert_eq!(p.find("when um humming"), None, "the words around it still turn it around");
+        assert_eq!(p.find("i'm coming"), Some((Kind::Count, "I'm cumming")), "the phrase itself stays");
+        assert!(p.grammar(|_| true).contains("um humming") && p.unknown.is_empty());
     }
 
     #[test]

@@ -19,7 +19,10 @@ use crate::integrations::coyote::EstimCmd;
 use crate::integrations::locks::{LockFound, LockService};
 use crate::integrations::vest::{VestCmd, VestLink};
 use crate::integrations::{Event, IntegrationSettings, ToySource};
-use crate::speech::{Kind, SpeechEvent, State};
+use crate::nearby::Signal;
+use crate::speech::size::Way;
+use crate::speech::teach::{Learned, Target, What};
+use crate::speech::{Kind, Lang, MicUse, Pack, SpeechEvent, State};
 use crate::vrclog::LogEvent;
 
 const NAMES: &[&str] = &[
@@ -29,7 +32,7 @@ const NAMES: &[&str] = &[
     "Nyamote/Vore/Oral/Struggle", "Nyamote/Vore/Oral/Count", "Nyamote/Vore/Cock/In", "Nyamote/Vore/Cock/Size", "Nyamote/Vore/Breast/In",
     "Nyamote/Vore/Breast/Size", "BV_On", "Vore", "Chair2_On", "L_BreastPreyDetected", "Rev CV/Enable", "Rev CV/A/Enable", "Rev CV/B/Enable", "Seat1/Toggle", "VF12_Poseball", "StartDigestion", "MidDigestion", "LateDigestion", "Digested", "AllowDigestion", "AllowFatal", "Rev CV/A/Into Ball.L", "Rev CV/B/Into Ball.R", "Colon/Toggle", "Seat1/Location", "InStation",
     "Nyamote/Vore/Eaten", "Nyamote/Vore/Open", "Nyamote/Near/Out", "Nyamote/Near/In", "Nyamote/Near/Mouth",
-    "Nyamote/Near/Yes", "Nyamote/Near/Share", "Nyamote/Near/Partner", "Nyamote/Near/Auto", "Nyamote/Near/Pattern", "Nyamote/Womb/Species", "VF12_Prey", "VF12_Carrier", "VF12_Squirm",
+    "Nyamote/Near/Yes", "Nyamote/Near/Share", "Nyamote/Near/Partner", "Nyamote/Near/Auto", "Nyamote/Near/Linked", "Nyamote/Near/Pattern", "Nyamote/Womb/Species", "VF12_Prey", "VF12_Carrier", "VF12_Squirm",
     "VF12_Churn", "GetVored", "ZArousal", "Zlockarousal", "ZisStimulated", "ZisStimulatedDick", "SoftCap", "ZLockErection", "ShaftErection", "THROB", "DickState", "Chonker", "OGB/Pen/Shaft/TouchOthers", "Cock_Cum", "Cock_Throb", "Condom_Toggle", "Condom_Cum", "Condom_Fill", "Condom_Fill_Toggle", "Emission", "Emission_Hue", "VF31_Cock_Stream", "VF31_Cock_Shoot", "TWEmergencyStop", "Pregnancy/Stage", "Pregnancy/Active",
     "Pregnancy/AppActive", "Pregnancy/AppHeartbeat", "Pregnancy/BellyExtra", "Pregnancy/BabyCount", "Pregnancy/Labor", "Pregnancy/Fertile",
     "Pregnancy/FertileLevel", "Pregnancy/FetalMovement", "Pregnancy/HideBelly", "Pregnancy/Visibility", "Pregnancy/Waiting",
@@ -37,6 +40,7 @@ const NAMES: &[&str] = &[
     "OGB/Pen/Shaft/PenOthers", "OGB/Pen/Shaft/PenSelf", "OGB/Orf/Pussy/PenOthers", "OGB/Orf/Pussy/PenOthersNewTip",
     "OGB/Orf/Pussy/PenOthersNewRoot", "OGB/Orf/A/PenOthers", "OGB/Orf/Mouth/PenOthers", "OGB/Pen/HorseCock/PenOthers",
     "TPS_Internal/Orf/Old/Depth_In", "VRCOSC/Heartrate/Value", "Leash_IsGrabbed", "Leash_Stretch", "Leash_Angle", "_ShockButton_Pressed", "a b/c\n",
+    "JackalOSCScale", "JackalOSCScaleSpeed", "JackalOSCFineTune",
 ];
 const PEOPLE: &[&str] = &["Zzfoxy", "Zzwolf ♡", "Zz\u{202e}bad", "ZzVeryLongNameThatGoesOnAndOnAndOnAndOnAndOnAndOnAndOnAndOn"];
 const WORDS: &[&str] = &["", " ", "on", "sh1", "bp:0", "lv:x", "{inside} {time} {stage} {total}", "{week}{babies}{left}", "♡♡♡", "x\n\ny"];
@@ -54,6 +58,8 @@ struct Fuzz {
     toys: BTreeMap<(String, u8), f32>,
     /// How often each kind of thing came out, to see that the test reaches it.
     count: BTreeMap<String, u32>,
+    /// Ticks since a button of Jackal went down.
+    button: Option<u32>,
 }
 
 fn strings(v: &Json, out: &mut BTreeSet<String>) {
@@ -92,6 +98,7 @@ impl Fuzz {
             words: words.into_iter().collect(),
             toys: BTreeMap::new(),
             count: BTreeMap::new(),
+            button: None,
         };
         f.whole();
         f
@@ -147,6 +154,7 @@ impl Fuzz {
         f.e.set_vrchat(Vrc::Files);
         out.extend(f.e.on_vrchat_safe_mode(false));
         out.extend(f.e.set_safe_mode(false));
+        out.extend(f.e.on_integration(Event::Speech(SpeechEvent::Pack(f.e.integrations().speech.lang, Pack::Ready, 0)), f.at));
         out.extend(f.e.set_sharing(true, StopReason::Wearer));
         out.extend((1..=32).flat_map(|n| f.e.set_safety(n, false)));
         out.extend(f.e.on_avatar(d));
@@ -208,7 +216,7 @@ impl Fuzz {
                 1 => ParamKind::Float,
                 2 => ParamKind::Bool,
                 _ if float => ParamKind::Float,
-                _ if n.contains("Stage") || n.contains("Out") || n.contains("Count") || n.contains("Location") || *n == "DickState" => ParamKind::Int,
+                _ if n.contains("Stage") || n.contains("Out") || n.contains("Count") || n.contains("Location") || n.starts_with("Jackal") || *n == "DickState" => ParamKind::Int,
                 _ => ParamKind::Bool,
             };
             let value = self.r.gen_bool(0.8).then(|| self.value().coerce(kind));
@@ -250,7 +258,9 @@ impl Fuzz {
         let toy = (*["bp:0", "lv:x", "bp:9"].choose(&mut self.r).unwrap()).to_owned();
         let (kind, link) = (*VoreKind::ALL.choose(&mut self.r).unwrap(), if self.r.gen() { LinkKind::Panel } else { LinkKind::Partner });
         let who = format!("w{}", self.r.gen_range(0..4));
-        match self.r.gen_range(0..29) {
+        match self.r.gen_range(0..31) {
+            29 => ServerMsg::TogetherCode { code: self.r.gen_bool(0.8).then(|| self.r.gen()) },
+            30 => ServerMsg::Together { names: (0..self.r.gen_range(0..60)).map(|_| self.person()).collect() },
             26..=28 => ServerMsg::Kink { name: self.person(), collar: self.r.gen(), act: self.kink_act() },
             0 => ServerMsg::Config { blocklist: vec![self.name()], safety_names: vec!["a".into(); self.r.gen_range(0..40)] },
             1..=3 => ServerMsg::Set { name: self.name(), value: self.value() },
@@ -290,7 +300,23 @@ impl Fuzz {
     }
 
     fn event(&mut self) -> Event {
-        match self.r.gen_range(0..12) {
+        match self.r.gen_range(0..16) {
+            12 => {
+                let way = if self.r.gen() { Way::Bigger } else { Way::Smaller };
+                Event::Speech(SpeechEvent::Size { way, mine: self.r.gen(), loud: self.r.gen() })
+            }
+            13 => {
+                let what = *[MicUse::Height, MicUse::Cum, MicUse::Teach].choose(&mut self.r).unwrap();
+                Event::Speech(SpeechEvent::Mic(what, self.r.gen()))
+            }
+            14 => {
+                let state = [State::Listening, State::Off, State::Failed("x".into())].choose(&mut self.r).unwrap().clone();
+                Event::Speech(SpeechEvent::TeachState(self.e.teach_id() - self.r.gen_range(0..2).min(self.e.teach_id()), state))
+            }
+            15 => {
+                let text = *["", "the", "beggar", "sir men", "bigger", "i'm cumming", "word", "zz ♡ \u{202e}", "a b c d e f g h i j k"].choose(&mut self.r).unwrap();
+                Event::Speech(SpeechEvent::Taught(self.e.teach_id(), text.into()))
+            }
             0 => Event::HeartRate(self.r.gen::<bool>().then(|| self.r.gen())),
             1 => Event::Sleep(*[None, Some(true), Some(false)].choose(&mut self.r).unwrap()),
             2 => Event::Toys {
@@ -358,6 +384,17 @@ impl Fuzz {
             7 => KinkCmd::Wash,
             8 => KinkCmd::Try { punish: self.r.gen() },
             _ => KinkCmd::Reset,
+        }
+    }
+
+    fn teach(&mut self) -> TeachCmd {
+        let what = *[What::Count, What::Close, What::Bigger, What::Smaller, What::Word].choose(&mut self.r).unwrap();
+        let target = Target { what, phrase: (*["", "I came", "so close", "word", "nope"].choose(&mut self.r).unwrap()).into() };
+        match self.r.gen_range(0..8) {
+            0 => TeachCmd::Stop,
+            1 => TeachCmd::Forget { learned: Learned { lang: Lang::En, target, said: "beggar".into() } },
+            2 => TeachCmd::ForgetAll,
+            _ => TeachCmd::Start { target },
         }
     }
 
@@ -431,7 +468,21 @@ impl Fuzz {
                     self.toys.retain(|(id, _), _| ToySource::of(id).is_none_or(|(s, _)| s != *source) || toys.iter().any(|t| t.id == *id));
                 }
                 self.log.push(format!("event {ev:?}").chars().take(300).collect());
-                self.e.on_integration(ev, self.at)
+                let said = matches!(ev, Event::Speech(SpeechEvent::Heard { .. } | SpeechEvent::Size { .. } | SpeechEvent::Word(_) | SpeechEvent::Caption { .. }));
+                let deaf = said && self.e.teach_view().on.is_some();
+                let out = self.e.on_integration(ev, self.at);
+                assert!(!deaf || out.is_empty() || out.contains(&Action::Ui(UiEvent::Safeword)), "something happened in a lesson: {out:?}");
+                out
+            }
+            86 => {
+                let way = if self.r.gen() { Way::Bigger } else { Way::Smaller };
+                self.log.push(format!("size {way:?}"));
+                self.e.size_pressed(way)
+            }
+            87 | 88 => {
+                let c = self.teach();
+                self.log.push(format!("teach {c:?}"));
+                self.e.teach_command(c)
             }
             61 => {
                 let c = self.kink();
@@ -443,7 +494,19 @@ impl Fuzz {
                 self.log.push(format!("vore {c:?}"));
                 self.e.vore_command(c)
             }
-            62..=67 => {
+            62 => {
+                let n = crate::nearby::code(&self.person());
+                let s = match self.r.gen_range(0..4) {
+                    0 | 1 => Signal::Finish(self.r.gen()),
+                    2 => Signal::Inside(n),
+                    _ => Signal::Taking(n),
+                };
+                self.log.push(format!("hears {s:?}"));
+                let (mut out, cfg) = (vec![], self.e.integrations().nearby.clone());
+                self.e.near_heard(&mut out, &cfg, s);
+                out
+            }
+            63..=67 => {
                 let c = self.preg();
                 self.log.push(format!("preg {c:?}").chars().take(300).collect());
                 self.e.preg_command(c)
@@ -529,11 +592,30 @@ impl Fuzz {
                 quiet = true;
                 let ticks = self.r.gen_range(1..80);
                 self.log.push(format!("{ticks} ticks"));
-                let mut out = Vec::new();
+                let (mut out, mut crystal) = (Vec::new(), 0);
                 for i in 0..ticks {
                     self.now += 50;
                     out.extend(self.e.flush());
-                    out.extend(self.e.sps_tick(self.now).0);
+                    let some = self.e.sps_tick(self.now).0;
+                    let slow = some.iter().filter(|a| matches!(a, Action::Osc(OscOut::Height(_)))).count();
+                    assert!(slow <= 1, "{slow} heights at once");
+                    assert!(some.iter().all(|a| !matches!(a, Action::Osc(OscOut::Height(m)) if !(0.1..=100.0).contains(m))), "a height VRChat doesn't take");
+                    self.button(&some);
+                    if let Some(n) = &mut self.button {
+                        *n += 1;
+                        assert!(*n < 20, "a button of Jackal stays down");
+                    }
+                    out.extend(some);
+                    let (t, n) = (&self.e.together.live, &self.e.integrations().nearby);
+                    let may = n.enabled && n.meet && self.e.connected && !self.e.safe_mode && self.e.safety == 0;
+                    assert!(t.linked.len() <= 50 && (may || !t.ready) && (t.ready || t.linked.is_empty()), "linked while it can't be");
+                    // The crystal is off at the latest a moment after the link is.
+                    if self.e.avatar_value(crate::nearby::LINKED).is_some_and(|v| v.as_f32() > 0.5) && t.linked.is_empty() {
+                        crystal += 1;
+                        assert!(crystal <= 21 || !t.crystal, "the crystal stays without a partner");
+                    } else {
+                        crystal = 0;
+                    }
                     if i % 10 == 0 {
                         out.extend(self.e.preg_tick(self.now));
                         // A kick on a toy ends with the first tick after a stop.
@@ -545,14 +627,34 @@ impl Fuzz {
             }
         };
         assert!(self.log.len() > was || !quiet);
+        if !quiet {
+            self.button(&out);
+        }
         self.check(&out);
+    }
+
+    /// Jackal's buttons must come up again, on an avatar that has them.
+    fn button(&mut self, out: &[Action]) {
+        for a in out {
+            if let Action::Osc(OscOut::Param { name, value }) = a {
+                if name == "JackalOSCFineTune" {
+                    self.button = (value.as_f32() > 0.0).then_some(0);
+                }
+            }
+        }
+        if !self.e.size_held() {
+            self.button = None;
+        }
     }
 
     fn check(&mut self, out: &[Action]) {
         let safe = self.e.safe_mode;
+        let sum = &self.e.sps.book.with_now().total;
+        assert!(sum.taken.is_finite() && sum.taken >= 0.0 && sum.fullest <= sum.taken + 1.0, "taken {} of {}", sum.fullest, sum.taken);
         let s = self.e.integrations().clone();
         // Viewers go by sharing and the locks. What comes by itself also stops for sleep and VRChat's Safe Mode.
         let may = self.e.devices_allowed() || !self.e.body_quiet();
+        assert!(!self.e.size_by_others() || !(safe || self.e.panel_lock), "someone else still makes the avatar grow");
         for a in out {
             let what = format!("{a:?}");
             let what = what.split(['{', '[']).next().unwrap_or("").chars().take(40).collect::<String>();
@@ -650,7 +752,7 @@ fn random_input_never_breaks_the_rules() {
         }
     }
     println!("{count:#?}");
-    for must in ["Shock ", "Toy ", "Estim(Strength ", "Vest(Touch ", "Haptic(", "PressShockButton", "Osc(Chatbox(", "Lock(LockCmd ", "SaveVore(", "SavePregnancy("] {
+    for must in ["Shock ", "Toy ", "Estim(Strength ", "Vest(Touch ", "Haptic(", "PressShockButton", "Osc(Chatbox(", "Lock(LockCmd ", "SaveVore(", "SavePregnancy(", "Osc(Height(", "Teach(", "SaveVoice("] {
         assert!(rounds < 15 || !seen.is_empty() || count.keys().any(|k| k.starts_with(must)), "never reached: {must}");
     }
     assert!(seen.is_empty(), "{}", seen.values().map(|s| s.1.as_str()).collect::<Vec<_>>().join("\n\n"));

@@ -183,6 +183,8 @@ pub enum ErrorCode {
     Invalid,
     /// The server is under maintenance; try again later.
     Maintenance,
+    /// The account is suspended, or the address belongs to a suspended one.
+    Suspended,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

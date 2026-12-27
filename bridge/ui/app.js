@@ -589,6 +589,30 @@ function advanced(key, need, ...rows) {
   return box;
 }
 
+/** A card that never folds. */
+function flat(c) {
+  c.classList.add('flat');
+  return c;
+}
+
+/** The cards of an integration with each part's settings folded under its switch or title. The first card stays as it is,
+ *  and so does what needs attention or must be quick to reach (`warn`, `keep`). */
+function folded(group, cards) {
+  return cards.filter(Boolean).map((c, n) => {
+    const [head, ...rest] = c.children;
+    if (!n || c.classList.contains('flat')) return c;
+    const name = head.querySelector('span')?.firstChild?.textContent || head.firstChild.textContent, key = `${group}-${name}`;
+    // Just switched on: show what there is to set.
+    head.addEventListener('change', (e) => { if (e.target.checked) folds.set(key, true); }, true);
+    const inside = rest.filter((r) => !r.matches('.warn, .keep') && (r.matches('details') || !r.querySelector('.warn')));
+    if (inside.length < 2) return c;
+    const box = el('details', { class: 'adv part' }, el('summary', { 'aria-label': `${name} settings`, onclick: () => folds.set(key, !box.open) }, 'Settings'), ...inside);
+    box.open = folds.get(key) ?? false;
+    c.append(box);
+    return c;
+  });
+}
+
 
 /** The Pulsoid token: saved sealed on this PC, never shown again. */
 function pulsoidRows(hr) {
@@ -1103,14 +1127,14 @@ const INTEGS = [
       if (!s.zones) return ['warn', 'No SPS on this avatar'];
       return ['ok', s.session ? `${count(s.session[0], 'thrust', 'thrusts')} this session` : plural(s.zones, 'zone', 'zones')];
     },
-    cards: spsCards },
+    cards: (i, live) => folded('sps', spsCards(i, live)) },
   { id: 'pregnancy', name: 'Pregnancy', adult: true, group: 'avatar',
     on: (i) => i.adult.pregnancy.enabled,
     state: (i, live) => {
       if (!i.adult.pregnancy.enabled) return ['off', 'Off'];
       return live.pregnancy ? ['ok', pregText(live.pregnancy)] : ['warn', 'No pregnancy system on this avatar'];
     },
-    cards: pregnancyCards },
+    cards: (i, live) => folded('pregnancy', pregnancyCards(i, live)) },
   { id: 'arousal', name: 'Z Arousal', adult: true, group: 'avatar',
     on: (i) => !!i.adult.arousal?.enabled,
     state: (i, live) => !i.adult.arousal?.enabled ? ['off', 'Off'] : live.arousal?.found ? ['ok', arousalText(live.arousal)] : ['warn', status?.avatar_id ? 'Not on this avatar' : 'Waiting for VRChat'],
@@ -1118,11 +1142,11 @@ const INTEGS = [
   { id: 'vore', name: 'Vore', adult: true, group: 'avatar',
     on: (i) => i.adult.vore.enabled,
     state: vorePage.state,
-    cards: vorePage.cards },
+    cards: (i, live) => folded('vore', vorePage.cards(i, live)) },
   { id: 'kink', name: 'Kinks', adult: true, group: 'avatar',
     on: (i) => !!i.adult.kink?.enabled,
     state: kinkCards.state,
-    cards: kinkCards.cards },
+    cards: (i, live) => folded('kink', kinkCards.cards(i, live)) },
 ].filter((x) => !(LINUX && x.windows));
 
 // A group without integrations on this system gets no filter.
@@ -1403,7 +1427,7 @@ function spsCards(i, live) {
     s.cock && toggle('Less each time', 'You fill up again while you rest.', s.recover, (n, v) => { n.adult.sps.recover = v; }),
     s.cock && s.recover && numberRow(['Refill takes', 'From empty to full.'], s.recover_min, 5, 600, (n, v) => { n.adult.sps.recover_min = v; }, 'min'),
     s.cock && el('p', { class: 'hint foot-note' }, `${i.adult.real_amounts ? 4 : 125} ml each time at 1.6 m, more when taller. It's a guess.`)));
-  if (s.cock) cards.push(effectCard(i, status?.integrations?.sps?.effect), reactCard(i, status?.integrations?.sps ?? {}));
+  if (s.cock) cards.push(effectCard(i, status?.integrations?.sps?.effect), flat(reactCard(i, status?.integrations?.sps ?? {})));
   if (s.cock) cards.push(card(speciesRow(i, 'Changes how much you cum.')));
   cards.push(chatboxLink('Thrusts, time and more during a session.'));
   return cards;
@@ -1710,10 +1734,10 @@ function pregnancyCards(i, live) {
     const jump = v.running && p.pregnant && !p.labor;
     const week = el('input', { type: 'number', min: '0', max: '42', 'aria-label': 'Week' });
     week.value = String(Math.floor((p.week10 ?? 0) / 10));
-    cards.push(card(el('div', { class: 'row head' }, 'Now'), now.length > 0 && el('div', { class: 'row wrap' }, ...now.filter(Boolean)),
+    cards.push(flat(card(el('div', { class: 'row head' }, 'Now'), now.length > 0 && el('div', { class: 'row wrap' }, ...now.filter(Boolean)),
       v.hiding && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Your belly is hidden in this public instance.'), btn('Show here', { do: 'show_here' })),
       jump && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Jump to week'), el('span', { class: 'num' }, week,
-        el('button', { class: 'small', onclick: () => preg({ do: 'jump', week: Math.min(42, Math.max(0, Math.round(Number(week.value)) || 0)) }) }, 'Go')))));
+        el('button', { class: 'small', onclick: () => preg({ do: 'jump', week: Math.min(42, Math.max(0, Math.round(Number(week.value)) || 0)) }) }, 'Go'))))));
   }
   cards.push(card(speciesRow(i, 'Your next babies and eggs will look like it.')));
   cards.push(sireCard(plan, set));
@@ -1834,9 +1858,9 @@ function groupsCard(plan) {
         });
       } }, 'Pick')));
   });
-  return card(el('div', { class: 'row head' }, 'Avatar groups', groups.length < 20 && el('button', { class: 'small', onclick: () => edit((gs) => {
+  return card(el('div', { class: 'row head' }, 'Avatar groups', groups.length < 20 && el('button', { class: 'small', onclick: () => { folds.set('pregnancy-Avatar groups', true); edit((gs) => {
     gs.push({ id: crypto.randomUUID(), name: `Group ${gs.length + 1}`, avatars: id && mine < 0 ? { [id]: name } : {} });
-  }) }, 'New group')), ...rows,
+  }); } }, 'New group')), ...rows,
     el('p', { class: 'hint foot-note' }, 'Avatars in a group share one pregnancy.'));
 }
 
@@ -1949,7 +1973,7 @@ function speechShape(live) {
 /** One language and one download for everything that listens, and a switch for each of those. */
 /** Leads to the integration a switch is for, and says when that one is off. */
 function openRow(id, on, name, off = `${name} is off. Turn it on there first.`) {
-  return el('div', { class: 'row' }, el('span', { class: 'hint' }, on ? `More options are in ${name}.` : off),
+  return el('div', { class: on ? 'row' : 'row keep' }, el('span', { class: 'hint' }, on ? `More options are in ${name}.` : off),
     el('button', { class: 'small', onclick: () => goTo(id) }, `Open ${name}`));
 }
 

@@ -57,7 +57,7 @@ impl Engine {
 
     /// The avatar or the settings changed: look at the names on it.
     pub(super) fn refresh_body(&mut self) {
-        let (cock, wanted) = (self.sps_cock(), self.sps_cock() || self.integ.settings.pregnancy_on() || self.integ.settings.adult.vore.enabled || self.integ.settings.adult.kink.enabled || self.integ.settings.robot.enabled);
+        let (cock, wanted) = (self.sps_cock(), self.integ.settings.adult.sps.enabled || self.integ.settings.pregnancy_on() || self.integ.settings.adult.vore.enabled || self.integ.settings.adult.kink.enabled || self.integ.settings.robot.enabled);
         let body = self.body().cloned().unwrap_or_default();
         let picks = Part::ALL.map(|part| (part, self.size_pick(part)));
         let f = &mut self.found;

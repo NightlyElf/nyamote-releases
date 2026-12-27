@@ -607,6 +607,8 @@ input[type="time"] { background: var(--s2); color: var(--text); border: 1px soli
 .adv summary { padding: 10px 14px; cursor: pointer; font-size: 12px; color: var(--dim); }
 .adv summary:hover { color: var(--text); }
 .adv .row { border-top: 1px solid var(--line); }
+.adv.part > summary { color: var(--text); }
+.adv.part > .foot-note:last-child { padding-bottom: 12px; }
 
 /* The menu's icons: filled in the theme's colour, or only their outline */
 .ic { --fa: color-mix(in srgb, var(--accent) 34%, transparent); flex: none; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; overflow: visible; }

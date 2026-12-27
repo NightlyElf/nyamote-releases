@@ -178,7 +178,7 @@ const kinkCards = (() => {
     const at = (n) => (x) => x.adult.kink.bonds.list[n];
     return card(toggle('Bondage', 'Viewers lock your cuffs, gag or blindfold for a while.', b.on, put('bonds', 'on')),
       b.on && selectRow(['Who can', 'Lock you.'], b.who, WHO, put('bonds', 'who')),
-      ...(b.on ? [...on.values()].map((x) => el('div', { class: 'row' }, el('span', {}, x.name, el('span', { class: 'hint', id: `live-kink-bond-${x.id}` }, '')), btn('Free', () => send({ do: 'free', id: x.id }), 'primary'))) : []),
+      ...(b.on ? [...on.values()].map((x) => el('div', { class: 'row keep' }, el('span', {}, x.name, el('span', { class: 'hint', id: `live-kink-bond-${x.id}` }, '')), btn('Free', () => send({ do: 'free', id: x.id }), 'primary'))) : []),
       ...(b.on ? b.list.map((x, n) => entry(`kink-bonds-${n}`, x.name || 'New one',
         textRow('Name', x.name, (s, v) => { at(n)(s).name = v; }, { maxlength: String(MAX.name), placeholder: 'Cuffs' }),
         ...setRows(x, at(n), 'What puts it on'),

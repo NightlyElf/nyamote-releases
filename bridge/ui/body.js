@@ -13,7 +13,18 @@ const bodyPage = (() => {
   /** What brings more to a part that has nothing to tell yet. */
   const MORE = { chest: 'Milk, Inflation or Breast vore', belly: 'Pregnancy, Inflation or Vore', butt: 'Anal vore', thighs: '', cock: 'SPS stats, Z Arousal or Heat and rut', balls: '"I have a cock" in SPS stats, Inflation or Cock vore', pussy: 'SPS stats, Z Arousal or Heat and rut' };
 
+  /** What each species has, in words: the figure never shows it. */
+  const TYPE = {
+    humanoid: 'Smooth, with a round tip.', canine: 'Tapered, with a knot at the base.', feline: 'Small soft barbs near the tip.', equine: 'A flared tip and a medial ring.',
+    bovine: 'Long and slim, with a pointed tip.', rabbit: 'Slim and tapered.', reptile: 'Two of them, tucked away inside.', dragon: 'Ridged, with a tapered tip.',
+    avian: 'Tucked away until it\'s needed.', aquatic: 'Tapered, and it moves by itself.', insectoid: 'An ovipositor, for the eggs.', robot: 'Smooth plating and soft lights.',
+    alien: 'A tentacle with a mind of its own.', demon: 'Ridged, and always warm.', slime: 'Any shape you like.',
+  };
+
   let picked = '';
+  /** The numbers of the Stats page, and which ones they are. */
+  let sums = null;
+  let sumsRev = null;
   let part = '';
   let shape = '';
 
@@ -22,7 +33,7 @@ const bodyPage = (() => {
   const cock = (i) => i.adult.sps.enabled && i.adult.sps.cock;
   const worn = () => status?.avatar_id ?? '';
   const line = (k, v) => el('div', { class: 'row' }, el('span', { class: 'dim' }, k), el('span', { class: 'body-v' }, v));
-  const bar = (label, pct) => el('div', { class: 'row body-bar' }, el('span', { class: 'dim' }, label), el('b', {}, `${pct}%`),
+  const bar = (label, pct, more) => el('div', { class: 'row body-bar' }, el('span', { class: 'dim' }, label), el('b', {}, more ? `${more} · ${pct}%` : `${pct}%`),
     el('div', { class: 'meter', role: 'progressbar', 'aria-label': label, 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct) }, el('span', { style: `width: ${pct}%` })));
 
   // --- the figure ---
@@ -136,7 +147,9 @@ const bodyPage = (() => {
   /** Between the legs, with or without a cock. */
   function belowRows(i, id) {
     const l = live(), k = l.kink ?? {}, heat = kink(i, 'heat'), hot = arousal(i), left = k.heat_until ? k.heat_until - Date.now() : 0;
-    return [hot !== null && bar('Arousal', hot),
+    const kind = l.body?.species ?? 'humanoid', size = (l.body?.shape ?? []).find((x) => x.part === 'cock');
+    return [id === 'cock' && line('Type', SPECIES[kind][0]), id === 'cock' && el('p', { class: 'hint foot-note' }, TYPE[kind]),
+      id === 'cock' && size && bar('Size', size.pct), hot !== null && bar('Arousal', hot),
       i.adult.sps.enabled && line('This session', l.sps?.session ? count(l.sps.session[0], 'thrust', 'thrusts') : 'Nothing yet'),
       id === 'pussy' && i.adult.pregnancy.enabled && l.preg?.times > 0 && line('Finished inside', count(l.preg.times, 'time', 'times')),
       ...kinks(i, heat && line(heat.rut ? 'In rut' : 'In heat', !k.heat ? 'Not now' : left > 0 ? `${pregPage.long(left / 1000)} to go` : 'Now'), id === 'pussy' && kink(i, 'uses') && line('Used', count(k.used ?? 0, 'time', 'times')))].filter(Boolean);
@@ -153,9 +166,16 @@ const bodyPage = (() => {
 
   function ballsRows(i) {
     if (!cock(i)) return [];
-    const l = live(), s = l.sps ?? {}, b = l.body ?? {};
-    return [line('Each time now', shotText(s)), el('p', { class: 'hint foot-note' }, shotWhy(l)),
-      i.adult.sps.recover && bar('Full', s.full ?? 0), b.balls && line('Balls size', `${b.balls[1]}%`),
+    const l = live(), s = l.sps ?? {}, b = l.body ?? {}, full = i.adult.sps.recover ? s.full ?? 0 : 100;
+    const fluid = (ml) => pregPage.volume(pregPage.real(ml)), each = s.shot ? `${fluid(s.shot / 2)}${b.eggs ? ', 2 to 6 eggs' : ''}` : '';
+    // Heat refills them twice as fast.
+    const wait = (100 - full) / 100 * i.adult.sps.recover_min / (kink(i, 'heat')?.more && l.kink?.heat ? 2 : 1);
+    const past = (t) => t?.came ? [count(t.came, 'time', 'times'), fluid(t.ml), t.eggs && count(t.eggs, 'egg', 'eggs')].filter(Boolean).join(', ') : 'Nothing yet';
+    return [s.shot > 0 && bar('Left', full, each), s.shot > 0 && bar('Right', full, each),
+      s.shot > 0 && line('Inside', b.eggs ? 'Cum and eggs' : 'Cum'), s.shot > 0 && full < 100 && line('When full', `About ${fluid(s.shot / full * 100)}`),
+      s.shot > 0 && full < 100 && line('Full again in', pregPage.long(Math.ceil(wait) * 60)),
+      line('Each time now', shotText(s)), s.shot > 0 && el('p', { class: 'hint foot-note' }, shotWhy(l)),
+      sums && line('Came today', past(sums.today)), sums && line('All time', past(sums.total)), b.balls && line('Balls size', `${b.balls[1]}%`),
       l.vore?.boost > 0 && line('3x as much', count(l.vore.boost, 'more time', 'more times')),
       el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Your numbers'), el('button', { class: 'small', onclick: () => showTab('stats') }, 'Open Stats'))];
   }
@@ -203,17 +223,26 @@ const bodyPage = (() => {
     return c;
   }
 
+  /** How often and how much they came, asked from the bridge when that changed. */
+  async function loadSums() {
+    const rev = live().sps?.rev ?? 0;
+    if (sumsRev === rev) return;
+    sumsRev = rev;
+    try { sums = await invoke('sps_stats'); draw(); } catch { /* The lines are left out; the Stats page says why. */ }
+  }
+
   function draw(now = false) {
     if (!integ) return;
     const i = integ, on = has(i);
     $('body-tab').hidden = !on;
     if ($('tab-body').hidden) return;
     if (!on) return showTab('integrations');
+    if (cock(i)) loadSums();
     const bodies = i.adult.bodies, all = [...new Set([worn(), ...Object.keys(bodies)].filter(Boolean))];
     if (!all.includes(picked)) picked = all[0] ?? '';
     const here = !!picked && picked === worn(), l = live(), list = spots(i, here);
     if (part && !list.some((s) => s.id === part)) part = '';
-    const key = JSON.stringify([picked, part, all, bodies, i.adult.sps, i.adult.vore, i.adult.pregnancy.enabled, i.adult.real_amounts, list, i.adult.kink, i.adult.arousal, here && [l.kink?.milk_ml, l.kink?.milked_ml, l.kink?.heat, l.kink?.heat_until && Math.round((l.kink.heat_until - Date.now()) / 6e4), l.kink?.used, l.sps?.session?.[0], l.preg?.times, l.sps?.shot, l.sps?.tall, l.sps?.full, l.body, l.vore?.ways, l.vore?.boost,
+    const key = JSON.stringify([picked, part, all, bodies, i.adult.sps, i.adult.vore, i.adult.pregnancy.enabled, i.adult.real_amounts, list, i.adult.kink, i.adult.arousal, here && [sums?.today, sums?.total, l.kink?.milk_ml, l.kink?.milked_ml, l.kink?.heat, l.kink?.heat_until && Math.round((l.kink.heat_until - Date.now()) / 6e4), l.kink?.used, l.sps?.session?.[0], l.preg?.times, l.sps?.shot, l.sps?.tall, l.sps?.full, l.body, l.vore?.ways, l.vore?.boost,
       (l.vore?.inside ?? []).map((p) => [p.kind, p.name]), preg()?.pregnant, l.preg?.ml, l.preg?.others], pregBook.streaming(), status?.avatar_name]);
     // A redraw would close a list that is open.
     if (key === shape || (!now && listOpen($('tab-body')))) return;

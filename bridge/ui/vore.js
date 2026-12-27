@@ -53,7 +53,7 @@ const vorePage = (() => {
       w.on && numberRow(['Biggest', 'How far your size slider goes.'], w.max, 10, 100, set('max'), '%'),
       w.on && !own.system && (w.sensor || own.sensor) && toggle('Auto let out', 'When the sensor or toggle goes off again.', w.follow, set('follow')),
       w.on && kind === 'cock' && toggle('SPS eats', 'Whoever is all the way on your plug for 3 seconds.', w.sps, set('sps')),
-      w.on && kind === 'cock' && el('p', { class: 'hint foot-note' }, `Digest someone and you cum 3x as much, 3 times.${integ.adult.sps.enabled && integ.adult.sps.cock ? '' : ' Needs "I have a cock" in SPS stats.'}`),
+      w.on && kind === 'cock' && el('p', { class: 'hint foot-note' }, `Digest someone and you cum ${nums().boost}x as much, a few times.${spsCock(integ) ? '' : ' Needs SPS stats and a cock on the Body page.'}`),
       note && el('p', { class: 'hint warn foot-note' }, note),
       w.on && advanced(`vore-${kind}`, false,
         el('div', { class: 'row' }, el('span', {}, 'Eats by itself', el('span', { class: 'hint' }, 'When this sensor or toggle goes on.')),
@@ -190,7 +190,7 @@ const vorePage = (() => {
     }
     const line = me && $('vore-mine').querySelector('.hint');
     if (line) line.textContent = `${me.digest ? 'Digesting' : 'Held'} · ${span(Math.max(0, Date.now() - me.at))}`;
-    $('vore-boost').textContent = l.boost ? `You cum 3x as much, ${count(l.boost, 'more time', 'more times')}.` : '';
+    $('vore-boost').textContent = l.boost ? `You cum ${nums().boost}x as much, ${count(l.boost, 'more time', 'more times')}.` : '';
     $('vore-count').textContent = inside.length ? `${inside.length} now` : '';
     for (const p of inside) {
       const r = $('vore-inside').querySelector(`[data-id="${p.id}"]`);

@@ -184,6 +184,11 @@ impl Engine {
 
     /// Who comes and goes, from VRChat's log.
     pub fn on_people(&mut self, ev: LogEvent) {
+        match ev {
+            LogEvent::Left => self.chat_loads(true),
+            LogEvent::Player { here: true, .. } => self.chat_loads(false),
+            _ => {}
+        }
         let now = self.preg.now;
         if !self.wants_people() && !matches!(ev, LogEvent::Me(_)) {
             return self.nobody_here();

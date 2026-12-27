@@ -109,7 +109,7 @@ const kinkCards = (() => {
       h.on && h.when === 'cycle' && !i.adult.pregnancy.enabled && openRow('pregnancy', false, 'Pregnancy'),
       h.on && h.when !== 'cycle' && numberRow(['Lasts', 'How long it goes on.'], h.days, 1, 14, set('days'), 'days'),
       h.on && h.when === 'every' && numberRow(['Every', 'How often it comes back.'], h.every, 2, 120, set('every'), 'days'),
-      h.on && toggle('Finish bigger', `You recover twice as fast too.${i.adult.sps.enabled && i.adult.sps.cock ? '' : ' Needs "I have a cock" in SPS stats.'}`, h.more, set('more')),
+      h.on && toggle('Finish bigger', `You recover ${nums().heat_rest}x as fast too.${spsCock(i) ? '' : ' Needs SPS stats and a cock on the Body page.'}`, h.more, set('more')),
       h.on && toggle('Arousal climbs', `By itself, up to half.${i.adult.arousal?.enabled ? '' : ' Needs Z Arousal.'}`, h.arousal, set('arousal')),
       ...(h.on ? leakRows('heat', h, l.leak_heat, 'Uses Thicc Water.') : []),
       h.on && toggle('Show on panels', 'Viewers see that you are in it.', h.show, set('show')),
@@ -253,8 +253,6 @@ const kinkCards = (() => {
     return card(toggle('Collar', 'One friend rewards and punishes you.', c.on, put('collar', 'on')),
       c.on && el('div', { class: 'row' }, el('span', { class: 'hint' }, 'You give it to a friend on the website, under Friends.')),
       ...(c.on ? [...deal('reward', 'Reward', false), ...deal('punish', 'Punishment', true)] : []),
-      c.on && toggle('Leash', 'Arrows on your panel walk you while held.', c.leash, put('collar', 'leash')),
-      c.on && c.leash && openRow('leash', i.leash.enabled, 'OSCLeash'),
       c.on && note('Never above the limits of your toys, shockers, e-stim and locks.'));
   }
 

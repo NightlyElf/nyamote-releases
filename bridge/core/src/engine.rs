@@ -24,6 +24,7 @@ mod counters;
 mod height;
 mod integ;
 mod leash;
+mod tune;
 mod check;
 mod preg;
 mod pregmore;
@@ -50,6 +51,7 @@ pub use height::HeightLive;
 pub(crate) use counters::Strokes;
 pub use body::BodyLive;
 pub use sps::SpsLive;
+pub use body::SeenBody;
 pub use cum::CumEffect;
 pub(crate) use cum::plain;
 pub use react::CockReacts;
@@ -110,6 +112,8 @@ pub enum Action {
     SaveVore(Box<crate::vore::Book>),
     /// Write the kinks file.
     SaveKink(Box<crate::kink::Book>),
+    /// Write what each avatar looked like.
+    SaveBodies(Box<crate::seen::Book>),
 }
 
 /// One OSC message for VRChat.
@@ -305,8 +309,6 @@ pub struct Engine {
     avatar: Option<Avatar>,
     /// Changes waiting for the next flush.
     pending: BTreeMap<String, Value>,
-    /// The movement pad is holding an input away from zero.
-    moving: bool,
     /// Safety triggers that are on, bit `n - 1` for `Nyamote/Safety/<n>`.
     safety: u32,
     /// Their names from the server; empty means the default four.
@@ -315,6 +317,7 @@ pub struct Engine {
     stopped_by_vrc_safe_mode: bool,
     integ: integ::Integ,
     leash: leash::Leash,
+    tunes: tune::Tunes,
     rec: record::Recorder,
     counters: counters::Counters,
     /// The wearer's cycle from the server: start, length (0 = off), and whether it drives VPS.
@@ -324,6 +327,7 @@ pub struct Engine {
     preg: preg::Preg,
     sps: sps::Sps,
     found: body::Found,
+    keep: body::Keep,
     felt: vest::Felt,
     vore: vore::Vore,
     nearby: nearby::Nearby,
@@ -352,12 +356,12 @@ impl Engine {
             account_blocked: HashSet::new(),
             avatar: None,
             pending: BTreeMap::new(),
-            moving: false,
             safety: 0,
             safety_names: Vec::new(),
             stopped_by_vrc_safe_mode: false,
             integ: integ::Integ::default(),
             leash: leash::Leash::default(),
+            tunes: tune::Tunes::default(),
             rec: record::Recorder::default(),
             counters: counters::Counters::default(),
             cycle: (0, 0, false),
@@ -365,6 +369,7 @@ impl Engine {
             preg: preg::Preg::default(),
             sps: sps::Sps::default(),
             found: body::Found::default(),
+            keep: body::Keep::default(),
             felt: vest::Felt::default(),
             vore: vore::Vore::default(),
             nearby: Default::default(),
@@ -633,10 +638,8 @@ impl Engine {
         self.status.looks.clear();
         self.pending.clear();
         self.patterns_lost();
-        // Nobody can steer the wearer or run a toy while the server is gone.
-        let mut out = self.stop_toys();
-        out.extend(self.release_movement());
-        out
+        // Nobody can run a toy while the server is gone.
+        self.stop_toys()
     }
 
     /// A fresh avatar description (from OSCQuery or a config file).
@@ -685,9 +688,6 @@ impl Engine {
         self.refresh_counters();
         if self.panel_lock || self.safety != 0 {
             out.extend(self.stop_toys());
-        }
-        if self.panel_lock {
-            out.extend(self.release_movement());
         }
         self.server(&mut out, self.snapshot());
         self.push_apps(&mut out);
@@ -754,7 +754,6 @@ impl Engine {
             self.panel_lock = value.as_f32() != 0.0;
             if self.panel_lock {
                 out.extend(self.stop_toys());
-                out.extend(self.release_movement());
             }
         }
         if name == HEIGHT_PARAM {
@@ -826,6 +825,7 @@ impl Engine {
                     latest.filter(|r| r.url.starts_with(RELEASES_URL) && is_newer(&r.version, &self.app_version));
             }
             ServerMsg::Features { experiment } => self.status.experiment = experiment,
+            ServerMsg::Tuning { tuning } => self.set_tuning(tuning),
             ServerMsg::Config { blocklist, safety_names } => {
                 self.extra_blocklist = blocklist;
                 self.list_avatar();
@@ -857,16 +857,6 @@ impl Engine {
             ServerMsg::Height { meters } => {
                 if self.accepts_remote() && meters.is_finite() {
                     out.push(Action::Osc(OscOut::Height(meters.clamp(0.1, 100.0))));
-                }
-            }
-            ServerMsg::Move { vertical, horizontal, turn } => {
-                if self.accepts_remote() || (vertical == 0.0 && horizontal == 0.0 && turn == 0.0) {
-                    let clean = |v: f32| if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 };
-                    let (v, h, t) = (clean(vertical), clean(horizontal), clean(turn));
-                    self.moving = v != 0.0 || h != 0.0 || t != 0.0;
-                    for (axis, value) in [("Vertical", v), ("Horizontal", h), ("LookHorizontal", t)] {
-                        out.push(Action::Osc(OscOut::Input { axis, value }));
-                    }
                 }
             }
             ServerMsg::Ask { viewer, name, panel } => {
@@ -949,16 +939,6 @@ impl Engine {
         self.robot_touched();
     }
 
-    fn release_movement(&mut self) -> Vec<Action> {
-        if !std::mem::take(&mut self.moving) {
-            return Vec::new();
-        }
-        ["Vertical", "Horizontal", "LookHorizontal"]
-            .into_iter()
-            .map(|axis| Action::Osc(OscOut::Input { axis, value: 0.0 }))
-            .collect()
-    }
-
     /// The Stop / Start button (window, tray or app closing).
     pub fn set_sharing(&mut self, on: bool, reason: StopReason) -> Vec<Action> {
         if self.sharing == on {
@@ -969,7 +949,6 @@ impl Engine {
         self.integ.stopped_by_sleep = false;
         let mut out = Vec::new();
         if !on {
-            out.extend(self.release_movement());
             out.extend(self.stop_toys());
             self.status.asks.clear();
         }
@@ -1103,6 +1082,11 @@ mod tests {
     }
 
     /// Connected, configured with `Secret` blocked and wearing the test avatar.
+    /// The avatar of these tests has a cock, whatever is on it.
+    pub(super) fn male(s: &mut crate::integrations::IntegrationSettings) {
+        s.adult.bodies.insert(AV.into(), crate::species::Body { build: crate::shape::Build::Male, ..Default::default() });
+    }
+
     pub(super) fn ready() -> Engine {
         let mut e = Engine::new("t", false);
         e.on_avatar(desc());
@@ -1231,20 +1215,12 @@ mod tests {
     }
 
     #[test]
-    fn stop_blocks_remote_changes_and_releases_movement() {
+    fn stop_blocks_remote_changes() {
         let mut e = ready();
-        let out = osc(&e.on_server(ServerMsg::Move { vertical: 1.0, horizontal: 0.0, turn: 0.5 }, Instant::now()));
-        assert_eq!(out.len(), 3);
         let out = e.set_sharing(false, StopReason::Wearer);
         assert!(out.contains(&Action::Server(BridgeMsg::Sharing { on: false, reason: Some(StopReason::Wearer) })));
-        assert_eq!(osc(&out), [
-            OscOut::Input { axis: "Vertical", value: 0.0 },
-            OscOut::Input { axis: "Horizontal", value: 0.0 },
-            OscOut::Input { axis: "LookHorizontal", value: 0.0 },
-        ]);
         assert!(set(&mut e, "Hat", Value::Bool(true)).is_empty());
         assert!(osc(&e.on_server(ServerMsg::Height { meters: 2.0 }, Instant::now())).is_empty());
-        assert!(osc(&e.on_server(ServerMsg::Move { vertical: 1.0, horizontal: 0.0, turn: 0.0 }, Instant::now())).is_empty());
         // Start again.
         let out = e.set_sharing(true, StopReason::Wearer);
         assert_eq!(out, [Action::Server(BridgeMsg::Sharing { on: true, reason: None })]);
@@ -1269,14 +1245,6 @@ mod tests {
         assert!(set(&mut e, "Hat", Value::Bool(true)).is_empty());
         e.on_param(PANEL_LOCK, Value::Bool(false));
         assert_eq!(set(&mut e, "Hat", Value::Bool(true)).len(), 1);
-    }
-
-    #[test]
-    fn losing_the_server_releases_movement() {
-        let mut e = ready();
-        e.on_server(ServerMsg::Move { vertical: 0.5, horizontal: 0.0, turn: 0.0 }, Instant::now());
-        assert_eq!(osc(&e.on_disconnected(Link::Connecting)).len(), 3);
-        assert!(e.on_disconnected(Link::Connecting).is_empty());
     }
 
     #[test]

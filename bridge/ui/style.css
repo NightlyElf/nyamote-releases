@@ -674,4 +674,5 @@ main > .view { animation: ic-rise .24s backwards; }
   .tabs .mark { transition: none; }
 }
 .num .small { white-space: nowrap; }
+.who { max-width: 130px; }
 .hint.warn { color: var(--warn); }

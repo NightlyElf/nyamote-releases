@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use nyamote_protocol::bridge::{BridgeMsg, VoreGuest, VoreKind, VoreStage, VoreStatus};
+use nyamote_protocol::bridge::{BridgeMsg, VoreGuest, VoreKind, VoreStage, VoreStatus, MAX_VORE};
 use nyamote_protocol::rules::{is_reserved, PREG_EXTRA};
 use nyamote_protocol::value::{ParamKind, Value};
 use rand::Rng;
@@ -604,7 +604,7 @@ impl Engine {
 
     /// How many times as much the wearer comes now.
     pub(super) fn vore_boost(&self) -> f64 {
-        if self.vore_cfg().enabled && self.vore.book.boost > 0 { vore::BOOST } else { 1.0 }
+        if self.vore_cfg().enabled && self.vore.book.boost > 0 { self.tune().boost } else { 1.0 }
     }
 
     /// They came with it.
@@ -757,9 +757,13 @@ impl Engine {
 
         let (gone, changed) = self.vore.book.step(&cfg, now);
         save |= changed;
+        let times = self.tune().boost_times;
         for p in &gone {
+            if p.kind == VoreKind::Cock {
+                self.vore.book.boost = (self.vore.book.boost + times).min(times * MAX_VORE as u32);
+            }
             let name = self.vore_name(&p.name);
-            let more = if p.kind == VoreKind::Cock && self.sps_cock() { format!(" You cum 3x as much {} times.", self.vore.book.boost) } else { String::new() };
+            let more = if p.kind == VoreKind::Cock && self.sps_cock() { format!(" You cum {}x as much {} times.", self.tune().boost, self.vore.book.boost) } else { String::new() };
             self.vr(out, Topic::Vore, 5, "Digested", format!("{name} is gone after {}.{more}", time(now - p.at)));
         }
 
@@ -1032,7 +1036,7 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{desc_with, ready, AV};
+    use super::super::tests::{desc_with, male, ready, AV};
     use super::*;
     use crate::integrations::IntegrationSettings;
     use nyamote_protocol::bridge::{ServerMsg, StopReason};
@@ -1354,7 +1358,8 @@ mod tests {
     fn digesting_someone_in_the_balls_makes_the_next_three_bigger() {
         let mut r = Rig::new(|v| (v.cock.on, v.digest, v.hold_min, v.digest_min) = (true, true, 0, 1));
         let mut s = r.e.integrations().clone();
-        (s.adult.sps.enabled, s.adult.sps.cock, s.adult.sps.recover) = (true, true, false);
+        (s.adult.sps.enabled, s.adult.sps.recover) = (true, false);
+        male(&mut s);
         r.e.set_integrations(s);
         let shot = |r: &Rig| r.e.status().integrations.sps.shot;
         r.run(1);

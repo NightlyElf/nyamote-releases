@@ -163,10 +163,6 @@ pub fn own_eaten() -> String {
     "Nyamote/Vore/Eaten".into()
 }
 
-/// How much more the wearer comes after digesting someone in their balls, and how many times.
-pub const BOOST: f64 = 3.0;
-const BOOST_TIMES: u32 = 3;
-
 /// Someone inside.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Prey {
@@ -284,7 +280,7 @@ pub struct Book {
     pub sums: BTreeMap<VoreKind, Sum>,
     /// The most inside at once.
     pub most: u32,
-    /// How many times the wearer still comes [`BOOST`] times as much.
+    /// How many times the wearer still comes more, after digesting someone in their balls.
     pub boost: u32,
     /// The wearer is inside someone now.
     pub me: Option<Trip>,
@@ -352,9 +348,6 @@ impl Book {
         match end {
             End::Out => sum.out += 1,
             End::Digested => sum.digested += 1,
-        }
-        if end == End::Digested && p.kind == VoreKind::Cock {
-            self.boost = (self.boost + BOOST_TIMES).min(BOOST_TIMES * MAX_VORE as u32);
         }
         sum.longest_ms = sum.longest_ms.max(until - p.at);
         self.past.push_back(Past { name: p.name.clone(), kind: p.kind, at: p.at, until, end, struggles: p.struggles });

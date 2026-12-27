@@ -36,8 +36,6 @@ pub enum ViewerMsg {
     Random,
     /// Height as 0–100 of the owner's range.
     Height { percent: f32 },
-    /// Movement pad, each -1..1.
-    Move { vertical: f32, horizontal: f32, turn: f32 },
     /// A shocker action. `intensity` is 1–100; the server clamps it and `duration_ms` to the
     /// shocker's limits. Needs the panel's 18+ switch.
     Shock { shocker: String, action: ShockAction, intensity: u8, duration_ms: u16 },
@@ -202,8 +200,6 @@ pub struct PanelView {
     pub links: Vec<LinkView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<HeightView>,
-    #[serde(default)]
-    pub movement: bool,
     #[serde(default)]
     pub heart_rate: bool,
     #[serde(default)]
@@ -457,8 +453,9 @@ mod tests {
             serde_json::from_str(r#"{"t":"set","control":4,"value":{"type":"float","value":35}}"#).unwrap();
         assert_eq!(m, ViewerMsg::Set { control: 4, value: Value::Float(35.0) });
         assert_eq!(serde_json::from_str::<ViewerMsg>(r#"{"t":"random"}"#).unwrap(), ViewerMsg::Random);
-        // The chatbox was removed: its message is no longer understood.
+        // The chatbox and the movement pad were removed: their messages are no longer understood.
         assert!(serde_json::from_str::<ViewerMsg>(r#"{"t":"chatbox","text":"hi"}"#).is_err());
+        assert!(serde_json::from_str::<ViewerMsg>(r#"{"t":"move","vertical":1,"horizontal":0,"turn":0}"#).is_err());
         let old: PanelView = serde_json::from_str(r#"{"name":"P","online":false,"groups":[],"chatbox":true}"#).unwrap();
         assert!(!old.music);
         assert_eq!(
@@ -498,7 +495,6 @@ mod tests {
             random: true,
             links: vec![],
             height: None,
-            movement: false,
             heart_rate: true,
             music: false,
             shockers: vec![],

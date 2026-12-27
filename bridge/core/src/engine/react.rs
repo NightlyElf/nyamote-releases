@@ -414,7 +414,7 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{desc_with, ready};
+    use super::super::tests::{desc_with, male, ready};
     use super::*;
     use crate::integrations::IntegrationSettings;
     use ParamKind::{Bool, Float};
@@ -435,7 +435,8 @@ mod tests {
         fn new(names: &[(&str, ParamKind)]) -> Self {
             let mut s = IntegrationSettings::default();
             let sps = &mut s.adult.sps;
-            (sps.enabled, sps.cock, sps.recover, sps.reacts.throb, sps.reacts.condom, sps.effect.on) = (true, true, false, true, true, true);
+            (sps.enabled, sps.recover, sps.reacts.throb, sps.reacts.condom, sps.effect.on) = (true, false, true, true, true);
+            male(&mut s);
             let mut e = ready();
             e.set_integrations(s);
             e.on_avatar(desc_with(names));

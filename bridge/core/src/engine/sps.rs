@@ -4,6 +4,7 @@
 use std::time::Instant;
 
 use nyamote_protocol::bridge::{BridgeMsg, SpsNow, SpsRecords, SpsStats, SpsSum, SpsZone};
+use nyamote_protocol::tuning::Tuning;
 use nyamote_protocol::value::{ParamKind, Value};
 use rand::Rng;
 use serde::Serialize;
@@ -13,22 +14,26 @@ use crate::depth::{self, Zone, ZoneKind};
 use crate::integrations::xsoverlay::Topic;
 use crate::finish::Finish;
 use crate::pregnancy::Plan;
-use crate::species::{balls_factor, Body, EGGS};
+use crate::species::{balls_factor, Body};
 use crate::spstats::{amount, Book, Reading, Records, Sum, Tracker, View};
 
 /// The window hears about a change at most this often, the server a little less.
 const SHOW_EVERY: i64 = 500;
 const SEND_EVERY: i64 = 1000;
 const SAVE_EVERY: i64 = 60_000;
-/// VRChat drops chatbox lines that come faster than about one in 1.5 seconds.
-const CHAT_EVERY: i64 = 3000;
+/// VRChat mutes the chatbox for 30 seconds or more when lines come too fast. It doesn't say how fast that is; people
+/// report it at one in 1.5 seconds, so we stay well away from that.
+const CHAT_EVERY: i64 = 5000;
 /// Captions have to keep up with someone talking.
-const TALK_EVERY: i64 = 1700;
+const TALK_EVERY: i64 = 2500;
+/// Lines wait while a world loads: VRChat keeps them and sends them all at once after. No longer than this, in case
+/// the log never says that it is done.
+const LOADS_FOR: i64 = 120_000;
 /// VRChat hides a line after a while, so an unchanged one is sent again.
 const CHAT_AGAIN: i64 = 20_000;
 /// The line goes away this long after the last contact.
 const CHAT_AFTER: i64 = 30_000;
-/// VRChat's own limit.
+/// VRChat's own limit. It counts like UTF-16, so most emoji are two.
 pub const CHAT_MAX: usize = 144;
 /// Zones a panel lists.
 const PANEL_ZONES: usize = 8;
@@ -61,8 +66,8 @@ pub struct SpsLive {
 
 /// What the wearer comes now: ml, and whether eggs come with it.
 #[derive(Debug, Clone, Copy)]
-struct Shot {
-    ml: f64,
+pub(super) struct Shot {
+    pub ml: f64,
     eggs: bool,
     /// The share of a full one, and the minutes it takes to fill up; none when that is off.
     full: f64,
@@ -85,19 +90,22 @@ pub(super) struct Sps {
     /// The chatbox line VRChat shows now; empty for none.
     chat: String,
     chat_at: i64,
+    /// A world is loading, and since when.
+    loading: bool,
+    loading_at: i64,
 }
 
 impl Sps {
     /// The wearer finished, in the session going on. False without one.
-    fn came(&mut self, shot: Shot, now: i64) -> bool {
+    fn came(&mut self, shot: Shot, now: i64, tune: &Tuning) -> bool {
         let Some(n) = &mut self.book.now else { return false };
         n.sum.came += 1;
         n.sum.ml += shot.ml;
         if shot.eggs {
-            n.sum.eggs += u64::from(rand::thread_rng().gen_range(EGGS));
+            n.sum.eggs += u64::from(rand::thread_rng().gen_range(tune.eggs[0]..=tune.eggs[1]));
         }
         if let Some(mins) = shot.rest {
-            self.book.reserve.finish(now, mins);
+            self.book.reserve.finish(now, mins, tune.keeps, tune.least);
         }
         self.live.rev += 1;
         true
@@ -133,7 +141,16 @@ pub(super) fn chat_line(text: &str, vals: &[(&str, String)]) -> String {
     for (k, v) in vals {
         out = out.replace(&format!("{{{k}}}"), v);
     }
-    out.chars().filter(|c| !c.is_control()).take(CHAT_MAX).collect()
+    // No line breaks of any kind: VRChat shows 9 lines at most.
+    let mut left = CHAT_MAX;
+    out.chars()
+        .filter(|c| !c.is_control() && !matches!(c, '\u{2028}' | '\u{2029}'))
+        .take_while(|c| {
+            let fits = c.len_utf16() <= left;
+            left = left.saturating_sub(c.len_utf16());
+            fits
+        })
+        .collect()
 }
 
 impl Sps {
@@ -197,14 +214,18 @@ impl Engine {
 
     /// By their height, species and balls, how long they rested, and who they digested.
     fn shot(&self, now: i64) -> Shot {
-        let body = self.body();
-        let species = body.map(Body::kind).unwrap_or_default();
+        self.shot_of(self.body(), self.last_tall(), self.balls_now(), now)
+    }
+
+    /// The same for any avatar of theirs.
+    pub(super) fn shot_of(&self, body: Option<&Body>, tall: Option<f32>, balls: Option<f32>, now: i64) -> Shot {
+        let (species, tune) = (body.map(Body::kind).unwrap_or_default(), self.tune());
         let cfg = &self.integ.settings.adult.sps;
         let (more, sooner) = self.kink_more();
         let rest = cfg.recover.then_some(cfg.recover_min.clamp(5, 600) / sooner);
-        let full = rest.map_or(1.0, |mins| self.sps.book.reserve.now(now, mins));
-        let ml = amount(self.tall()) * species.factor() * balls_factor(self.balls()) * self.vore_boost() * more * full;
-        Shot { ml, eggs: body.is_some_and(Body::lays), full, rest }
+        let full = rest.map_or(1.0, |mins| self.sps.book.reserve.now(now, mins, tune.least));
+        let ml = amount(tall, tune.ml) * tune.kind(species).much * balls_factor(balls, tune.balls) * self.vore_boost() * more * full;
+        Shot { ml, eggs: body.is_some_and(|b| b.lays(tune)), full, rest }
     }
 
     /// Called every ~50 ms. True when the window has something new to show.
@@ -239,6 +260,9 @@ impl Engine {
         self.caption_watch(&mut out, now);
         self.count_news(&mut out);
         let body = due && self.body_changed();
+        if due {
+            self.body_keep(&mut out, now);
+        }
         if !cfg.enabled {
             self.sps.zones = zones;
             if due {
@@ -258,9 +282,10 @@ impl Engine {
         let readings: Vec<Reading> =
             zones.iter().zip(depths).map(|(z, depth)| Reading { kind: z.kind, name: &z.name, depth }).collect();
         let plug = readings.iter().filter(|r| r.kind == ZoneKind::Plug).flat_map(|r| r.depth).fold(0.0, f32::max);
-        let shot = cfg.cock.then(|| self.shot(now));
+        let cock = self.has_cock();
+        let shot = cock.then(|| self.shot(now));
         // Rounded, so the window isn't redrawn for a hair.
-        let tall = self.tall().filter(|_| cfg.cock).map(|m| (m * 100.0).round() / 100.0);
+        let tall = self.last_tall().filter(|_| cock).map(|m| (m * 100.0).round() / 100.0);
         let rhythm = cfg.rhythm && self.status.experiment;
         let s = &mut self.sps;
         s.tracker.rhythm = rhythm;
@@ -269,7 +294,7 @@ impl Engine {
         s.tracker.partner_ms = cfg.partners.then(|| partner_ms(cfg.partner_s));
         let closed = s.tracker.step(&mut s.book, now, &readings, idle);
         // Told from how it ends, like someone finishing in the wearer.
-        let came = shot.filter(|_| s.finish.step(plug, &Plan::default(), now)).is_some_and(|shot| s.came(shot, now));
+        let came = shot.filter(|_| s.finish.step(plug, &Plan::default(), now)).is_some_and(|shot| s.came(shot, now, self.tunes.now()));
         s.zones = zones;
         if closed {
             s.live.rev += 1;
@@ -324,8 +349,7 @@ impl Engine {
 
     /// The wearer finishing is counted here.
     pub(super) fn sps_cock(&self) -> bool {
-        let s = &self.integ.settings.adult.sps;
-        s.enabled && s.cock
+        self.integ.settings.adult.sps.enabled && self.has_cock()
     }
 
     /// They said that they finished. True when it counted, false when it was already.
@@ -334,7 +358,7 @@ impl Engine {
             return false;
         }
         let shot = self.shot(now);
-        if self.sps.came(shot, now) {
+        if self.sps.came(shot, now, self.tunes.now()) {
             self.near_finished(shot.ml);
             self.react_came(shot.ml);
             self.arousal_came(out, now);
@@ -478,10 +502,26 @@ impl Engine {
         (!line.trim().is_empty()).then_some(line)
     }
 
+    /// The log said that a world loads, or that someone is there, so it is done.
+    pub(super) fn chat_loads(&mut self, loading: bool) {
+        if loading != self.sps.loading {
+            (self.sps.loading, self.sps.loading_at) = (loading, 0);
+        }
+    }
+
     fn sps_chat(&mut self, out: &mut Vec<Action>, now: i64, line: Option<String>) {
         let every = if self.caption_line().is_some() { TALK_EVERY } else { CHAT_EVERY };
         let s = &mut self.sps;
         let line = line.unwrap_or_default();
+        if s.loading {
+            if s.loading_at == 0 {
+                s.loading_at = now;
+            }
+            if (0..LOADS_FOR).contains(&(now - s.loading_at)) {
+                return;
+            }
+            s.loading = false;
+        }
         let since = now.saturating_sub(s.chat_at);
         let again = !line.is_empty() && since >= CHAT_AGAIN;
         if (line == s.chat && !again) || (0..every).contains(&since) {
@@ -556,7 +596,12 @@ mod tests {
     #[test]
     fn the_wearer_finishing_counts_by_their_height() {
         for cock in [true, false] {
-            let mut r = Rig::new(|s| (s.cock, s.recover) = (cock, false));
+            let mut r = Rig::new(|s| s.recover = false);
+            if !cock {
+                let mut s = r.e.integrations().clone();
+                s.adult.bodies.insert(crate::engine::tests::AV.into(), Body { build: crate::shape::Build::Female, ..Body::default() });
+                r.e.set_integrations(s);
+            }
             r.e.on_avatar(desc_with(&[("OGB/Pen/P/PenOthers", ParamKind::Float), (nyamote_protocol::rules::HEIGHT_PARAM, ParamKind::Float)]));
             let finish = |r: &mut Rig| {
                 for d in [0.9, 0.3].repeat(16).into_iter().chain([0.9]) {
@@ -581,7 +626,7 @@ mod tests {
 
     #[test]
     fn each_finish_is_less_until_they_rested() {
-        let mut r = Rig::new(|s| s.cock = true);
+        let mut r = Rig::new(|_| {});
         r.e.on_avatar(desc_with(&[("OGB/Pen/P/PenOthers", ParamKind::Float), (nyamote_protocol::rules::HEIGHT_PARAM, ParamKind::Float)]));
         r.ticks(20);
         let live = |r: &Rig| r.e.status().integrations.sps;
@@ -625,7 +670,7 @@ mod tests {
     fn the_species_and_the_balls_change_how_much() {
         use crate::engine::tests::AV;
         use crate::species::Species;
-        let mut r = Rig::new(|s| s.cock = true);
+        let mut r = Rig::new(|_| {});
         r.e.on_avatar(desc_with(&[("OGB/Pen/HorseCock/PenOthers", ParamKind::Float), ("Cock/BallSize", ParamKind::Float)]));
         r.ticks(20);
         let live = |r: &Rig| r.e.status().integrations.body;
@@ -722,7 +767,7 @@ mod tests {
             s.chat_text = "{thrusts} in {time} {nope}".into();
         });
         let lines = chats(&r.thrusts(24));
-        assert!((4..=5).contains(&lines.len()), "{lines:?}");
+        assert_eq!(lines.len(), 3, "{lines:?}");
         assert!(lines[1].ends_with(" {nope}") && lines[1].contains(" in 0:0"), "{lines:?}");
         r.leave();
         let lines = chats(&r.ticks(1000));
@@ -739,6 +784,37 @@ mod tests {
         s.chatbox.enabled = false;
         r.e.set_integrations(s);
         assert_eq!(chats(&r.thrusts(20)), vec![""]);
+    }
+
+    #[test]
+    fn the_chatbox_keeps_to_vrchats_limits() {
+        use crate::vrclog::{Instance, LogEvent};
+        // Counted as VRChat does, and on one line.
+        let long = chat_line(&"💜".repeat(100), &[]);
+        assert_eq!((long.encode_utf16().count(), long.chars().count()), (144, 72));
+        assert_eq!(chat_line(&format!("{}💜", "a".repeat(143)), &[]).len(), 143, "no half ones");
+        assert_eq!(chat_line("a\nb\u{2028}c\u{b}d", &[]), "abcd");
+
+        let mut r = Rig::new(|s| s.chatbox = true);
+        let mut at = Vec::new();
+        for _ in 0..600 {
+            r.e.on_param("OGB/Orf/A/PenOthers", Value::Float(if r.now % 500 < 250 { 0.8 } else { 0.3 }));
+            if !chats(&r.ticks(1)).is_empty() {
+                at.push(r.now);
+            }
+        }
+        assert!(at.len() > 3 && at.windows(2).all(|w| w[1] - w[0] >= CHAT_EVERY), "{at:?}");
+
+        // Nothing while a world loads, also not to clear it; then one line, not all that were missed.
+        r.e.on_people(LogEvent::Left);
+        r.e.on_instance(Instance::Private);
+        assert!(chats(&r.thrusts(40)).is_empty());
+        r.e.on_people(LogEvent::Player { name: "Ash".into(), id: None, here: true });
+        assert_eq!(chats(&r.ticks(20)).len(), 1);
+        // The log says nothing more: not forever.
+        r.e.on_people(LogEvent::Left);
+        assert!(chats(&r.ticks(2000)).is_empty());
+        assert_eq!(chats(&r.ticks(500)), [""]);
     }
 
     #[test]

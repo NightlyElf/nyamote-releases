@@ -11,6 +11,7 @@ pub mod oscquery;
 pub mod prefabs;
 pub mod rules;
 pub mod species;
+pub mod tuning;
 pub mod value;
 pub mod viewer;
 

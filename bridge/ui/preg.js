@@ -350,11 +350,11 @@ const pregPage = (() => {
     $('preg-steps').hidden = view !== 'pregnant' || !labor;
     if (labor) $('preg-steps').replaceChildren(...steps(p.eggs).map(([n, t]) => el('li', { class: n < labor ? 'done' : n === labor ? 'on' : '' }, say(t))));
     $('preg-sub').textContent = view === 'pregnant' && !labor ? `${say(third(week))} · ${toGo(week)}`
-      : live.pregnancy ? '' : v.kept ? '' : 'No pregnancy system on this avatar.';
+      : live.pregnancy ? '' : v.kept ? '' : `${unworn('No pregnancy system on this avatar')}.`;
     $('preg-away').hidden = !!live.pregnancy || !v.kept;
 
     const lines = p ? facts(p, v, view, now) : [];
-    lines.push(['Run by', !live.pregnancy && v.kept ? 'Nyamote' : pregBy(live)]);
+    lines.push(['Run by', pregBy(live)]);
     $('preg-facts').replaceChildren(...lines.map(([k, x]) => el('div', { class: 'stat-line' }, el('span', { class: 'dim' }, k), el('span', {}, x))));
 
     // How far it has come, one picture for each stage.

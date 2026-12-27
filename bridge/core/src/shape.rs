@@ -61,18 +61,50 @@ impl Part {
     }
 }
 
-/// The figure's build. It changes nothing but the picture.
+/// The figure's build. It changes the picture and its markers, and says whether the wearer has a cock.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Build {
+    /// By what is found on the avatar. Called neutral before there was one.
     #[default]
-    Neutral,
+    #[serde(alias = "neutral")]
+    Auto,
+    Plain,
     Male,
     Female,
+    /// A cock, balls and a pussy.
+    Both,
+}
+
+impl Build {
+    /// What an avatar with these has; `Auto` when neither was found.
+    pub fn found(cock: bool, pussy: bool) -> Self {
+        match (cock, pussy) {
+            (true, true) => Self::Both,
+            (true, false) => Self::Male,
+            (false, true) => Self::Female,
+            (false, false) => Self::Auto,
+        }
+    }
+
+    /// Whether they have a cock: by this pick, or else as found.
+    pub fn cock(self, found: Self) -> bool {
+        let by = if matches!(self, Self::Auto | Self::Plain) { found } else { self };
+        matches!(by, Self::Male | Self::Both)
+    }
+}
+
+/// Plugs that are something else.
+const NOT_COCKS: &[&str] = &["finger", "hand", "tongue", "tail", "toy", "strap"];
+
+/// Whether a plug with this name is a cock.
+pub fn is_cock(plug: &str) -> bool {
+    let name = plug.to_lowercase();
+    !NOT_COCKS.iter().any(|w| name.contains(w))
 }
 
 /// One part as the window shows it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PartSize {
     pub part: Part,
     pub slider: String,
@@ -117,7 +149,8 @@ mod tests {
         }
         assert_eq!(find(Part::Breasts, &["ChestSize", "Boobs"]).as_deref(), Some("Boobs"), "the usual words first");
         let old: crate::species::Body = serde_json::from_str(r#"{"name":"Fox","species":"canine"}"#).unwrap();
-        assert_eq!((old.build, old.hyper), (Build::Neutral, false), "saved before there was a choice");
+        assert_eq!((old.build, old.hyper), (Build::Auto, false), "saved before there was a choice");
+        assert_eq!(serde_json::from_str::<Vec<Build>>(r#"["both","neutral","plain"]"#).unwrap(), [Build::Both, Build::Auto, Build::Plain]);
         assert_eq!(Part::Butt.slider([("ButtSize", ParamKind::Bool)].into_iter()), None, "a toggle has no size");
     }
 }

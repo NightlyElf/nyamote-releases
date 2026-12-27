@@ -22,6 +22,7 @@ pub mod pregnancy;
 pub mod reports;
 pub mod runtime;
 pub mod secret;
+pub mod seen;
 pub mod settings;
 pub mod speech;
 pub mod shape;

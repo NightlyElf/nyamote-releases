@@ -42,6 +42,8 @@ pub struct LiveIntegrations {
     pub meet: super::meet::MeetLive,
     pub patterns: super::pattern::PatternLive,
     pub body: super::BodyLive,
+    /// The numbers its texts tell.
+    pub nums: super::tune::Told,
     pub robot: super::RobotLive,
     pub arousal: super::ArousalLive,
     pub speech: crate::speech::SpeechLive,
@@ -100,6 +102,7 @@ impl Engine {
     pub fn set_integrations(&mut self, settings: IntegrationSettings) -> Vec<Action> {
         let mut out = Vec::new();
         self.integ.settings = settings;
+        self.integ.settings.adult.pregnancy.plan.nums = self.tune().into();
         self.set_streaming();
         self.fertile_sent = None;
         // Before a lower maximum changes its levels, or it would no longer know them as its own.
@@ -851,14 +854,6 @@ mod tests {
         desc.id = Some("avtr_9b0c1d2e-3f40-4a5b-8c6d-7e8f90a1b2c3".into());
         desc.params[0].value = Some(Value::Bool(true));
         assert!(e.on_avatar(desc).contains(&Action::Toy { toy: "bp:0".into(), function: 0, level: 0.0 }));
-    }
-
-    #[test]
-    fn the_panel_lock_stops_the_walking() {
-        let mut e = ready();
-        e.on_server(ServerMsg::Move { vertical: 1.0, horizontal: 0.0, turn: 0.0 }, Instant::now());
-        let still = Action::Osc(super::super::OscOut::Input { axis: "Vertical", value: 0.0 });
-        assert!(e.on_param(nyamote_protocol::rules::PANEL_LOCK, Value::Bool(true)).contains(&still));
     }
 
     #[test]

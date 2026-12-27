@@ -675,7 +675,7 @@ async function pickParam({ title, value = '', auto = '', fits = () => true, sens
         auto && !q && row(auto, 'Automatic', '', !value),
         ...found.slice(0, PICK_SHOWN).map((p) => row(p.name, `${sensor && p.sensor === sensor ? 'Suggested · ' : ''}${p.kind}`, p.name, p.name === value)),
         found.length > PICK_SHOWN && el('p', { class: 'hint' }, `${found.length - PICK_SHOWN} more. Search to find them.`),
-        typed && !known && row(`Use "${typed}"`, 'Not on this avatar', typed, false),
+        typed && !known && row(`Use "${typed}"`, status?.avatar_id ? 'Not on this avatar' : '', typed, false),
         !found.length && !typed && el('p', { class: 'hint' }, status?.avatar_id ? 'No parameters on this avatar fit.' : 'Put on an avatar to see its parameters, or type a name.'),
         !found.length && typed && known && el('p', { class: 'hint' }, 'That parameter can\'t be used here.'),
       ].filter(Boolean));
@@ -839,10 +839,13 @@ function renderPiShock(ps) {
 
 const toysOf = (live, prefix) => (live.toys ?? []).filter((t) => t.id.startsWith(prefix));
 const counterLive = (live, kind) => (live.counters ?? []).find((c) => c.kind === kind);
+/** What to say about something that isn't there: with nothing worn, no avatar is missing it. */
+const unworn = (text) => (status?.avatar_id ? text : 'Waiting for VRChat');
+
 function counterState(cfg, live, kind) {
   if (!cfg.enabled) return ['off', 'Off'];
   const c = counterLive(live, kind);
-  return c?.source ? ['ok', `${c.session} this session`] : ['warn', 'No sensor on this avatar'];
+  return c?.source ? ['ok', `${c.session} this session`] : ['warn', unworn('No sensor on this avatar')];
 }
 
 /** What XSOverlay can tell, for the integrations that are on. `quiet`: off until the wearer wants it. Same ids as `Topic` in the bridge. */
@@ -1010,7 +1013,7 @@ const INTEGS = [
       const on = [['headpat', 'headpat', 'headpats'], ['boop', 'boop', 'boops']].filter(([k]) => i.counters[k].enabled);
       if (!on.length) return ['off', 'Off'];
       const found = on.map(([k, one, many]) => [counterLive(live, k), one, many]).filter(([c]) => c?.source);
-      return found.length ? ['ok', found.map(([c, one, many]) => count(c.session, one, many)).join(', ')] : ['warn', 'No sensor on this avatar'];
+      return found.length ? ['ok', found.map(([c, one, many]) => count(c.session, one, many)).join(', ')] : ['warn', unworn('No sensor on this avatar')];
     },
     cards: (i, live) => [
       counterCard('headpat', 'Headpats', 'Counts them from a sensor on your avatar.', i.counters.headpat, (n) => n.counters.headpat, live),
@@ -1124,7 +1127,7 @@ const INTEGS = [
     state: (i, live) => {
       if (!i.adult.sps.enabled) return counterState(i.adult.thrust, live, 'thrust');
       const s = live.sps ?? {};
-      if (!s.zones) return ['warn', 'No SPS on this avatar'];
+      if (!s.zones) return ['warn', unworn('No SPS on this avatar')];
       return ['ok', s.session ? `${count(s.session[0], 'thrust', 'thrusts')} this session` : plural(s.zones, 'zone', 'zones')];
     },
     cards: (i, live) => folded('sps', spsCards(i, live)) },
@@ -1132,7 +1135,8 @@ const INTEGS = [
     on: (i) => i.adult.pregnancy.enabled,
     state: (i, live) => {
       if (!i.adult.pregnancy.enabled) return ['off', 'Off'];
-      return live.pregnancy ? ['ok', pregText(live.pregnancy)] : ['warn', 'No pregnancy system on this avatar'];
+      const p = live.pregnancy ?? live.preg?.kept;
+      return p ? ['ok', pregText(p)] : ['warn', unworn('No pregnancy system on this avatar')];
     },
     cards: (i, live) => folded('pregnancy', pregnancyCards(i, live)) },
   { id: 'arousal', name: 'Z Arousal', adult: true, group: 'avatar',
@@ -1281,7 +1285,7 @@ function lockCards(service, i, live) {
 
 /** What the settings pane is built from besides the settings. */
 function integShape(live) {
-  return JSON.stringify([live.vest, live.shockers_found ?? [], (live.toys ?? []).map((t) => t.id), live.locks ?? [], integSel === 'pregnancy' && [pregShape(live), speechShape(live)],
+  return JSON.stringify([live.body?.who, live.body?.cock, live.vest, live.shockers_found ?? [], (live.toys ?? []).map((t) => t.id), live.locks ?? [], integSel === 'pregnancy' && [pregShape(live), speechShape(live)],
     integSel === 'speech' && speechShape(live), integSel === 'height' && [status?.experiment, live.height?.jackal], ['counters', 'sps'].includes(integSel) && [status?.avatar_id, (live.counters ?? []).map((c) => c.source)], integSel === 'robot' && [live.robot?.robot, live.robot?.light, live.robot?.color, status?.avatar_id], integSel === 'sps' && [live.sps?.effect, live.sps?.throb, live.sps?.erect, live.sps?.condom, status?.experiment, status?.avatar_id, live.body?.suggest, live.body?.balls?.[0]],
     integSel === 'vore' && [live.vore?.me_sensor, live.vore?.systems, status?.avatar_id, (live.vore?.ways ?? []).map((w) => [w.slider, w.sensor, w.tell])],
     integSel === 'kink' && kinkCards.shape(live)]);
@@ -1407,8 +1411,11 @@ const SPS_SHOW = [
   ['records', 'Records', ''], ['split', 'Solo and with others', ''], ['zones', 'Zones', 'By their names on your avatar.'],
 ];
 
+/** SPS stats is on, and they have a cock on the avatar worn now or last: by their figure on the Body page, or found on it. */
+const spsCock = (i) => !!i?.adult.sps.enabled && !!status?.integrations?.body?.cock;
+
 function spsCards(i, live) {
-  const s = i.adult.sps;
+  const s = i.adult.sps, cock = spsCock(i);
   const counter = counterCard('thrust', 'Thrust counter', 'Your total, on panels with the Thrust counter widget on.', i.adult.thrust, (n) => n.adult.thrust, live);
   const cards = [card(
     toggle('SPS stats', 'Sessions, thrusts, depth and pace. Kept on this PC.', s.enabled, (n, v) => { n.adult.sps.enabled = v; }),
@@ -1422,13 +1429,14 @@ function spsCards(i, live) {
     s.partners && numberRow(['Counts after', 'How long someone has to be in contact.'], s.partner_s, 5, 600, (n, v) => { n.adult.sps.partner_s = v; }, 's'),
     s.partners && status?.experiment && toggle('Rhythm check', 'Experimental: holes that move together count as one partner.', s.rhythm, (n, v) => { n.adult.sps.rhythm = v; }),
     s.partners && el('p', { class: 'hint foot-note' }, 'Each hole or plug in use counts as one. It can be wrong.')));
-  cards.push(card(toggle('I have a cock', 'Counts how often you finish, and how much.', s.cock, (n, v) => { n.adult.sps.cock = v; }),
-    s.cock && toggle('Realistic amounts', 'Instead of fantasy ones. Changes past numbers too.', i.adult.real_amounts, (n, v) => { n.adult.real_amounts = v; }),
-    s.cock && toggle('Less each time', 'You fill up again while you rest.', s.recover, (n, v) => { n.adult.sps.recover = v; }),
-    s.cock && s.recover && numberRow(['Refill takes', 'From empty to full.'], s.recover_min, 5, 600, (n, v) => { n.adult.sps.recover_min = v; }, 'min'),
-    s.cock && el('p', { class: 'hint foot-note' }, `${i.adult.real_amounts ? 4 : 125} ml each time at 1.6 m, more when taller. It's a guess.`)));
-  if (s.cock) cards.push(effectCard(i, status?.integrations?.sps?.effect), flat(reactCard(i, status?.integrations?.sps ?? {})));
-  if (s.cock) cards.push(card(speciesRow(i, 'Changes how much you cum.')));
+  cards.push(card(el('div', { class: 'row' }, el('span', {}, 'Finishing', el('span', { class: 'hint' }, cock ? 'Counts how often you finish, and how much.' : 'For a Male or Both figure.')),
+    el('button', { class: 'small', onclick: () => showTab('body') }, 'Open Body')),
+    cock && toggle('Realistic amounts', 'Instead of fantasy ones. Changes past numbers too.', i.adult.real_amounts, (n, v) => { n.adult.real_amounts = v; }),
+    cock && toggle('Less each time', 'You fill up again while you rest.', s.recover, (n, v) => { n.adult.sps.recover = v; }),
+    cock && s.recover && numberRow(['Refill takes', 'From empty to full.'], s.recover_min, 5, 600, (n, v) => { n.adult.sps.recover_min = v; }, 'min'),
+    cock && el('p', { class: 'hint foot-note' }, `${pregPage.volume(pregPage.real(nums().ml))} each time at 1.6 m, more when taller. It's a guess.`)));
+  if (cock) cards.push(effectCard(i, status?.integrations?.sps?.effect), flat(reactCard(i, status?.integrations?.sps ?? {})));
+  if (cock) cards.push(card(speciesRow(i, 'Changes how much you cum.')));
   cards.push(chatboxLink('Thrusts, time and more during a session.'));
   return cards;
 }
@@ -1450,7 +1458,7 @@ function effectCard(i, found) {
 /** A row to pick a parameter, with what was found by itself. */
 function foundRow(name, value, found, opts, set) {
   return el('div', { class: 'row' }, el('span', { class: 'dim' }, name),
-    pickButton(value, found ? `Automatic: ${found}` : 'Automatic: none found', { auto: 'Find it on the avatar', ...opts }, (v) => saveInteg((n) => set(n, v.slice(0, 128)))));
+    pickButton(value, found ? `Automatic: ${found}` : status?.avatar_id ? 'Automatic: none found' : 'Automatic', { auto: 'Find it on the avatar', ...opts }, (v) => saveInteg((n) => set(n, v.slice(0, 128)))));
 }
 
 /** What the cock does by itself: throb, and fill a condom. */
@@ -1497,7 +1505,7 @@ function robotCards(i, live) {
     el('p', { class: 'hint foot-note' }, 'Here, in VR and in the chatbox, not on your panels.'))];
 }
 
-const arousalText = (a) => (!a?.found ? 'Not on this avatar' : `${a.pct}% aroused${a.locked ? ', locked' : ''}`);
+const arousalText = (a) => (!a?.found ? unworn('Not on this avatar') : `${a.pct}% aroused${a.locked ? ', locked' : ''}`);
 
 /** The Z Arousal Framework, an add-on on the avatar. */
 function arousalCards(i) {
@@ -1505,10 +1513,10 @@ function arousalCards(i) {
   const main = card(toggle('Z Arousal', 'Works with the Z Arousal Framework on your avatar.', !!z.enabled, set('enabled')), z.enabled && liveRow('Now', 'live-arousal'),
     z.enabled && el('p', { class: 'hint foot-note' }, '"Throb" in SPS stats and Robot support follow it too.'));
   if (!z.enabled) return [main];
-  const needs = (on, what) => (on ? '' : ` Needs ${what}.`), cock = a.sps.enabled && a.sps.cock;
+  const needs = (on, what) => (on ? '' : ` Needs ${what}.`), cock = spsCock(i);
   return [main,
-    card(toggle('Count climaxes', `As you finishing, during a session.${needs(cock, '"I have a cock" in SPS stats')}`, z.count, set('count')),
-      toggle('Climax too', `When you finish and Nyamote notices or hears it.${needs(cock, '"I have a cock" in SPS stats')}`, z.finish, set('finish')),
+    card(toggle('Count climaxes', `As you finishing, during a session.${needs(cock, 'SPS stats and a cock on the Body page')}`, z.count, set('count')),
+      toggle('Climax too', `When you finish and Nyamote notices or hears it.${needs(cock, 'SPS stats and a cock on the Body page')}`, z.finish, set('finish')),
       toggle('Calm down', 'Back to zero, a few seconds after.', z.calm, set('calm'))),
     card(toggle('From SPS', `Every hole and plug, not only the ones with its sensors.${needs(a.sps.enabled || a.thrust.enabled, 'SPS stats')}`, z.depth, set('depth')),
       toggle('From toys', `While viewers use your toy, up to 90%.${needs(a.toys.enabled || a.lovense.enabled, 'a toy')}`, z.toys, set('toys')),
@@ -1534,7 +1542,7 @@ const speciesOptions = (unset) => [...(unset ? [['', 'Not picked']] : []), ...Ob
 /** The ones that usually lay eggs when pregnant. */
 const LAYS = ['insectoid', 'reptile', 'dragon', 'avian'];
 
-const NEW_BODY = { species: null, eggs: null, balls: true, balls_param: '', sliders: {}, build: 'neutral', hyper: false };
+const NEW_BODY = { species: null, eggs: null, balls: true, balls_param: '', sliders: {}, build: 'auto', hyper: false };
 
 /** What one avatar is, to edit. What its parts look like only shows for the one worn now. */
 function bodyRows(i, live, cock, id, name, worn) {
@@ -1546,8 +1554,8 @@ function bodyRows(i, live, cock, id, name, worn) {
     ...found.map(([k, from]) => el('div', { class: 'row' },
       el('span', {}, found.length > 1 ? SPECIES[k][0] : `Looks like ${SPECIES[k][0].toLowerCase()}`, el('span', { class: 'hint' }, `From "${from}"`)),
       el('button', { class: 'small', onclick: () => saveInteg((n) => edit((x) => { x.species = k; })(n)) }, 'Use it'))),
-    cock && b?.species && toggle('Eggs too', 'You leave 4 to 12 eggs each time, with the cum.', b.eggs ?? !!SPECIES[b.species][1], edit((x, v) => { x.eggs = v; })),
-    cock && toggle('Balls size', 'Changes how much. Follows your avatar\'s slider, up to three times as much.', b?.balls ?? true, edit((x, v) => { x.balls = v; })),
+    cock && b?.species && toggle('Eggs too', `You leave ${nums().eggs.join(' to ')} eggs each time, with the cum.`, b.eggs ?? !!SPECIES[b.species][1], edit((x, v) => { x.eggs = v; })),
+    cock && toggle('Balls size', `Changes how much. Follows your avatar's slider, up to ${nums().balls}x as much.`, b?.balls ?? true, edit((x, v) => { x.balls = v; })),
   ];
 }
 
@@ -1558,16 +1566,20 @@ async function addBody() {
   return a?.id;
 }
 
-/** What the avatar worn now is, and the way to the page where that is picked. */
+/** What the avatar worn now or last is, and the way to the page where that is picked. */
 function speciesRow(i, hint) {
-  const own = i.adult.bodies[status?.avatar_id]?.species;
+  const [name, own] = status?.integrations?.body?.who ?? ['', null];
   return el('div', { class: 'row' }, el('span', {}, 'Species', el('span', { class: 'hint' }, hint)),
-    el('span', { class: 'num' }, el('span', { class: 'dim' }, own ? SPECIES[own][0] : 'Not picked'), el('button', { class: 'small', onclick: () => showTab('body') }, 'Open Body')));
+    el('span', { class: 'num' }, el('span', { class: 'dim' }, own ? SPECIES[own][0] : 'Not picked', name && el('span', { class: 'hint ellipsis who', title: name }, name)), el('button', { class: 'small', onclick: () => showTab('body') }, 'Open Body')));
 }
 
 /** 12 ml, 8 eggs */
-function shotText(s) {
-  return s.shot ? `About ${pregPage.volume(pregPage.real(s.shot))}${status?.integrations?.body?.eggs ? ' and 4 to 12 eggs' : ''}` : '-';
+/** The numbers behind amounts and chances, for texts. The server may send others. */
+const NUMS = { ml: 125, eggs: [4, 12], chances: [2, 12, 30, 60], balls: 3, boost: 3, heat_rest: 2 };
+const nums = () => status?.integrations?.nums ?? NUMS;
+
+function shotText(s, eggs = status?.integrations?.body?.eggs) {
+  return s.shot ? `About ${pregPage.volume(pregPage.real(s.shot))}${eggs ? ` and ${nums().eggs.join(' to ')} eggs` : ''}` : '-';
 }
 
 /** 0.95 m tall, equine, balls 2x, 63% full */
@@ -1575,7 +1587,7 @@ function shotWhy(live) {
   const s = live.sps ?? {}, b = live.body ?? {}, [name] = SPECIES[b.species ?? 'humanoid'];
   if (!s.shot) return '';
   return [s.tall ? `${num.format(s.tall)} m tall` : 'height not known yet', name.toLowerCase(),
-    b.balls?.[1] > 0 && `balls ${num.format(1 + b.balls[1] / 50)}x`, live.vore?.boost > 0 && 'digested 3x', s.full < 100 && `${s.full}% full`].filter(Boolean).join(', ');
+    b.balls?.[1] > 0 && `balls ${num.format(1 + (nums().balls - 1) * b.balls[1] / 100)}x`, live.vore?.boost > 0 && `digested ${nums().boost}x`, s.full < 100 && `${s.full}% full`].filter(Boolean).join(', ');
 }
 
 /** 45 s, 12 min, 3 h 5 min */
@@ -1611,7 +1623,7 @@ function renderStatsLive() {
   const s = status?.integrations?.sps ?? {};
   const [thrusts, secs] = s.session ?? [0, 0];
   $('stats-live-title').textContent = s.active ? 'Active now' : s.session ? 'Session paused' : 'Between sessions';
-  $('stats-live-sub').textContent = s.zones ? `${plural(s.zones, 'zone', 'zones')} on this avatar` : 'No SPS on this avatar';
+  $('stats-live-sub').textContent = s.zones ? `${plural(s.zones, 'zone', 'zones')} on this avatar` : unworn('No SPS on this avatar');
   $('stats-thrusts').textContent = num.format(thrusts);
   $('stats-time').textContent = secs >= 3600 ? new Date(secs * 1000).toISOString().slice(11, 19) : `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
   $('stats-pace').textContent = String(s.pace ?? 0);
@@ -1632,7 +1644,7 @@ function drawStats(v) {
     el('span', { class: 'hint' }, `${s.thrusts === 1 ? 'thrust' : 'thrusts'} · ${span(s.ms)} · ${count(s.sessions, 'session', 'sessions')}${partners ? ` · ${count(s.partners, 'partner', 'partners')}` : ''}`));
   $('stats-sums').replaceChildren(box('Today', v.today), box('Last 7 days', v.week), box('All time', v.total));
 
-  const cock = integ?.adult.sps.cock;
+  const cock = spsCock(integ);
   $('stats-came').hidden = !cock && !v.total.came;
   $('stats-came-sums').replaceChildren(...[['Today', v.today], ['Last 7 days', v.week], ['All time', v.total]].map(([t, s]) =>
     el('div', {}, el('span', { class: 'hint' }, t), el('b', {}, s.came ? pregPage.volume(pregPage.real(s.ml)) : '0 ml'), el('span', { class: 'hint' }, `${count(s.came, 'time', 'times')}${s.eggs ? ` · ${count(s.eggs, 'egg', 'eggs')}` : ''}`))));
@@ -1685,7 +1697,7 @@ function pregBy(live) {
   const v = live.preg ?? {};
   if (v.companion) return 'Pregnancy OSC';
   if (v.running) return 'Nyamote';
-  return v.system ? 'The avatar' : 'Nobody';
+  return v.system ? 'The avatar' : v.kept ? 'Nyamote' : unworn('Nobody');
 }
 
 const preg = (cmd) => invoke('pregnancy', { cmd }).catch(showIntegError);
@@ -1763,10 +1775,10 @@ function pregnancyCards(i, live) {
     plan.sps && plan.came !== 'param' && el('p', { class: 'hint foot-note' }, plan.guess === 'hold' ? 'Counts once per session.' : 'Looks for thrusts, then deep and still, then out.'),
     plan.sps && plan.came !== 'param' && numberRow(['How deep', 'How far in they have to be.'], plan.depth, 5, 100, set('depth'), '%'),
     plan.sps && plan.came !== 'param' && plan.guess === 'hold' && numberRow(['How long', 'How long they have to stay that deep.'], plan.hold_s, 1, 600, set('hold_s'), 's'),
-    plan.sps && selectRow(['Chance', 'Of getting pregnant, each time.'], plan.chance, [['cycle', 'From my cycle (2–60%)'], ['hours', 'Hours I pick'], ['always', 'Always'], ['never', 'Never']], set('chance')),
+    plan.sps && selectRow(['Chance', 'Of getting pregnant, each time.'], plan.chance, [['cycle', `From my cycle (${Math.min(...nums().chances)}–${Math.max(...nums().chances)}%)`], ['hours', 'Hours I pick'], ['always', 'Always'], ['never', 'Never']], set('chance')),
     plan.sps && plan.chance === 'hours' && timeRow('Fertile from', plan.fertile_from, set('fertile_from', true)),
     plan.sps && plan.chance === 'hours' && timeRow('Until', plan.fertile_to, set('fertile_to', true)),
-    plan.sps && plan.chance === 'hours' && el('p', { class: 'hint foot-note' }, '60% in these hours, 2% outside them.'),
+    plan.sps && plan.chance === 'hours' && el('p', { class: 'hint foot-note' }, `${nums().chances[3]}% in these hours, ${nums().chances[0]}% outside them.`),
     plan.sps && selectRow(['Result after', 'When you find out if you are.'], String(plan.wait_min), [['0', '5% of the length'], ['10', '10 minutes'], ['60', '1 hour'], ['1440', '1 day']], set('wait_min', true)),
     (plan.sps || plan.sire) && peopleRow(plan, set),
     plan.sps && advanced('preg', v.holes?.length && !v.holes.some((h) => h.counts),
@@ -2249,7 +2261,7 @@ function speechCard(c, live) {
     toggle('My microphone', 'As well as what you hear in VRChat.', cfg.mic, (n, v) => { n.adult.pregnancy.speech.mic = v; }),
     toggle('While inside someone', 'Listens to everyone you can hear while you are in someone, and 15 seconds after.', cfg.plug, (n, v) => { n.adult.pregnancy.speech.plug = v; }),
     cfg.plug && cfg.mic && toggle('My voice counts', 'Say you\'re cumming while in someone and it counts. Only your microphone.', cfg.counts, (n, v) => { n.adult.pregnancy.speech.counts = v; }),
-    cfg.plug && cfg.mic && cfg.counts && !(integ.adult.sps.enabled && integ.adult.sps.cock) && !c.plan.sire && el('p', { class: 'hint warn foot-note' }, 'Nothing to count yet. Turn on "I have a cock" in SPS stats.'),
+    cfg.plug && cfg.mic && cfg.counts && !spsCock(integ) && !c.plan.sire && el('p', { class: 'hint warn foot-note' }, 'Nothing to count yet. Needs SPS stats and a cock on the Body page.'),
     phrases('These count', 'count', s.count),
     phrases('These mean they are close', 'close', s.close),
     s.unknown?.length > 0 && el('p', { class: 'hint warn foot-note' }, `This language pack doesn't know: ${s.unknown.join(', ')}`),
@@ -2274,9 +2286,10 @@ function renderLive() {
   const e = live.estim;
   set('live-coyote', e ? `Connected, A ${e.strength[0] ?? 0} · B ${e.strength[1] ?? 0}${e.battery != null ? `, battery ${e.battery}%` : ''}` : 'Looking for the box (turn it on)');
   for (const c of live.counters ?? []) {
-    set(`live-counter-${c.kind}`, c.source ? `${c.session} this session, from ${c.source}` : 'No sensor on this avatar');
+    set(`live-counter-${c.kind}`, c.source ? `${c.session} this session, from ${c.source}` : unworn('No sensor on this avatar'));
   }
-  set('live-pregnancy', live.pregnancy ? pregText(live.pregnancy) : 'No pregnancy system on this avatar');
+  const carried = live.pregnancy ?? live.preg?.kept;
+  set('live-pregnancy', carried ? pregText(carried) : unworn('No pregnancy system on this avatar'));
   set('live-preg-by', pregBy(live));
   set('live-speech', speechText(live.speech));
   const why = $('live-speech-why'), idle = live.speech?.state?.is === 'waiting' && anyPack(live.speech);
@@ -2305,7 +2318,7 @@ function renderLive() {
   set('live-height-others', HEIGHT_PAUSED[h.paused] ?? 'Listening while VRChat runs');
   set('live-height-last', heightLast(h));
   const sockets = live.preg?.sockets ?? 0;
-  set('live-preg-sockets', sockets ? plural(sockets, 'socket', 'sockets') : 'None on this avatar');
+  set('live-preg-sockets', sockets ? plural(sockets, 'socket', 'sockets') : unworn('None on this avatar'));
 }
 
 // --- bug reports ----------------------------------------------------------

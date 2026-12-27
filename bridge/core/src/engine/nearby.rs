@@ -309,7 +309,7 @@ impl Engine {
 mod tests {
     use std::collections::VecDeque;
 
-    use super::super::tests::{desc_with, ready};
+    use super::super::tests::{desc_with, male, ready};
     use super::super::{PregCmd, Vrc, VoreCmd};
     use super::*;
     use crate::integrations::IntegrationSettings;
@@ -348,7 +348,8 @@ mod tests {
         s.nearby = all_on();
         let v = &mut s.adult.vore;
         (v.enabled, v.oral.on, v.eaten.on, v.struggle, v.digest, v.hold_min, v.digest_min) = (true, true, true, false, true, 0, 1);
-        (s.adult.sps.enabled, s.adult.sps.cock) = (true, true);
+        s.adult.sps.enabled = true;
+        male(&mut s);
         s.adult.pregnancy.enabled = true;
         let p = &mut s.adult.pregnancy.plan;
         (p.run, p.sps, p.people, p.chance) = (true, true, true, Chance::Always);

@@ -6,7 +6,8 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::time::{Duration, Instant};
 
 use nyamote_protocol::bridge::{BridgeMsg, EstimLive, EstimStep, LinkKind, NoticeLevel, PlayAct, ServerMsg, ShockAction, StopReason, Toy, VoreKind};
-use nyamote_protocol::kink::{KinkAct, SwellPart, Way};
+use nyamote_protocol::kink::{KinkAct, SwellPart};
+use nyamote_protocol::tuning::Tuning;
 use nyamote_protocol::{Access, ParamInfo, ParamKind, Value};
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
@@ -254,10 +255,10 @@ impl Fuzz {
             0 => ServerMsg::Config { blocklist: vec![self.name()], safety_names: vec!["a".into(); self.r.gen_range(0..40)] },
             1..=3 => ServerMsg::Set { name: self.name(), value: self.value() },
             4 => ServerMsg::SetMany { changes: (0..4).map(|_| (self.name(), self.value())).collect() },
+            5 if self.r.gen() => ServerMsg::Tuning { tuning: self.tuning() },
             5 => ServerMsg::Suppress { names: vec![self.name()] },
             6 => ServerMsg::Height { meters: self.float() },
-            7 => ServerMsg::Move { vertical: self.float(), horizontal: self.float(), turn: self.float() },
-            8 | 9 => ServerMsg::Shock {
+            7..=9 => ServerMsg::Shock {
                 shocker: "sh1".into(),
                 action: *[ShockAction::Shock, ShockAction::Vibrate, ShockAction::Beep].choose(&mut self.r).unwrap(),
                 intensity: self.r.gen(),
@@ -310,6 +311,25 @@ impl Fuzz {
         }
     }
 
+    fn tuning(&mut self) -> Tuning {
+        Tuning {
+            ml: self.float().into(),
+            eggs: self.r.gen(),
+            balls: self.float().into(),
+            keeps: self.float().into(),
+            least: self.float().into(),
+            inside: self.r.gen(),
+            chances: self.r.gen(),
+            babies: self.r.gen(),
+            water: self.r.gen(),
+            boost: self.float().into(),
+            boost_times: self.r.gen(),
+            heat: self.float().into(),
+            heat_rest: self.r.gen(),
+            species: Default::default(),
+        }
+    }
+
     fn kink_act(&mut self) -> KinkAct {
         let id = self.r.gen_range(0..9);
         match self.r.gen_range(0..9) {
@@ -321,7 +341,6 @@ impl Fuzz {
             5 => KinkAct::Free { id },
             6 => KinkAct::Reward,
             7 => KinkAct::Punish,
-            8 | 9 => KinkAct::Tug { way: *[Way::Forward, Way::Back, Way::Left, Way::Right].choose(&mut self.r).unwrap() },
             _ => KinkAct::Left,
         }
     }
@@ -598,6 +617,7 @@ impl Fuzz {
         assert!(st.len() < 400_000, "the status is {} bytes", st.len());
         serde_json::to_string(&self.e.preg_book()).unwrap();
         serde_json::to_string(&self.e.vore_book()).unwrap();
+        serde_json::to_string(&self.e.bodies(1_790_000_000_000)).unwrap();
         serde_json::to_string(&self.e.sps_view(self.now)).unwrap();
     }
 }

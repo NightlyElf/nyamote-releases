@@ -19,7 +19,7 @@ use crate::depth::{Zone, ZoneKind};
 use crate::finish::{Came, Finish, IN};
 use crate::integrations::xsoverlay::Topic;
 use crate::integrations::ToySource;
-use crate::pregnancy::{vaginal, Book, Chance, Happened, Kin, Mood, Moves, Now, Past, Plan, Slot, BORN, INSIDE_ML, LABOR_FROM};
+use crate::pregnancy::{vaginal, Book, Chance, Happened, Kin, Mood, Moves, Now, Past, Plan, Slot, BORN, LABOR_FROM};
 use crate::speech::{phrases, Heard, Kind, Outcome, Pack, Quiet, SpeechEvent, SpeechLive, SpeechSettings};
 use crate::species::{Body, Species};
 use crate::vrclog::Instance;
@@ -266,16 +266,24 @@ impl Engine {
 
     /// The shared pregnancy (empty), a group's, or this avatar's own. With VRChat closed: as it was last.
     pub(super) fn slot_key(&self) -> String {
-        let id = self.avatar.as_ref().map_or(&self.preg.book.worn, |a| &a.id);
+        self.slot_key_of(self.avatar.as_ref().map_or(&self.preg.book.worn, |a| &a.id))
+    }
+
+    fn slot_key_of(&self, id: &str) -> String {
         match self.plan().groups.iter().find(|g| g.avatars.contains_key(id)) {
             Some(g) => format!("g:{}", g.id),
-            None if self.plan().per_avatar => id.clone(),
+            None if self.plan().per_avatar => id.to_owned(),
             None => String::new(),
         }
     }
 
     pub(super) fn slot(&self) -> Option<&Slot> {
         self.preg.book.slots.get(&self.slot_key())
+    }
+
+    /// The pregnancy that goes with any avatar of theirs, when the bridge runs it.
+    pub(super) fn slot_of(&self, id: &str) -> Option<&Slot> {
+        self.plan().run.then(|| self.preg.book.slots.get(&self.slot_key_of(id))).flatten()
     }
 
     /// How fertile the wearer's Nyamote cycle says they are. Without a cycle: medium.
@@ -333,6 +341,7 @@ impl Engine {
 
     /// The instance VRChat joined, from its log.
     pub fn on_instance(&mut self, i: Instance) -> Vec<Action> {
+        self.chat_loads(true);
         self.preg.instance = Some(i);
         self.preg.shown_here = false;
         let mut out = Vec::new();
@@ -1106,12 +1115,12 @@ impl Engine {
 
     fn preg_came_with(&mut self, out: &mut Vec<Action>, people: Vec<String>, ml: Option<f64>) {
         self.preg.asked = None;
-        let fertile = self.fertile_now();
+        let (fertile, [least, most]) = (self.fertile_now(), self.tune().inside);
         self.with_slot(out, |s, plan, _, now, rng| {
             let before = s.wait.as_ref().map_or(0, |w| w.times);
             let happened = s.try_now(plan, fertile, people, now, rng);
             if let Some(w) = s.wait.as_mut().filter(|w| w.times != before) {
-                w.ml += ml.unwrap_or_else(|| f64::from(rng.gen_range(INSIDE_ML)));
+                w.ml += ml.unwrap_or_else(|| f64::from(rng.gen_range(least..=most)));
             }
             happened.into_iter().collect()
         });
@@ -1698,7 +1707,7 @@ mod tests {
         let mut r = Rig::new(true, &[("OGB/Pen/Pop/PenOthers", Float), ("OGB/Orf/Hand/PenOthers", Float)]);
         let mut s = r.e.integrations().clone();
         s.speech.enabled = true;
-        (s.adult.sps.enabled, s.adult.sps.cock) = (true, true);
+        s.adult.sps.enabled = true;
         s.adult.pregnancy.speech = SpeechSettings { enabled: true, mic: true, plug: true, counts: true, ..Default::default() };
         (s.adult.pregnancy.plan.sire, s.adult.pregnancy.plan.sire_chance) = (true, 100);
         change(&mut s);
@@ -1792,7 +1801,7 @@ mod tests {
         assert_eq!((r.e.preg.speech.1, r.e.status.integrations.speech.quiet), (false, Quiet::OtherSocket));
 
         // Without anything to count in.
-        let mut r = in_someone(|s| (s.adult.sps.cock, s.adult.pregnancy.plan.sire) = (false, false));
+        let mut r = in_someone(|s| (s.adult.sps.enabled, s.adult.pregnancy.plan.sire) = (false, false));
         assert_eq!(heard(&mut r, true), Outcome::No);
     }
 

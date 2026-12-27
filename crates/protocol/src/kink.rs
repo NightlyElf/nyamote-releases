@@ -153,19 +153,6 @@ pub struct Uses {
 pub struct Collar {
     pub reward: bool,
     pub punish: bool,
-    /// The holder may walk the wearer.
-    #[serde(default, skip_serializing_if = "no")]
-    pub leash: bool,
-}
-
-/// Which way the leash is pulled, as the wearer looks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Way {
-    Forward,
-    Back,
-    Left,
-    Right,
 }
 
 /// One thing a viewer does.
@@ -182,8 +169,6 @@ pub enum KinkAct {
     /// Only for who holds the collar.
     Reward,
     Punish,
-    /// Walks the wearer for a moment. Sent again and again while the button is held.
-    Tug { way: Way },
     /// Only from the server: the holder left, so what they started on a toy ends.
     Left,
 }
@@ -205,7 +190,6 @@ impl KinkStatus {
             KinkAct::Free { id } => self.bonds.as_ref().is_some_and(|b| b.who.lets(collar) && b.list.iter().any(|b| b.id == id && b.until.is_some())),
             KinkAct::Reward => collar && self.collar.is_some_and(|c| c.reward),
             KinkAct::Punish => collar && self.collar.is_some_and(|c| c.punish),
-            KinkAct::Tug { .. } => collar && self.collar.is_some_and(|c| c.leash),
             KinkAct::Left => false,
         }
     }
@@ -257,7 +241,7 @@ mod tests {
         KinkStatus {
             swell: Some(Swell { who: KinkWho::Everyone, parts: vec![SwellNow { part: SwellPart::Belly, pct: 250 }] }),
             bonds: Some(Bonds { who: KinkWho::Collar, list: vec![Bond { id: 4, name: "Cuffs\u{7}".repeat(20), max_min: 9999, until: None, out: false, worn: false }], real: false }),
-            collar: Some(Collar { reward: true, punish: false, leash: false }),
+            collar: Some(Collar { reward: true, punish: false }),
             ..Default::default()
         }
     }
@@ -274,10 +258,6 @@ mod tests {
         t.bonds.as_mut().unwrap().list[0].out = true;
         assert!(!t.allows(KinkAct::Bond { id: 4, mins: 5 }, true), "they just got out");
         assert!(!s.allows(KinkAct::Reward, false) && s.allows(KinkAct::Reward, true) && !s.allows(KinkAct::Punish, true));
-        let tug = KinkAct::Tug { way: Way::Forward };
-        assert!(!s.allows(tug, true));
-        t.collar = Some(Collar { leash: true, ..Default::default() });
-        assert!(t.allows(tug, true) && !t.allows(tug, false), "only the holder");
         assert!(!s.allows(KinkAct::Left, true), "only the server says that");
         assert!(!KinkWho::Nobody.lets(true));
     }
@@ -293,8 +273,9 @@ mod tests {
         assert!(json.contains(r#""holder":true"#) && !json.contains("milk"), "{json}");
         assert_eq!(serde_json::from_str::<KinkView>(&json).unwrap(), v);
         assert_eq!(serde_json::to_string(&KinkAct::Inflate { part: SwellPart::Belly }).unwrap(), r#"{"do":"inflate","part":"belly"}"#);
-        assert_eq!(serde_json::to_string(&KinkAct::Tug { way: Way::Back }).unwrap(), r#"{"do":"tug","way":"back"}"#);
-        assert_eq!(serde_json::from_str::<Collar>(r#"{"reward":true,"punish":false}"#).unwrap(), Collar { reward: true, ..Default::default() }, "an older bridge");
+        // Walking the wearer from the panel was removed: an older bridge still offers it, and nobody can ask for it.
+        assert_eq!(serde_json::from_str::<Collar>(r#"{"reward":true,"punish":false,"leash":true}"#).unwrap(), Collar { reward: true, punish: false });
+        assert!(serde_json::from_str::<KinkAct>(r#"{"do":"tug","way":"back"}"#).is_err());
         assert_eq!(serde_json::from_str::<KinkStatus>("{}").unwrap(), KinkStatus::default());
     }
 }

@@ -240,7 +240,7 @@ mod tests {
     impl Rig {
         fn new(change: impl Fn(&mut CumEffect)) -> Self {
             let mut s = IntegrationSettings::default();
-            (s.adult.sps.enabled, s.adult.sps.cock, s.adult.sps.effect.on) = (true, true, true);
+            (s.adult.sps.enabled, s.adult.sps.effect.on) = (true, true);
             change(&mut s.adult.sps.effect);
             let mut e = ready();
             e.set_integrations(s);

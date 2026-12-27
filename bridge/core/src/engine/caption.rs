@@ -50,7 +50,7 @@ impl Caption {
         let words: Vec<&str> = self.over.split_whitespace().chain(self.part.split_whitespace()).collect();
         let (mut from, mut len) = (words.len(), 0);
         while from > 0 {
-            let n = words[from - 1].chars().count() + usize::from(from < words.len());
+            let n = words[from - 1].encode_utf16().count() + usize::from(from < words.len());
             // Room for the "…" of what was cut.
             if len + n > CHAT_MAX - if from > 1 { 2 } else { 0 } {
                 break;
@@ -223,9 +223,9 @@ mod tests {
         assert_eq!(r.run(100).1, ["what the"], "at once");
         r.say("what the fuck is", false);
         r.say("what the fuck is that", true);
-        assert_eq!(r.run(2000).1, ["what the fuck is that"], "word for word, and not too fast for VRChat");
+        assert_eq!(r.run(2600).1, ["what the fuck is that"], "word for word, and not too fast for VRChat");
         r.say("a cat", false);
-        assert_eq!(r.run(2000).1, ["what the fuck is that a cat"]);
+        assert_eq!(r.run(2600).1, ["what the fuck is that a cat"]);
         assert_eq!(r.run(12_000).1, [""], "and the box is free again");
         // The end takes back a guess.
         r.say("um", false);

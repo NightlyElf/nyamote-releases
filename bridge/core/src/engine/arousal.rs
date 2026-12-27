@@ -220,7 +220,7 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{desc_with, ready};
+    use super::super::tests::{desc_with, male, ready};
     use super::super::OscOut;
     use super::*;
     use crate::integrations::IntegrationSettings;
@@ -240,7 +240,8 @@ mod tests {
     impl Rig {
         fn new(change: impl Fn(&mut IntegrationSettings)) -> Self {
             let mut s = IntegrationSettings::default();
-            (s.adult.arousal.enabled, s.adult.sps.enabled, s.adult.sps.cock) = (true, true, true);
+            (s.adult.arousal.enabled, s.adult.sps.enabled) = (true, true);
+            male(&mut s);
             change(&mut s);
             let mut e = ready();
             e.set_integrations(s);

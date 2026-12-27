@@ -6,9 +6,7 @@ use nyamote_protocol::value::{ParamKind, Value};
 use serde::{Deserialize, Serialize};
 
 pub use nyamote_protocol::species::Species;
-
-/// Eggs left each time.
-pub const EGGS: std::ops::RangeInclusive<u32> = 4..=12;
+use nyamote_protocol::tuning::Tuning;
 
 /// What the wearer said about one avatar.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -43,14 +41,14 @@ impl Body {
         self.species.unwrap_or_default()
     }
 
-    pub fn lays(&self) -> bool {
-        self.eggs.unwrap_or(self.kind().eggs())
+    pub fn lays(&self, tune: &Tuning) -> bool {
+        self.eggs.unwrap_or(tune.kind(self.kind()).eggs)
     }
 }
 
-/// How much the slider for the balls does: at 0 nothing, all the way up three times as much.
-pub fn balls_factor(slider: Option<f32>) -> f64 {
-    1.0 + 2.0 * f64::from(slider.filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 1.0))
+/// How much the slider for the balls does: at 0 nothing, all the way up `most` times as much.
+pub fn balls_factor(slider: Option<f32>, most: f64) -> f64 {
+    1.0 + (most - 1.0) * f64::from(slider.filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 1.0))
 }
 
 const GENITAL: &[&str] = &["penis", "cock", "dick", "shaft", "phall", "genital", "peen", "schlong", "dong", "sheath"];
@@ -312,6 +310,6 @@ mod tests {
         assert_eq!(find(&["Balls"]).as_deref(), Some("Balls"));
         assert_eq!(find(&["Balls_Angle", "Ball", "Football", "BreastSize", "OGB/Pen/Balls/Size"]), None);
         assert_eq!(balls_slider([("BallSize", ParamKind::Bool)].into_iter()), None);
-        assert_eq!([None, Some(0.5), Some(9.0), Some(f32::NAN)].map(balls_factor), [1.0, 2.0, 3.0, 1.0]);
+        assert_eq!([None, Some(0.5), Some(9.0), Some(f32::NAN)].map(|v| balls_factor(v, 3.0)), [1.0, 2.0, 3.0, 1.0]);
     }
 }

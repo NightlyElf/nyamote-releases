@@ -32,7 +32,6 @@ const SAVE_EVERY: i64 = 120_000;
 /// Someone finishing inside swells them up by this much.
 const FILLED: f64 = 0.25;
 /// In heat finishes are this much bigger, and arousal climbs by itself up to here.
-const HEAT_MORE: f64 = 1.5;
 pub(super) const HEAT_AROUSED: f32 = 0.5;
 /// Deeper than this someone is in.
 const IN: f32 = 0.02;
@@ -274,7 +273,6 @@ fn gap(act: KinkAct) -> (&'static str, i64) {
         KinkAct::Treat => ("treat", 1_000),
         KinkAct::Bond { .. } | KinkAct::Free { .. } => ("bond", 500),
         KinkAct::Reward | KinkAct::Punish => ("deal", 10_000),
-        KinkAct::Tug { .. } => ("tug", 250),
         KinkAct::Left => ("left", 0),
     }
 }
@@ -404,7 +402,7 @@ impl Engine {
 
     /// How much bigger a finish is now, and how much longer the rest takes.
     pub(super) fn kink_more(&self) -> (f64, u16) {
-        if self.kink.heat && self.kink_cfg().heat.more { (HEAT_MORE, 2) } else { (1.0, 1) }
+        if self.kink.heat && self.kink_cfg().heat.more { (self.tune().heat, self.tune().heat_rest) } else { (1.0, 1) }
     }
 
     /// Up to where arousal climbs by itself now, in heat or with a racing heart.
@@ -581,24 +579,12 @@ impl Engine {
                 self.kink_deal(out, deal, true, inst);
                 format!("{name} {what} you")
             }
-            KinkAct::Tug { way } => {
-                let moves = self.leash_tug(way, now);
-                if moves.is_none() {
-                    return;
-                }
-                out.extend(moves.into_iter().flatten());
-                format!("{name} pulls your leash")
-            }
             KinkAct::Left => return,
         };
         self.kink.did.insert(what, now);
         self.kink.changed = true;
         self.kink.live.last = Some((text.clone(), now));
         self.kink_params(out);
-        // The leash tells it by itself.
-        if matches!(act, KinkAct::Tug { .. }) {
-            return;
-        }
         // One title per kind, so a pump that is held down doesn't hide a command.
         let (title, pause) = match act {
             KinkAct::Inflate { .. } => ("You swell up", 20),
@@ -808,11 +794,10 @@ impl Engine {
         self.kink.buzz = None;
     }
 
-    /// Everything a viewer started on a device ends, and the leash is let go.
+    /// Everything a viewer started on a device ends.
     fn kink_let_go(&mut self, out: &mut Vec<Action>) {
         self.kink_still(out);
         self.kink_estim_off(out);
-        out.extend(self.leash_let_go());
     }
 
     /// Viewers can't do anything now: what they started ends.
@@ -983,7 +968,6 @@ impl Engine {
         if self.kink.estim.is_some_and(|t| now >= t) {
             self.kink_estim_off(out);
         }
-        out.extend(self.leash_tick(now));
         self.kink_leak(&cfg, now);
         self.kink_wear(out, &cfg);
         if self.kink.learn.as_ref().is_some_and(|l| !(0..=LEARN).contains(&(l.0 - now)) || !cfg.is(|c| c.bonds.on)) {
@@ -1165,7 +1149,7 @@ impl Engine {
                 real: c.bonds.real && !self.locks_listed().is_empty(),
             }),
             uses: (c.uses.on && c.uses.show).then_some(Uses { marks: b.marks, total: b.used }),
-            collar: c.collar.on.then(|| Collar { reward: c.collar.reward.any(), punish: c.collar.punish.any(), leash: c.collar.leash && self.leash_ready() }),
+            collar: c.collar.on.then(|| Collar { reward: c.collar.reward.any(), punish: c.collar.punish.any() }),
         })
     }
 
@@ -1254,7 +1238,7 @@ mod tests {
     use crate::integrations::coyote::EstimCmd;
     use crate::integrations::locks::{LockFound, LockService};
     use nyamote_protocol::bridge::{EstimLive, ServerMsg, ShockAction, StopReason, Toy};
-    use nyamote_protocol::kink::{KinkWho, Way};
+    use nyamote_protocol::kink::KinkWho;
 
     const T0: i64 = 1_790_000_000_000;
     const TOY: &str = "bp:0";
@@ -1336,15 +1320,6 @@ mod tests {
             let mut s = self.e.integrations().clone();
             f(&mut s);
             self.e.set_integrations(s);
-        }
-
-        fn ms(&mut self, ms: i64) -> Vec<Action> {
-            (0..ms / 50)
-                .flat_map(|_| {
-                    self.now += 50;
-                    self.e.sps_tick(self.now).0
-                })
-                .collect()
         }
 
         fn lock(&mut self) {
@@ -1613,52 +1588,6 @@ mod tests {
         r.e.on_server(ServerMsg::Cycle { start: r.now / 1000 - 12 * day, length: 28 * day, fertile: false }, Instant::now());
         r.run(1);
         assert_eq!(r.e.kink_more().0, 1.5);
-    }
-
-    fn moves(out: &[Action]) -> Vec<f32> {
-        out.iter().filter_map(|a| if let Action::Osc(OscOut::Input { axis: "Vertical", value }) = a { Some(*value) } else { None }).collect()
-    }
-
-    fn tug(way: Way) -> KinkAct {
-        KinkAct::Tug { way }
-    }
-
-    #[test]
-    fn the_holder_pulls_the_leash_only_while_they_hold_the_button() {
-        let mut r = Rig::new(|k| (k.collar.on, k.collar.leash) = (true, true));
-        assert!(r.act(tug(Way::Forward), true).is_empty(), "the leash is off");
-        r.settings(|s| (s.leash.enabled, s.leash.strength) = (true, 60));
-        assert!(r.act(tug(Way::Forward), false).is_empty(), "only the holder");
-        assert_eq!(moves(&r.act(tug(Way::Forward), true)), [0.6]);
-        let mut out = Vec::new();
-        for _ in 0..3 {
-            out.extend(r.ms(600));
-            out.extend(r.act(tug(Way::Forward), true));
-        }
-        assert!(moves(&out).is_empty(), "keeps walking");
-        assert_eq!(moves(&r.run(1)), [0.0], "and stops by itself");
-        // A hand on it in game comes first.
-        r.act(tug(Way::Back), true);
-        r.e.on_param("Leash_IsGrabbed", Value::Bool(true));
-        r.e.on_param("Leash_Z+", Value::Float(1.0));
-        assert!(moves(&r.e.on_param("Leash_Stretch", Value::Float(1.0))).last() > Some(&0.0));
-        r.e.on_param("Leash_IsGrabbed", Value::Bool(false));
-        for stop in [(|r| r.act(KinkAct::Left, false)) as fn(&mut Rig) -> Vec<Action>, |r| r.e.set_safe_mode(true), |r| r.e.set_sharing(false, StopReason::Wearer)] {
-            r.e.set_safe_mode(false);
-            r.run(2);
-            assert_eq!(moves(&r.act(tug(Way::Back), true)), [-0.6]);
-            assert_eq!(moves(&stop(&mut r)), [0.0]);
-        }
-        assert!(moves(&r.act(tug(Way::Back), true)).is_empty(), "not sharing");
-        r.e.set_sharing(true, StopReason::Wearer);
-        for name in ["Nyamote/PanelLock", "Nyamote/Safety/2"] {
-            r.run(2);
-            assert_eq!(moves(&r.act(tug(Way::Back), true)), [-0.6]);
-            assert_eq!(moves(&r.e.on_param(name, Value::Bool(true))), [0.0], "{name}");
-            r.run(2);
-            assert!(moves(&r.act(tug(Way::Back), true)).is_empty(), "{name}");
-            r.e.on_param(name, Value::Bool(false));
-        }
     }
 
     #[test]

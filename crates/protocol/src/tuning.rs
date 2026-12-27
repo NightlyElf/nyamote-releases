@@ -1,0 +1,139 @@
+//! The numbers behind amounts and pregnancies. They are built in, and the server may send others, so they can be
+//! balanced for everyone without a new bridge.
+//!
+//! Nothing in here may drive a device: no strength, level or time of a toy, shocker, vest or lock.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::species::Species;
+
+/// One species, next to a humanoid of the same height.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Kind {
+    /// How many times as much they come.
+    pub much: f64,
+    /// They leave eggs too, unless the wearer says otherwise.
+    pub eggs: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tuning {
+    /// How much a humanoid with an eye height of 1.6 m comes each time, in ml.
+    pub ml: f64,
+    /// Species that are not in here keep their built-in numbers.
+    pub species: BTreeMap<Species, Kind>,
+    /// Eggs left each time: the fewest and the most.
+    pub eggs: [u32; 2],
+    /// How many times as much with the slider for the balls all the way up.
+    pub balls: f64,
+    /// The share that is left after a finish, and the least it goes down to.
+    pub keeps: f64,
+    pub least: f64,
+    /// What someone of unknown size leaves inside, in ml.
+    pub inside: [u32; 2],
+    /// The chance of getting pregnant in percent, for each fertile level.
+    pub chances: [u8; 4],
+    /// How many of 100 pregnancies have two, three and four babies.
+    pub babies: [u8; 3],
+    /// How many of 100 births begin with the water breaking.
+    pub water: u8,
+    /// How many times as much after digesting someone with cock vore, and for how many finishes.
+    pub boost: f64,
+    pub boost_times: u32,
+    /// In heat: how many times as much, and how many times as fast they recover.
+    pub heat: f64,
+    pub heat_rest: u16,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Self {
+            ml: 125.0,
+            species: Species::ALL.into_iter().map(|s| (s, Kind { much: s.factor(), eggs: s.eggs() })).collect(),
+            eggs: [4, 12],
+            balls: 3.0,
+            keeps: 0.6,
+            least: 0.1,
+            inside: [36, 128],
+            chances: [2, 12, 30, 60],
+            babies: [12, 3, 1],
+            water: 15,
+            boost: 3.0,
+            boost_times: 3,
+            heat: 1.5,
+            heat_rest: 2,
+        }
+    }
+}
+
+fn near(v: f64, from: f64, to: f64, usual: f64) -> f64 {
+    // To a hundredth, so what comes back is what was sent.
+    if v.is_finite() { (v.clamp(from, to) * 100.0).round() / 100.0 } else { usual }
+}
+
+fn span([a, b]: [u32; 2], from: u32, to: u32) -> [u32; 2] {
+    let (a, b) = (a.clamp(from, to), b.clamp(from, to));
+    [a.min(b), a.max(b)]
+}
+
+impl Tuning {
+    pub fn kind(&self, s: Species) -> Kind {
+        self.species.get(&s).copied().unwrap_or(Kind { much: s.factor(), eggs: s.eggs() })
+    }
+
+    /// Cut to what makes sense, whoever sent it. Complete: every species is in it.
+    pub fn tidy(self) -> Self {
+        let d = Self::default();
+        let mut left = 100;
+        Self {
+            ml: near(self.ml, 1.0, 10_000.0, d.ml),
+            species: Species::ALL
+                .into_iter()
+                .map(|s| {
+                    let k = self.kind(s);
+                    (s, Kind { much: near(k.much, 0.1, 100.0, s.factor()), eggs: k.eggs })
+                })
+                .collect(),
+            eggs: span(self.eggs, 1, 1000),
+            balls: near(self.balls, 1.0, 50.0, d.balls),
+            keeps: near(self.keeps, 0.0, 1.0, d.keeps),
+            least: near(self.least, 0.01, 1.0, d.least),
+            inside: span(self.inside, 1, 100_000),
+            chances: self.chances.map(|c| c.min(100)),
+            babies: self.babies.map(|b| {
+                let b = b.min(left);
+                left -= b;
+                b
+            }),
+            water: self.water.min(100),
+            boost: near(self.boost, 1.0, 50.0, d.boost),
+            boost_times: self.boost_times.clamp(1, 50),
+            heat: near(self.heat, 1.0, 50.0, d.heat),
+            heat_rest: self.heat_rest.clamp(1, 20),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_built_in_numbers_are_tidy() {
+        let d = Tuning::default();
+        assert_eq!(d.clone().tidy(), d);
+        assert_eq!(serde_json::from_str::<Tuning>(&serde_json::to_string(&d).unwrap()).unwrap(), d);
+    }
+
+    #[test]
+    fn whatever_comes_is_cut_and_completed() {
+        assert_eq!(serde_json::from_str::<Tuning>("{}").unwrap().tidy(), Tuning::default());
+        let t: Tuning = serde_json::from_str(r#"{"species":{"dragon":{"much":1e9,"eggs":true}},"eggs":[50,2],"chances":[200,0,1,2],"babies":[90,90,90],"heat_rest":0}"#).unwrap();
+        let t = Tuning { ml: f64::NAN, boost: -4.0, ..t }.tidy();
+        assert_eq!((t.kind(Species::Dragon), t.kind(Species::Equine).much, t.species.len()), (Kind { much: 100.0, eggs: true }, 4.0, Species::ALL.len()));
+        assert_eq!((t.eggs, t.chances, t.babies, t.heat_rest, t.ml, t.boost), ([2, 50], [100, 0, 1, 2], [90, 10, 0], 1, 125.0, 1.0));
+    }
+}

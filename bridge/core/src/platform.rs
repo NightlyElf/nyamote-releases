@@ -112,8 +112,15 @@ pub fn save_png(dir: &std::path::Path, name: &str, base64: &str) -> std::io::Res
     Err(ErrorKind::AlreadyExists.into())
 }
 
-/// Open a web address in the default browser. Callers pass only fixed or checked addresses.
+fn is_web(url: &str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://")
+}
+
+/// Open a web address in the default browser. Anything else is refused: the system would start a file.
 pub fn open_url(url: &str) -> std::io::Result<()> {
+    if !is_web(url) {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a web address"));
+    }
     #[cfg(windows)]
     let program = "explorer";
     #[cfg(not(windows))]
@@ -124,6 +131,14 @@ pub fn open_url(url: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_web_addresses_are_opened() {
+        assert!(is_web("https://nyamote.example/admin") && is_web("http://127.0.0.1:2290/p/x"));
+        for bad in ["", "C:\\Windows\\System32\\calc.exe", "\\\\pc\\share\\x.exe", "file:///C:/x.exe", "ms-settings:", " https://a"] {
+            assert!(!is_web(bad) && open_url(bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn reads_library_folders() {

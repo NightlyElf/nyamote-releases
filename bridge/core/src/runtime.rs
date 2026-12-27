@@ -66,6 +66,8 @@ pub struct Options {
     /// Where vore keeps who is inside, and its history.
     pub vore_file: Option<PathBuf>,
     pub kink_file: Option<PathBuf>,
+    /// Where what each avatar looked like is kept; `None` keeps it in memory only.
+    pub bodies_file: Option<PathBuf>,
     /// Where the speech test keeps its language packs; `None` turns it off.
     pub speech_dir: Option<PathBuf>,
     /// The wearer's integrations (all off by default).
@@ -92,6 +94,7 @@ impl Default for Options {
             sps_file: None,
             vore_file: None,
             kink_file: None,
+            bodies_file: None,
             speech_dir: None,
             integrations: IntegrationSettings::default(),
         }
@@ -113,6 +116,8 @@ pub enum Command {
     Connect { server_url: Option<String>, token: Option<String> },
     /// Read the avatar again.
     Refetch,
+    /// Go by these numbers instead of the server's, until `None` or the end of the program.
+    TryTuning(Option<Box<nyamote_protocol::tuning::Tuning>>),
     DismissNotices,
     /// The account's noisy parameter names, as the server listed them.
     AccountBlocked(Vec<String>),
@@ -128,6 +133,10 @@ pub enum Command {
     VestTest,
     /// Everything the Stats page shows.
     SpsView(oneshot::Sender<crate::spstats::View>),
+    /// The avatars worn before, for the Body page.
+    Bodies(oneshot::Sender<Vec<crate::engine::SeenBody>>),
+    /// Forget what one of them looked like.
+    ForgetBody(String),
     /// Throw the SPS stats away.
     ResetSps,
     /// The wearer eats someone, lets them out, or answers a viewer.
@@ -212,6 +221,13 @@ impl Handle {
         rx.await.ok()
     }
 
+    /// The avatars worn before, for the Body page. They never leave this PC.
+    pub async fn bodies(&self) -> Option<Vec<crate::engine::SeenBody>> {
+        let (tx, rx) = oneshot::channel();
+        self.send(Command::Bodies(tx));
+        rx.await.ok()
+    }
+
     /// The history and totals for the Vore page. They never leave this PC.
     pub async fn vore_book(&self) -> Option<crate::engine::VoreBook> {
         let (tx, rx) = oneshot::channel();
@@ -287,6 +303,9 @@ pub async fn start(opts: Options) -> Result<Handle> {
     if let Some(f) = &opts.kink_file {
         engine.set_kink_book(crate::kink::Book::load(f));
     }
+    if let Some(f) = &opts.bodies_file {
+        engine.set_seen(crate::seen::Book::load(f));
+    }
     let (status_tx, status_rx) = watch::channel(engine.status());
     let (events_tx, _) = broadcast::channel(32);
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
@@ -321,6 +340,7 @@ pub async fn start(opts: Options) -> Result<Handle> {
         sps_file: opts.sps_file.clone(),
         vore_file: opts.vore_file.clone(),
         kink_file: opts.kink_file.clone(),
+        bodies_file: opts.bodies_file.clone(),
         unpublished: false,
     };
     rt.set_integrations(opts.integrations);
@@ -386,6 +406,7 @@ struct Runtime {
     sps_file: Option<PathBuf>,
     vore_file: Option<PathBuf>,
     kink_file: Option<PathBuf>,
+    bodies_file: Option<PathBuf>,
     /// Values came in that the window doesn't have yet.
     unpublished: bool,
 }
@@ -589,6 +610,13 @@ impl Runtime {
                         }
                     }
                 }
+                Action::SaveBodies(book) => {
+                    if let Some(f) = &self.bodies_file {
+                        if let Err(e) = book.save(f) {
+                            tracing::warn!("saving the bodies file: {e:#}");
+                        }
+                    }
+                }
                 Action::SavePregnancy(book) => {
                     if let Some(f) = &self.pregnancy_file {
                         if let Err(e) = book.save(f) {
@@ -617,6 +645,10 @@ impl Runtime {
                 self.start_fetch(id);
                 Vec::new()
             }
+            Command::TryTuning(t) => {
+                self.engine.try_tuning(t.map(|t| *t));
+                Vec::new()
+            }
             Command::DismissNotices => {
                 self.engine.dismiss_notices();
                 Vec::new()
@@ -638,6 +670,11 @@ impl Runtime {
                 let _ = tx.send(self.engine.sps_view(unix_ms() as i64));
                 Vec::new()
             }
+            Command::Bodies(tx) => {
+                let _ = tx.send(self.engine.bodies(unix_ms() as i64));
+                Vec::new()
+            }
+            Command::ForgetBody(id) => self.engine.forget_body(&id),
             Command::PregCheck(tx) => {
                 let _ = tx.send(self.engine.preg_check());
                 Vec::new()
@@ -875,6 +912,8 @@ impl Runtime {
     async fn shutdown(&mut self) {
         let mut actions = self.engine.set_sharing(false, StopReason::AppClosing);
         actions.extend(self.engine.stop_toys());
+        // Before everything on the avatar goes back.
+        actions.extend(self.engine.bodies_end(unix_ms() as i64));
         actions.extend(self.engine.preg_close());
         actions.extend(self.engine.sps_end());
         actions.extend(self.engine.kink_end());

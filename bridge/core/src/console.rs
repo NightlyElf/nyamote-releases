@@ -292,7 +292,6 @@ fn kink_act(act: &KinkAct) -> String {
         KinkAct::Free { id } => format!("frees bond {id}"),
         KinkAct::Reward => "rewards".into(),
         KinkAct::Punish => "punishes".into(),
-        KinkAct::Tug { way } => format!("pulls the leash {way:?}").to_lowercase(),
         KinkAct::Left => "left".into(),
     }
 }
@@ -377,6 +376,7 @@ pub fn describe_in(msg: &ServerMsg) -> Option<Entry> {
             entry(Connection, "Welcome", format!("signed in as {user} on {device}{newest}")).private()
         }
         ServerMsg::Features { experiment } => entry(Connection, "Features", format!("experiments {}", on_off(*experiment))),
+        ServerMsg::Tuning { .. } => entry(Connection, "Numbers", "amounts and chances"),
         ServerMsg::Config { blocklist, safety_names } => {
             let safety = if safety_names.is_empty() { "the usual safety triggers".into() } else { many(safety_names.len(), "safety trigger", "safety triggers") };
             entry(Connection, "Settings", format!("{} of yours, {safety}", many(blocklist.len(), "blocked pattern", "blocked patterns")))
@@ -384,10 +384,6 @@ pub fn describe_in(msg: &ServerMsg) -> Option<Entry> {
         ServerMsg::Suppress { names } => entry(Values, format!("Stop sending {}", many(names.len(), "parameter", "parameters")), format!("too many changes: {}", list(names.iter().map(String::as_str)))),
         ServerMsg::ChangeAvatar { id } => entry(Avatar, "Change avatar", id.as_str()),
         ServerMsg::Height { meters } => entry(Avatar, format!("Height {meters:.2} m"), ""),
-        ServerMsg::Move { vertical, horizontal, turn } => {
-            let still = *vertical == 0.0 && *horizontal == 0.0 && *turn == 0.0;
-            entry(Avatar, if still { "Move: stop" } else { "Move" }, if still { String::new() } else { format!("forward {vertical:.2}, side {horizontal:.2}, turn {turn:.2}") })
-        }
         ServerMsg::Ask { viewer, name, panel } => entry(Viewers, format!("{name} asks to come in"), format!("panel {panel}, viewer {viewer}")).private(),
         ServerMsg::AskDone { viewer } => entry(Viewers, "Request is over", format!("viewer {viewer}")),
         ServerMsg::Viewers { list: v } => {

@@ -431,13 +431,11 @@ pub struct CollarCfg {
     pub on: bool,
     pub reward: Deal,
     pub punish: Deal,
-    /// The holder walks the wearer, at the leash's own top speed.
-    pub leash: bool,
 }
 
 impl Default for CollarCfg {
     fn default() -> Self {
-        Self { on: false, reward: Deal { buzz: 40, buzz_s: 5, ..Deal::default() }, punish: Deal::default(), leash: false }
+        Self { on: false, reward: Deal { buzz: 40, buzz_s: 5, ..Deal::default() }, punish: Deal::default() }
     }
 }
 
@@ -722,9 +720,11 @@ mod tests {
     fn everything_starts_off() {
         let s = KinkSettings::default();
         assert!(!s.shown() && ![s.swell.on, s.milk.on, s.heat.on, s.words.on, s.pet.on, s.bonds.on, s.uses.on, s.collar.on].contains(&true));
-        assert!(![s.feel.on, s.pulse.on, s.milk.leak, s.heat.leak, s.bonds.real, s.collar.leash].contains(&true) && s.collar.reward.estim + s.collar.punish.estim == 0);
+        assert!(![s.feel.on, s.pulse.on, s.milk.leak, s.heat.leak, s.bonds.real].contains(&true) && s.collar.reward.estim + s.collar.punish.estim == 0);
         assert_eq!(s.bonds.who, KinkWho::Collar, "being locked in something is for one person, until the wearer says so");
         assert_eq!(serde_json::from_str::<KinkSettings>("{}").unwrap(), s);
+        let old: KinkSettings = serde_json::from_str(r#"{"enabled":true,"collar":{"on":true,"leash":true}}"#).unwrap();
+        assert!(old.enabled && old.collar.on, "settings from when the holder could pull the leash still load");
         let on = KinkSettings { uses: UseCfg { on: true, ..Default::default() }, ..Default::default() };
         assert!(!on.shown(), "not without the integration");
     }

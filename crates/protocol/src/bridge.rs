@@ -650,6 +650,8 @@ pub enum ServerMsg {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         safety_names: Vec<String>,
     },
+    /// The numbers behind amounts and pregnancies, for everyone. Older bridges ignore it.
+    Tuning { tuning: crate::tuning::Tuning },
     /// Set one avatar parameter.
     Set { name: String, value: Value },
     /// Set several at once (a look or a random roll).
@@ -660,8 +662,6 @@ pub enum ServerMsg {
     ChangeAvatar { id: String },
     /// Height in metres, already clamped to the wearer's range.
     Height { meters: f32 },
-    /// Movement pad, each -1..1. All zero means stop.
-    Move { vertical: f32, horizontal: f32, turn: f32 },
     /// Someone asks to be let in.
     Ask { viewer: ViewerId, name: String, panel: String },
     /// Who is on the wearer's panels now.

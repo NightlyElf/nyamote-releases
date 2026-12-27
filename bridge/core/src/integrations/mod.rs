@@ -389,8 +389,6 @@ pub struct SpsSettings {
     pub partner_s: u16,
     /// Zones that move together count as one partner (only for groups that may try new features).
     pub rhythm: bool,
-    /// The wearer has a cock: count when they finish with the avatar's plug, and how much.
-    pub cock: bool,
     /// Each finish is less than the one before, until they rested.
     pub recover: bool,
     /// Minutes from empty to full, 5–600.
@@ -403,7 +401,7 @@ pub struct SpsSettings {
 
 impl Default for SpsSettings {
     fn default() -> Self {
-        Self { enabled: false, idle_min: 5, show: SpsShow::default(), chatbox: false, chat_text: "♡ {thrusts} thrusts in {time}".into(), partners: false, partner_s: 30, rhythm: false, cock: false, recover: true, recover_min: 30, effect: Default::default(), reacts: Default::default() }
+        Self { enabled: false, idle_min: 5, show: SpsShow::default(), chatbox: false, chat_text: "♡ {thrusts} thrusts in {time}".into(), partners: false, partner_s: 30, rhythm: false, recover: true, recover_min: 30, effect: Default::default(), reacts: Default::default() }
     }
 }
 

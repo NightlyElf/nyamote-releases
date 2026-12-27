@@ -54,16 +54,12 @@ pub struct Sum {
     pub eggs: u64,
 }
 
-/// How much a humanoid comes each time, in ml: a fantasy amount, 125 ml at an eye height of 1.6 m. It grows
-/// like a body does: twice as tall is eight times as much.
-pub fn amount(meters: Option<f32>) -> f64 {
+/// How much a humanoid comes each time, in ml, when it is `usual` at an eye height of 1.6 m: a fantasy amount. It
+/// grows like a body does: twice as tall is eight times as much.
+pub fn amount(meters: Option<f32>, usual: f64) -> f64 {
     let m = meters.filter(|m| m.is_finite() && *m > 0.0).unwrap_or(1.6);
-    125.0 * (f64::from(m) / 1.6).powi(3)
+    usual * (f64::from(m) / 1.6).powi(3)
 }
-
-/// How much of an amount is left after a finish, and the least it goes down to.
-const KEEPS: f64 = 0.6;
-const LEAST: f64 = 0.1;
 
 /// How much the wearer has left: each finish takes some, and it comes back with time.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -82,8 +78,8 @@ impl Default for Reserve {
 }
 
 impl Reserve {
-    /// The share of a full amount now, 0.1 to 1. From nothing to full takes `mins`.
-    pub fn now(&self, now: i64, mins: u16) -> f64 {
+    /// The share of a full amount now, `least` to 1. From nothing to full takes `mins`.
+    pub fn now(&self, now: i64, mins: u16, least: f64) -> f64 {
         let ms = now - self.at;
         // The clock was set back: don't keep them empty for that long.
         if ms < 0 || !self.left.is_finite() {
@@ -91,11 +87,12 @@ impl Reserve {
         }
         let share = self.left + ms as f64 / (f64::from(mins.max(1)) * 60_000.0);
         // Whole percents, so the window isn't redrawn for less.
-        ((share * 100.0).floor() / 100.0).clamp(LEAST, 1.0)
+        ((share * 100.0).floor() / 100.0).clamp(least, 1.0)
     }
 
-    pub fn finish(&mut self, now: i64, mins: u16) {
-        *self = Self { left: (self.now(now, mins) * KEEPS).max(LEAST), at: now };
+    /// `keeps` of it is left after this one.
+    pub fn finish(&mut self, now: i64, mins: u16, keeps: f64, least: f64) {
+        *self = Self { left: (self.now(now, mins, least) * keeps).max(least), at: now };
     }
 }
 

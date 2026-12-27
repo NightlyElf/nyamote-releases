@@ -14,6 +14,7 @@ use crate::family::{Kid, Person};
 use crate::finish::{Came, Guess};
 use crate::plays::{Join, Plays, Right};
 use crate::species::Species;
+use nyamote_protocol::tuning::Tuning;
 
 pub const WEEKS: f64 = 40.0;
 const MIN: i64 = 60_000;
@@ -112,6 +113,32 @@ pub struct Plan {
     pub feel_ogb: u8,
     /// What viewers may do on the panels.
     pub join: Join,
+    /// Not the wearer's: the numbers for everyone, put in by the engine.
+    #[serde(skip)]
+    pub nums: Nums,
+}
+
+/// What of [`Tuning`] a pregnancy goes by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Nums {
+    /// The chance in percent for each fertile level.
+    pub chances: [u8; 4],
+    /// How many of 100 have two, three and four babies.
+    pub babies: [u8; 3],
+    /// How many of 100 births begin with the water breaking.
+    pub water: u8,
+}
+
+impl From<&Tuning> for Nums {
+    fn from(t: &Tuning) -> Self {
+        Self { chances: t.chances, babies: t.babies, water: t.water }
+    }
+}
+
+impl Default for Nums {
+    fn default() -> Self {
+        Self::from(&Tuning::default())
+    }
 }
 
 /// Avatars with one pregnancy between them.
@@ -186,6 +213,7 @@ impl Default for Plan {
             feel_vr: 0,
             feel_ogb: 0,
             join: Join::default(),
+            nums: Nums::default(),
         }
     }
 }
@@ -217,10 +245,10 @@ impl Plan {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Chance {
-    /// The wearer's Nyamote cycle: 2, 12, 30 or 60 percent by how fertile they are.
+    /// The wearer's Nyamote cycle: one of [`Nums::chances`] by how fertile they are.
     #[default]
     Cycle,
-    /// 60 percent in the hours the wearer picked, else 2.
+    /// The highest in the hours the wearer picked, else the lowest.
     Hours,
     Always,
     Never,
@@ -236,9 +264,6 @@ pub enum LaborStart {
     /// Only when the wearer says so.
     Manual,
 }
-
-/// The chance in percent for each fertile level.
-pub const CHANCES: [u8; 4] = [2, 12, 30, 60];
 
 /// What the parents are, and so the babies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -401,7 +426,7 @@ pub struct Wait {
     /// How often someone finished inside so far.
     #[serde(default = "once")]
     pub times: u8,
-    /// How much that was in all, in ml. See [`INSIDE_ML`].
+    /// How much that was in all, in ml.
     #[serde(default)]
     pub ml: f64,
     /// Who else was there at each try.
@@ -457,9 +482,6 @@ impl Other {
         ((self.born.unwrap_or(now) - self.at) as f64 / self.length.max(1) as f64 * WEEKS).max(0.0)
     }
 }
-
-/// How much someone leaves inside each time, in ml. Nobody knows how big they are.
-pub const INSIDE_ML: std::ops::RangeInclusive<u32> = 36..=128;
 
 fn once() -> u8 {
     1
@@ -579,7 +601,7 @@ impl Book {
         if let Some(o) = self.others.iter_mut().rev().find(same) {
             o.times = o.times.saturating_add(1);
             if hit && o.babies == 0 {
-                o.babies = Slot::roll_babies(&Plan::default(), rng);
+                o.babies = Slot::roll_babies(&Plan { nums: plan.nums.clone(), ..Plan::default() }, rng);
                 // Once the wearer said who it is or isn't, nothing is guessed over it.
                 if !o.asked {
                     o.people = people;
@@ -596,7 +618,7 @@ impl Book {
                 None => return,
             }
         }
-        let babies = if hit { Slot::roll_babies(&Plan::default(), rng) } else { 0 };
+        let babies = if hit { Slot::roll_babies(&Plan { nums: plan.nums.clone(), ..Plan::default() }, rng) } else { 0 };
         let mut at = now;
         while self.others.iter().any(|o| o.at == at) {
             at += 1;
@@ -803,12 +825,9 @@ impl Slot {
     fn roll_babies(plan: &Plan, rng: &mut impl Rng) -> u8 {
         let usual = plan.litter.clamp(1, 8);
         if usual == 1 {
-            return match rng.gen_range(0..100) {
-                0..=83 => 1,
-                84..=95 => 2,
-                96..=98 => 3,
-                _ => 4,
-            };
+            let [two, three, four] = plan.nums.babies;
+            let n = rng.gen_range(0..100);
+            return 1 + u8::from(n < two.saturating_add(three).saturating_add(four)) + u8::from(n < three.saturating_add(four)) + u8::from(n < four);
         }
         (i16::from(usual) + rng.gen_range(-1i16..=1)).clamp(1, 8) as u8
     }
@@ -871,7 +890,7 @@ impl Slot {
         let chance = match plan.chance {
             Chance::Always => 100,
             Chance::Never => return None,
-            Chance::Cycle | Chance::Hours => CHANCES[usize::from(fertile.min(3))],
+            Chance::Cycle | Chance::Hours => plan.nums.chances[usize::from(fertile.min(3))],
         };
         let hit = rng.gen_range(0..100) < chance;
         people.truncate(MAX_PEOPLE);
@@ -951,7 +970,7 @@ impl Slot {
         if p.labor.is_some() {
             return None;
         }
-        let water_first = !p.eggs && rng.gen_range(0..100) < 15;
+        let water_first = !p.eggs && rng.gen_range(0..100) < plan.nums.water;
         p.labor = Some(Labor { done: 0, length: plan.labor_ms(), water_first });
         let week = p.week(now);
         p.diary.write(NoteKind::Event, if water_first { "The water broke." } else { "Labor started." }, week, now);
@@ -1169,7 +1188,7 @@ mod tests {
                 .count() as f64
                 / 40.0
         };
-        for (level, want) in CHANCES.iter().enumerate() {
+        for (level, want) in Nums::default().chances.iter().enumerate() {
             let got = hits(level as u8);
             assert!((got - f64::from(*want)).abs() < 3.0, "level {level}: {got}");
         }

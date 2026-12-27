@@ -24,7 +24,25 @@ pub enum Species {
 }
 
 impl Species {
-    /// How much they come, next to a humanoid of the same height.
+    pub const ALL: [Self; 15] = [
+        Self::Humanoid,
+        Self::Canine,
+        Self::Feline,
+        Self::Equine,
+        Self::Bovine,
+        Self::Rabbit,
+        Self::Reptile,
+        Self::Dragon,
+        Self::Avian,
+        Self::Aquatic,
+        Self::Insectoid,
+        Self::Robot,
+        Self::Alien,
+        Self::Demon,
+        Self::Slime,
+    ];
+
+    /// How much they come, next to a humanoid of the same height. The built-in number: see [`crate::tuning`].
     pub fn factor(self) -> f64 {
         match self {
             Self::Humanoid | Self::Reptile => 1.0,
@@ -38,7 +56,7 @@ impl Species {
         }
     }
 
-    /// They leave eggs too, unless the wearer says otherwise.
+    /// They leave eggs too, unless the wearer says otherwise. Built in, like the amount.
     pub fn eggs(self) -> bool {
         self == Self::Insectoid
     }

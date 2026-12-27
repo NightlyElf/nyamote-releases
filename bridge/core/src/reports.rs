@@ -63,7 +63,8 @@ pub async fn record_add(server: &str, token: &str, body: Value) -> Result<Value>
     call(server, token, reqwest::Method::POST, "/api/bridge/record", Some(body)).await
 }
 
-async fn call(server: &str, token: &str, method: reqwest::Method, path: &str, body: Option<Value>) -> Result<Value> {
+/// One call to the server with this PC's token.
+pub async fn call(server: &str, token: &str, method: reqwest::Method, path: &str, body: Option<Value>) -> Result<Value> {
     let client = reqwest::Client::builder().timeout(Duration::from_secs(15)).build()?;
     let mut req = client.request(method, format!("{}{path}", server.trim_end_matches('/'))).bearer_auth(token);
     if let Some(b) = body {

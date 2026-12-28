@@ -128,9 +128,12 @@ impl Engine {
             }
             if self.integ.settings.speech.cum.mine_counts() {
                 let more = self.vore_boost() > 1.0;
-                let counted = stats && self.sps_said(out, now);
-                let sired = sires && self.sire_said(out, now);
-                let shown = effect && self.cum_start(out, true, more);
+                let counted = stats && self.sps_said(out, now, None);
+                let sired = sires && self.sire_said(out, now, None);
+                let shown = effect && self.cum_start(out, true, more, None);
+                if counted || sired || shown {
+                    self.close_came(out);
+                }
                 return match counted || sired || shown {
                     true => Outcome::Counted,
                     false if sires || stats => Outcome::Already,
@@ -142,6 +145,10 @@ impl Engine {
             }
             self.voice.said_out = Some(now);
             return Outcome::Would;
+        }
+        // With someone in them there is nothing to count but this.
+        if mic && since(self.voice.in_at) {
+            self.close_came(out);
         }
         // Nobody else's voice ever counts.
         if !uses.pregnancy || !since(self.voice.in_at) || !self.preg_could() || again(self.voice.said_in) {
@@ -471,7 +478,7 @@ mod tests {
     #[test]
     fn saying_it_answers_the_question() {
         let mut r = in_someone(|s| s.adult.pregnancy.plan.came = Came::Ask);
-        r.e.preg.finish_out.said(r.now);
+        r.e.sps.cocks[0].sire.said(r.now);
         r.e.preg.more.asked = Some(r.now);
         assert_eq!(r.heard(true), Outcome::Counted);
         assert!(r.e.preg.more.asked.is_none());

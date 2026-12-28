@@ -16,6 +16,27 @@ pub struct Kind {
     pub much: f64,
     /// They leave eggs too, unless the wearer says otherwise.
     pub eggs: bool,
+    /// Fantasy amounts. Without it, as much as in real life, times `much`.
+    #[serde(default = "yes")]
+    pub fantasy: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// What a real amount is next to a fantasy one: 4 ml instead of 125.
+pub const REAL: f64 = 0.032;
+
+impl Kind {
+    fn usual(s: Species) -> Self {
+        Self { much: s.factor(), eggs: s.eggs(), fantasy: true }
+    }
+
+    /// How many times the amount of [`Tuning::ml`] they come.
+    pub fn times(&self) -> f64 {
+        if self.fantasy { self.much } else { self.much * REAL }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -56,7 +77,7 @@ impl Default for Tuning {
     fn default() -> Self {
         Self {
             ml: 125.0,
-            species: Species::ALL.into_iter().map(|s| (s, Kind { much: s.factor(), eggs: s.eggs() })).collect(),
+            species: Species::ALL.into_iter().map(|s| (s, Kind::usual(s))).collect(),
             eggs: [4, 12],
             balls: 3.0,
             keeps: 0.6,
@@ -87,7 +108,7 @@ fn span([a, b]: [u32; 2], from: u32, to: u32) -> [u32; 2] {
 
 impl Tuning {
     pub fn kind(&self, s: Species) -> Kind {
-        self.species.get(&s).copied().unwrap_or(Kind { much: s.factor(), eggs: s.eggs() })
+        self.species.get(&s).copied().unwrap_or(Kind::usual(s))
     }
 
     /// With `inside` still as it is built in, it goes along with `ml`: twice as much each time is also twice as much
@@ -111,7 +132,7 @@ impl Tuning {
                 .into_iter()
                 .map(|s| {
                     let k = self.kind(s);
-                    (s, Kind { much: near(k.much, 0.1, 100.0, s.factor()), eggs: k.eggs })
+                    (s, Kind { much: near(k.much, 0.1, 100.0, s.factor()), ..k })
                 })
                 .collect(),
             eggs: span(self.eggs, 1, 1000),
@@ -169,7 +190,9 @@ mod tests {
         assert_eq!(serde_json::from_str::<Tuning>("{}").unwrap().tidy(), Tuning::default());
         let t: Tuning = serde_json::from_str(r#"{"species":{"dragon":{"much":1e9,"eggs":true}},"eggs":[50,2],"chances":[200,0,1,2],"babies":[90,90,90],"heat_rest":0,"sire":255,"litter":0}"#).unwrap();
         let t = Tuning { ml: f64::NAN, boost: -4.0, ..t }.tidy();
-        assert_eq!((t.kind(Species::Dragon), t.kind(Species::Equine).much, t.species.len()), (Kind { much: 100.0, eggs: true }, 4.0, Species::ALL.len()));
+        assert_eq!((t.kind(Species::Dragon), t.kind(Species::Equine).much, t.species.len()), (Kind { much: 100.0, eggs: true, fantasy: true }, 4.0, Species::ALL.len()));
+        let real = Kind { fantasy: false, ..Kind::usual(Species::Equine) };
+        assert_eq!((real.times() * 125.0, Kind::usual(Species::Equine).times() * 125.0), (16.0, 500.0));
         assert_eq!((t.sire, t.litter), (100, 1));
         assert_eq!((t.eggs, t.chances, t.babies, t.heat_rest, t.ml, t.boost), ([2, 50], [100, 0, 1, 2], [90, 10, 0], 1, 125.0, 1.0));
     }

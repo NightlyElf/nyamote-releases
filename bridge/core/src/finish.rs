@@ -32,6 +32,19 @@ pub enum Guess {
     Hold,
 }
 
+/// What their avatar said, next to what the bridge guessed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Heard {
+    New,
+    /// The guess was about this one.
+    Same,
+    /// Another one right after: a second cock, or someone else.
+    More,
+}
+
+/// This many a minute, at most, however often it is said.
+pub const MANY: usize = 8;
+
 /// Less than this is not in.
 pub const IN: f32 = 0.02;
 /// Everything starts over after this long without contact.
@@ -79,6 +92,8 @@ pub struct Finish {
     held: i64,
     held_counted: bool,
     counted_at: Option<i64>,
+    /// When their avatar said so, in the last minute.
+    told: Vec<i64>,
 }
 
 impl Finish {
@@ -156,6 +171,30 @@ impl Finish {
     /// someone is in, so someone has to be.
     pub fn told(&mut self, sensed: bool, now: i64) -> bool {
         (!sensed || self.near(NEAR_MS, now)) && self.count(now)
+    }
+
+    /// The avatar of whoever is in says that they finished. Each time it does is one of its own, but the first can be
+    /// about the one just guessed. None when nobody is in, or it was said too often.
+    pub fn heard(&mut self, now: i64) -> Option<Heard> {
+        if !self.near(NEAR_MS, now) {
+            return None;
+        }
+        self.told.retain(|t| (0..AGAIN).contains(&(now - t)));
+        let heard = match self.counted_at.filter(|t| (0..AGAIN).contains(&(now - t))) {
+            None => {
+                self.count(now);
+                Heard::New
+            }
+            Some(t) if !self.told.iter().any(|x| *x >= t) => Heard::Same,
+            Some(_) if self.told.len() >= MANY => return None,
+            Some(_) => {
+                // What is guessed next is most likely about this one.
+                self.counted_at = Some(now);
+                Heard::More
+            }
+        };
+        self.told.push(now);
+        Some(heard)
     }
 
     /// It went deep and still after thrusts, now or a moment ago: whoever is in most likely just finished.

@@ -483,7 +483,7 @@ mod tests {
 
         fn came(&mut self, ml: f64) -> Vec<(String, f32)> {
             let mut out = Vec::new();
-            self.e.cum_start(&mut out, true, false);
+            self.e.cum_start(&mut out, true, false, None);
             self.e.react_came(ml);
             let mut all = sent(out);
             all.extend(self.run(20));

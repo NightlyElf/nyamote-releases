@@ -6,7 +6,8 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::time::{Duration, Instant};
 
 use nyamote_protocol::bridge::{BridgeMsg, EstimLive, EstimStep, LinkKind, NoticeLevel, PlayAct, ServerMsg, ShockAction, StopReason, Toy, VoreKind};
-use nyamote_protocol::kink::{KinkAct, SwellPart};
+use nyamote_protocol::close::{Close, Given};
+use nyamote_protocol::kink::{HeatKind, KinkAct, SwellPart};
 use nyamote_protocol::tuning::Tuning;
 use nyamote_protocol::{Access, ParamInfo, ParamKind, Value};
 use rand::rngs::StdRng;
@@ -174,6 +175,17 @@ impl Fuzz {
         f.check(&out);
     }
 
+    fn close(&mut self) -> Close {
+        match self.r.gen_range(0..6) {
+            0 => Close::Mood { heat: self.r.gen_bool(0.5).then_some(HeatKind::Rut), pats: self.r.gen() },
+            1 => Close::Gave { shots: vec![Given { ml: self.r.gen(), eggs: self.r.gen() }; self.r.gen_range(0..9)], species: nyamote_protocol::species::Species::Dragon, since: self.r.gen() },
+            2 => Close::Came,
+            3 => Close::Drink,
+            4 => Close::Milked { ml: self.r.gen() },
+            _ => Close::Pat,
+        }
+    }
+
     fn name(&mut self) -> String {
         (*NAMES.choose(&mut self.r).unwrap()).to_owned()
     }
@@ -258,8 +270,10 @@ impl Fuzz {
         let toy = (*["bp:0", "lv:x", "bp:9"].choose(&mut self.r).unwrap()).to_owned();
         let (kind, link) = (*VoreKind::ALL.choose(&mut self.r).unwrap(), if self.r.gen() { LinkKind::Panel } else { LinkKind::Partner });
         let who = format!("w{}", self.r.gen_range(0..4));
-        match self.r.gen_range(0..31) {
+        match self.r.gen_range(0..34) {
             29 => ServerMsg::TogetherCode { code: self.r.gen_bool(0.8).then(|| self.r.gen()) },
+            31 => ServerMsg::CameTogether { names: (0..self.r.gen_range(0..4)).map(|_| self.person()).collect(), first: self.r.gen() },
+            32 | 33 => ServerMsg::Close { from: self.person(), what: self.close() },
             30 => ServerMsg::Together { names: (0..self.r.gen_range(0..60)).map(|_| self.person()).collect() },
             26..=28 => ServerMsg::Kink { name: self.person(), collar: self.r.gen(), act: self.kink_act() },
             0 => ServerMsg::Config { blocklist: vec![self.name()], safety_names: vec!["a".into(); self.r.gen_range(0..40)] },

@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::carry::Carried;
+use crate::close::Close;
 use crate::prefabs::CounterKind;
 use crate::{ParamInfo, Value};
 
@@ -144,6 +146,22 @@ pub enum BridgeMsg {
     PatternHeard { code: u16, secs: u16 },
     /// The wearer ends what others play on their toys.
     PatternStop,
+    /// Someone's avatar said that they finished in the wearer, who shares how that goes with them ("Share pregnancies"):
+    /// a number to say back. `ids`: who has a share in the same one already. `mls`: the amounts
+    /// their avatar told, so nobody else's finish fits. Older servers ignore these six.
+    CarryOffer { token: u32, who: LinkWho, ids: Vec<i64>, mls: Vec<u16>, state: Carried },
+    /// The avatar the wearer finished in said this number. `mls`: what the wearer's avatar told lately.
+    CarryHeard { code: u16, who: LinkWho, mls: Vec<u16> },
+    /// How it goes now, from the one who carries.
+    CarryState { id: i64, state: Carried },
+    /// The other one has the end of it, or wants no more.
+    CarrySeen { id: i64 },
+    /// On a new connection: the ones the wearer follows. The server says what is new of each, or that it is over.
+    CarryHello { ids: Vec<i64> },
+    /// The wearer doesn't share pregnancies: all of theirs end, both ways round.
+    CarryOff,
+    /// For the partners linked with the wearer now. Older servers ignore it.
+    Close { what: Close },
 }
 
 /// Who "Auto share" is for.
@@ -796,6 +814,28 @@ pub enum ServerMsg {
     },
     /// Someone the wearer allowed plays a pattern on their toys. `None`: it stopped.
     PatternPlays { by: Option<PatternBy> },
+    /// The number for a [`BridgeMsg::CarryOffer`]. Older bridges ignore these four.
+    CarryCode { token: u32, code: u16 },
+    /// Their bridge got it: from now on this one is shared with them, under this id.
+    CarryTaken { token: u32, id: i64, name: String },
+    /// How it goes with someone the wearer finished in. `new`: because of what just happened.
+    Carry {
+        id: i64,
+        name: String,
+        #[serde(default)]
+        new: bool,
+        state: Carried,
+    },
+    /// Nothing more comes of this one, or the server has the end of it.
+    CarryEnd { id: i64 },
+    /// From a partner linked with the wearer. Older bridges ignore these two.
+    Close { from: String, what: Close },
+    /// The wearer and these finished within a few seconds. `first`: nobody was named for this one before.
+    CameTogether {
+        names: Vec<String>,
+        #[serde(default)]
+        first: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

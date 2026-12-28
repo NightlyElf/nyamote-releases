@@ -1055,12 +1055,13 @@ const INTEGS = [
         card(toggle('Vore', 'You both know who got eaten, let out or digested.', n.vore, set('vore')),
           n.vore && toggle('Digest me', 'You get digested at the end, instead of let out.', n.digest, set('digest')),
           n.vore && !(i.adult.vore.enabled && i.adult.vore.eaten.on) && openRow('vore', false, 'Vore')),
-        card(toggle('Finishing inside', 'The amount goes to their pregnancy and stats, and theirs to yours.', n.finish, set('finish'))),
+        card(toggle('Finishing inside', `How much and your species go to them, and theirs to you.${i.adult.sps.enabled ? '' : ' Needs SPS stats.'}`, n.finish, set('finish'))),
+        ...(n.finish ? [carryCard(i)] : []),
         card(toggle('Tell my name', 'Anyone close with a matching avatar could read it.', n.name, set('name')),
           el('p', { class: 'hint foot-note' }, 'Only when you eat someone, get eaten or have sex.'),
           i.adult.pregnancy.enabled && i.adult.pregnancy.plan.people ? null : el('p', { class: 'hint foot-note' }, 'To know theirs, turn on "Save who was there" in Pregnancy.')),
         card(toggle('Belly touches', 'A hand on your belly gets a little kick, from week 16.', n.belly, set('belly')),
-          el('p', { class: 'hint foot-note' }, 'Any avatar can fake these. None moves a shocker, and only Toy patterns moves a toy.'))].flatMap((c, at) => (at === 0 ? [c, meetCard(i), linkCard(i), autoCard(i), i.nearby.meet && panelsCard(), patternCard(i), kinkCards.nearCard(i)].filter(Boolean) : [c]));
+          el('p', { class: 'hint foot-note' }, 'Any avatar can fake these. None moves a shocker, and only Toy patterns moves a toy.'))].flatMap((c, at) => (at === 0 ? [c, meetCard(i), linkCard(i), closeCard(i), autoCard(i), i.nearby.meet && panelsCard(), patternCard(i), kinkCards.nearCard(i)].filter(Boolean) : [c]));
     } },
   // NSFW
   { id: 'openshock', name: 'OpenShock', adult: true,
@@ -1398,6 +1399,7 @@ function counterCard(kind, title, hint, cfg, at, live) {
   return card(
     toggle(title, hint, cfg.enabled, (n, v) => { at(n).enabled = v; }),
     cfg.enabled && liveRow('Counted', `live-counter-${kind}`),
+    cfg.enabled && kind === 'headpat' && el('div', { id: 'live-pats', class: 'rows' }),
     cfg.enabled && el('div', { class: 'row' },
       el('span', { class: 'hint' }, 'Reset also clears your total on Nyamote.'),
       el('button', { class: 'small danger', onclick: async () => {
@@ -1555,7 +1557,7 @@ const speciesOptions = (unset) => [...(unset ? [['', 'Not picked']] : []), ...Ob
 /** The ones that usually lay eggs when pregnant. */
 const LAYS = ['insectoid', 'reptile', 'dragon', 'avian'];
 
-const NEW_BODY = { species: null, eggs: null, balls: true, balls_param: '', sliders: {}, build: 'auto', hyper: false, pussy: [] };
+const NEW_BODY = { species: null, eggs: null, balls: true, balls_param: '', sliders: {}, build: 'auto', hyper: false, pussy: [], cocks: {} };
 
 /** What one avatar is, to edit. What its parts look like only shows for the one worn now. */
 function bodyRows(i, live, cock, id, name, worn) {
@@ -1640,72 +1642,125 @@ async function loadStats() {
 
 const spsKey = () => { const s = status?.integrations?.sps ?? {}; return JSON.stringify([s.rev, s.session]); };
 
+const STATS_VIEWS = [['overview', 'Overview'], ['parts', 'Parts'], ['sessions', 'Sessions'], ['records', 'Records']];
+const STATS_TIMES = [['today', 'Today', 1], ['week', '7 days', 7], ['total', 'All time', 14]];
+let statsView = 'overview';
+let statsTime = 'total';
+let statsOpen = null;
+let statsBook = null;
+
 function renderStatsLive() {
   const on = !!integ?.adult.sps.enabled;
   $('stats-tab').hidden = !on;
   if ($('tab-stats').hidden) return;
   if (!on) return showTab('integrations');
   const s = status?.integrations?.sps ?? {};
-  const [thrusts, secs] = s.session ?? [0, 0];
-  $('stats-live-title').textContent = s.active ? 'Active now' : s.session ? 'Session paused' : 'Between sessions';
-  $('stats-live-sub').textContent = s.zones ? `${plural(s.zones, 'zone', 'zones')} on ${status.avatar_id ? 'this avatar' : 'the avatar you wore last'}` : unworn('No SPS on this avatar');
-  $('stats-thrusts').textContent = num.format(thrusts);
-  $('stats-time').textContent = secs >= 3600 ? new Date(secs * 1000).toISOString().slice(11, 19) : `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
-  $('stats-pace').textContent = String(s.pace ?? 0);
-  $('stats-depth').textContent = `${s.depth ?? 0}%`;
-  $('stats-shot').textContent = s.shot ? `${shotText(s)} each time as you are now (${SPECIES[status.integrations.body?.species ?? 'humanoid'][0].toLowerCase()})` : '';
+  // Only while there is a session.
+  $('stats-live').hidden = !s.session || statsView !== 'overview';
+  if (s.session) {
+    const [thrusts, secs] = s.session, part = (x, unit) => el('span', {}, el('b', {}, x), unit && el('span', { class: 'hint' }, unit));
+    $('stats-live').classList.toggle('on', !!s.active);
+    $('stats-live').replaceChildren(el('span', { class: 'who' }, el('span', { class: 'dot' }), s.active ? 'Active now' : 'Session paused'),
+      part(num.format(thrusts), thrusts === 1 ? 'thrust' : 'thrusts'),
+      part(secs >= 3600 ? new Date(secs * 1000).toISOString().slice(11, 19) : `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`),
+      part(String(s.pace ?? 0), 'a minute'), part(`${s.depth ?? 0}%`, 'deep'));
+  }
+  const zones = s.zones ? `${plural(s.zones, 'zone', 'zones')} on ${status.avatar_id ? 'this avatar' : 'the avatar you wore last'}.` : `${unworn('No SPS on this avatar')}.`;
+  $('stats-foot').textContent = { overview: zones, parts: `${zones} Depth is a share of the plug's length.`, sessions: 'The last 100 are kept.', records: '' }[statsView];
+  const shot = $('stats-shot');
+  if (shot) shot.textContent = s.shot ? `${shotText(s)} ${s.cocks?.length ? 'at once' : 'each time'} as you are now (${SPECIES[status.integrations.body?.species ?? 'humanoid'][0].toLowerCase()})` : '';
   if (spsKey() !== statsKey && Date.now() - statsAt > 2000) loadStats();
 }
 
-function statsTable(id, head, rows, empty) {
-  $(id).replaceChildren(...(rows.length
+function statsTable(at, head, rows, empty) {
+  (typeof at === 'string' ? $(at) : at).replaceChildren(...(rows.length
     ? [el('table', {}, el('thead', {}, el('tr', {}, ...head.map((h) => el('th', {}, h)))), el('tbody', {}, ...rows.map((r) => el('tr', {}, ...r.map((c) => el('td', { title: c }, c))))))]
     : [el('p', { class: 'empty-s' }, empty)]));
 }
 
 function drawStats(v) {
-  const partners = integ?.adult.sps.partners || v.total.partners > 0;
-  const box = (title, s) => el('section', { class: 'card pad' }, el('span', { class: 'hint' }, title), el('b', {}, num.format(s.thrusts)),
-    el('span', { class: 'hint' }, `${s.thrusts === 1 ? 'thrust' : 'thrusts'} · ${span(s.ms)} · ${count(s.sessions, 'session', 'sessions')}${partners ? ` · ${count(s.partners, 'partner', 'partners')}` : ''}`));
-  $('stats-sums').replaceChildren(box('Today', v.today), box('Last 7 days', v.week), box('All time', v.total));
+  statsBook = v;
+  // A redraw must not take the keyboard's place away.
+  const held = document.activeElement?.closest('#tab-stats') && document.activeElement.dataset.key;
+  const pick = (id, list, now, set) => $(id).replaceChildren(...list.map(([key, name]) => el('button', { class: key === now ? 'on' : '', 'aria-pressed': String(key === now), 'data-key': key,
+    onclick: () => { set(key); drawStats(statsBook); renderStatsLive(); } }, name)));
+  pick('stats-views', STATS_VIEWS, statsView, (x) => { statsView = x; });
+  pick('stats-time', STATS_TIMES, statsTime, (x) => { statsTime = x; });
+  // Sessions and records are always of all time.
+  $('stats-time').hidden = !['overview', 'parts'].includes(statsView);
+  $('stats-reset').hidden = statsView !== 'records';
+  $('stats-view').replaceChildren(...{ overview: statsOverview, parts: statsParts, sessions: statsSessions, records: statsRecords }[statsView](v).filter(Boolean));
+  if (held) document.querySelector(`#tab-stats [data-key="${CSS.escape(held)}"]`)?.focus();
+}
 
-  const cock = spsCock(integ);
-  $('stats-came').hidden = !cock && !v.total.came;
-  $('stats-came-sums').replaceChildren(...[['Today', v.today], ['Last 7 days', v.week], ['All time', v.total]].map(([t, s]) =>
-    el('div', {}, el('span', { class: 'hint' }, t), el('b', {}, s.came ? pregPage.volume(s.ml) : '0 ml'), el('span', { class: 'hint' }, `${count(s.came, 'time', 'times')}${s.eggs ? ` · ${count(s.eggs, 'egg', 'eggs')}` : ''}`))));
+const statsNone = () => ({ today: 'Nothing today.', week: 'Nothing in the last 7 days.', total: 'Nothing yet.' }[statsTime]);
 
-  const pussy = spsPussy(integ), p = v.pussy;
-  $('stats-pussy').hidden = !pussy && !p.total.last && !p.total.ms;
-  $('stats-pussy-last').textContent = p.total.last ? `Last used ${when(p.total.last / 1000)}` : 'Not used yet';
-  $('stats-pussy-sums').replaceChildren(...[['Thrusts', num.format(p.total.thrusts), `${num.format(p.today.thrusts)} today`], ['Time', span(p.total.ms), `${span(p.today.ms)} today`],
-    ['Deepest', pct(p.total.deepest), `${pct(p.average)} on average`], ['Creampies', num.format(p.total.creampies), `${num.format(p.today.creampies)} today`]].map(([t, x, more]) =>
-    el('div', {}, el('span', { class: 'hint' }, t), el('b', {}, x), el('span', { class: 'hint' }, more))));
-
-  $('stats-taken').hidden = !pussy && !v.total.creampies;
-  $('stats-taken-sums').replaceChildren(...[['Today', v.today], ['Last 7 days', v.week], ['All time', v.total]].map(([t, s]) =>
-    el('div', {}, el('span', { class: 'hint' }, t), el('b', {}, s.creampies ? pregPage.volume(s.taken) : '0 ml'), el('span', { class: 'hint' }, count(s.creampies, 'creampie', 'creampies')))));
-
-  const most = Math.max(1, ...v.days.map(([, s]) => s.thrusts));
+function statsOverview(v) {
+  const s = v[statsTime], partners = integ?.adult.sps.partners || v.total.partners > 0;
+  const most = Math.max(1, ...v.days.map(([, d]) => d.thrusts)), counted = STATS_TIMES.find(([k]) => k === statsTime)[2];
   const day = (d) => new Date(`${d}T12:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
-  const say = (t) => { $('stats-day').textContent = t; };
-  $('stats-days').replaceChildren(...v.days.map(([d, s], n) => {
-    const text = `${day(d)}: ${count(s.thrusts, 'thrust', 'thrusts')}, ${span(s.ms)}`;
-    const show = () => say(text), hide = () => say('Last 14 days');
-    return el('div', { class: 'bar', tabindex: '0', role: 'img', 'aria-label': text, onmouseenter: show, onmouseleave: hide, onfocus: show, onblur: hide },
-      el('span', { class: 'fill', style: `height: ${s.thrusts ? Math.max(3, Math.round(s.thrusts / most * 146)) : 0}px` }), el('span', { class: 'lbl' }, n % 2 ? String(Number(d.slice(8))) : ''));
-  }));
+  const note = el('span', { class: 'hint' }, 'Last 14 days');
+  const bars = v.days.map(([d, x], n) => {
+    const text = `${day(d)}: ${count(x.thrusts, 'thrust', 'thrusts')}, ${span(x.ms)}`;
+    const show = () => { note.textContent = text; }, hide = () => { note.textContent = 'Last 14 days'; };
+    return el('div', { class: `bar${n < 14 - counted ? ' off' : ''}`, tabindex: '0', role: 'img', 'aria-label': text, 'data-key': d, onmouseenter: show, onmouseleave: hide, onfocus: show, onblur: hide },
+      el('span', { class: 'fill', style: `height: ${x.thrusts ? Math.max(3, Math.round(x.thrusts / most * 106)) : 0}px` }), el('span', { class: 'lbl' }, n % 2 ? String(Number(d.slice(8))) : ''));
+  });
+  const side = (title, times, amount, words, sub) => el('section', { class: 'card pad' }, el('div', { class: 'ch' }, title),
+    times ? el('b', { class: 'stats-ml' }, pregPage.volume(amount)) : el('p', { class: 'empty-s' }, statsNone()), times > 0 && el('div', { class: 'hint' }, words), sub);
+  const gave = (spsCock(integ) || v.total.came > 0) && side('You gave', s.came, s.ml, `${count(s.came, 'time', 'times')}${s.eggs ? ` · ${count(s.eggs, 'egg', 'eggs')}` : ''}`, el('div', { id: 'stats-shot', class: 'hint' }));
+  const took = (spsPussy(integ) || v.total.creampies > 0) && side('You took', s.creampies, s.taken, count(s.creampies, 'creampie', 'creampies'));
+  return [el('section', { class: 'card pad stats-hero' },
+    el('div', {}, el('b', { class: 'stats-big' }, num.format(s.thrusts)), el('div', { class: 'hint' }, s.thrusts === 1 ? 'thrust' : 'thrusts'),
+      el('div', { class: 'hint sub' }, `${span(s.ms)} · ${count(s.sessions, 'session', 'sessions')}`, partners && el('br'), partners && count(s.partners, 'partner', 'partners'))),
+    el('div', { class: 'stats-chart' }, note, el('div', { class: 'bars' }, ...bars))),
+  (gave || took) && el('div', { class: `stats-two${gave && took ? '' : ' one'}` }, gave, took)];
+}
 
-  const r = v.records;
-  $('stats-records').replaceChildren(...[
+/** just now, 12 min ago, 3 h ago, 5 days ago */
+function usedAgo(at) {
+  const h = Math.floor((Date.now() - at) / 36e5);
+  return Date.now() - at < 9e4 ? 'just now' : h < 1 ? `${span(Date.now() - at)} ago` : h < 24 ? `${h} h ago` : `${count(Math.floor(h / 24), 'day', 'days')} ago`;
+}
+
+/** One row for each hole and plug: how much it was used in this time, and the rest on a click. */
+function statsParts(v) {
+  const cocks = new Set(v.cocks.map(([n]) => n)), used = v.zones.map((z) => [z, z[statsTime]]).filter(([, s]) => s.ms || s.came || s.creampies)
+    .sort(([, a], [, b]) => b.thrusts - a.thrusts || b.ms - a.ms), most = Math.max(1, ...used.map(([, s]) => s.thrusts));
+  if (!used.length) return [el('section', { class: 'card pad' }, el('p', { class: 'empty-s' }, statsNone()))];
+  return [el('section', { class: 'card stats-parts' }, ...used.map(([z, s], n) => {
+    const key = `${z.kind}:${z.name}`, open = statsOpen === key, plug = z.kind === 'plug';
+    const facts = [['Deepest', pct(s.deepest)], ['Average depth', pct(s.ms ? s.depth_ms / s.ms : 0)], ['Fastest', s.pace ? `${s.pace} a minute` : '-'], ['Longest stay', s.stay_ms ? span(s.stay_ms) : '-'],
+      ['Sessions', num.format(s.sessions)], s.came > 0 && ['Cum', pregPage.volume(s.ml)], s.eggs > 0 && ['Eggs', num.format(s.eggs)], s.creampies > 0 && ['Taken', pregPage.volume(s.taken)]].filter(Boolean);
+    return el('div', { class: 'part' },
+      el('button', { 'aria-expanded': String(open), ...(open && { 'aria-controls': `stats-part-${n}` }), 'data-key': key, onclick: () => { statsOpen = open ? null : key; drawStats(statsBook); } },
+        el('span', { class: 'name' }, el('b', { title: z.name }, z.name), el('span', { class: 'hint' }, [plug && !cocks.has(z.name) && 'Plug', z.total.last ? `Used ${usedAgo(z.total.last)}` : 'Not used yet'].filter(Boolean).join(' · '))),
+        el('span', { class: 'meter' }, el('span', { style: `width: ${s.thrusts / most * 100}%` })),
+        el('span', { class: 'n' }, num.format(s.thrusts), el('span', { class: 'hint' }, s.thrusts === 1 ? 'thrust' : 'thrusts')),
+        el('span', { class: 't' }, span(s.ms)),
+        el('span', { class: 'hint end' }, s.came ? `Came ${count(s.came, 'time', 'times')}` : s.creampies ? count(s.creampies, 'creampie', 'creampies') : ''),
+        el('span', { class: 'arrow', 'aria-hidden': 'true' })),
+      open && el('div', { id: `stats-part-${n}`, class: 'facts' }, ...facts.map(([k, x]) => el('div', {}, el('span', { class: 'hint' }, k), x))));
+  }))];
+}
+
+function statsSessions(v) {
+  const started = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const box = el('section', { class: 'card pad stat-table tall' });
+  statsTable(box, ['Started', 'Length', 'Thrusts', 'Fastest', 'Depth', 'Parts'],
+    v.sessions.map(([s, avg]) => [started.format(s.start), span(s.end - s.start), num.format(s.thrusts), `${s.fastest} a minute`, pct(avg), s.zones.map((z) => z.name).join(', ')]), 'Your sessions show up here once they end.');
+  return [box];
+}
+
+function statsRecords(v) {
+  const r = v.records, t = v.total;
+  return [el('section', { class: 'card pad stats-records' }, ...[
     ['Longest session', span(r.longest_ms)], ['Most thrusts in a session', num.format(r.most_thrusts)], ['Fastest pace', `${r.fastest} a minute`],
-    ['Deepest', pct(v.total.deepest)], ['Average depth', pct(v.average)], ['With others', count(v.total.thrusts - v.total.solo, 'thrust', 'thrusts')], ['Solo', count(v.total.solo, 'thrust', 'thrusts')],
-    v.total.stay_ms > 0 && ['Longest stay', span(v.total.stay_ms)], v.total.fullest > 0 && ['Most taken in a session', pregPage.volume(v.total.fullest)], v.total.both_ms > 0 && ['Both holes at once', span(v.total.both_ms)],
-  ].filter(Boolean).map(([k, x]) => el('div', { class: 'stat-line' }, el('span', { class: 'dim' }, k), el('span', {}, x))));
-
-  statsTable('stats-zones', ['Zone', 'Thrusts', 'Sessions', 'Time', 'Deepest', 'Average', 'Longest stay', 'Fastest', 'Creampies', 'Taken', 'Last used'],
-    v.zones.map(([z, avg]) => [z.kind === 'plug' ? `${z.name} (plug)` : z.name, num.format(z.thrusts), num.format(z.sessions), span(z.ms), pct(z.deepest), pct(avg), z.stay_ms ? span(z.stay_ms) : '-', z.pace ? `${z.pace} a minute` : '-', z.creampies ? num.format(z.creampies) : '-', z.creampies ? pregPage.volume(z.taken) : '-', z.last ? when(z.last / 1000) : '-']), 'Nothing yet.');
-  statsTable('stats-sessions', ['Started', 'Length', 'Thrusts', 'Fastest', 'Average depth', 'Zones'],
-    v.sessions.map(([s, avg]) => [when(s.start / 1000), span(s.end - s.start), num.format(s.thrusts), `${s.fastest} a minute`, pct(avg), s.zones.map((z) => z.name).join(', ')]), 'Your sessions show up here once they end.');
+    ['Deepest', pct(t.deepest)], ['Average depth', pct(v.average)], ['With others', count(t.thrusts - t.solo, 'thrust', 'thrusts')], ['Solo', count(t.solo, 'thrust', 'thrusts')],
+    t.stay_ms > 0 && ['Longest stay', span(t.stay_ms)], t.fullest > 0 && ['Most taken in a session', pregPage.volume(t.fullest)], t.both_ms > 0 && ['Both holes at once', span(t.both_ms)],
+    t.cocks_ms > 0 && ['Two cocks at once', span(t.cocks_ms)], t.pair_ms > 0 && ['In two people at once', span(t.pair_ms)],
+    v.synced > 0 && ['Finished together', count(v.synced, 'time', 'times')], v.synced_most > 2 && ['Most at once', `${v.synced_most} people`],
+  ].filter(Boolean).map(([k, x]) => el('div', { class: 'stat-line' }, el('span', { class: 'dim' }, k), el('span', {}, x))))];
 }
 
 $('stats-reset').addEventListener('click', async () => {
@@ -1872,7 +1927,7 @@ const peopleRow = (plan, set) => toggle('Save who was there', 'Saves who was in 
 
 function sireCard(plan, set) {
   return card(el('div', { class: 'row head' }, 'Getting others pregnant'),
-    toggle('I can get others pregnant', `When your plug finishes in someone: ${nums().sire}% chance each time. Only you see it.`, plan.sire, set('sire')),
+    toggle('I can get others pregnant', `When your plug finishes in someone: ${nums().sire}% chance each time.`, plan.sire, set('sire')),
     plan.sire && !plan.run && selectRow(['You finish', 'When you are done inside.'], plan.came === 'param' ? 'auto' : plan.came, [['auto', 'Count it automatically'], ['ask', 'Ask me']], set('came')),
     plan.sire && !plan.run && peopleRow(plan, set),
     plan.sire && plan.run && plan.came === 'param' && el('p', { class: 'hint foot-note' }, 'With "Only this" on for your parameter, use the button on the Pregnancy page.'));
@@ -2080,6 +2135,41 @@ function linkCard(i) {
   if (!n.meet) return null;
   return card(el('div', { class: 'row' }, el('span', {}, 'Linked now', el('span', { class: 'hint', id: 'linked-hint' })), el('span', { class: 'dim', id: 'linked-now' })),
     toggle('Unlink when far', 'Ends the link after 90 seconds out of reach.', n.far, (s, v) => { s.nearby.far = v; }));
+}
+
+/** What partners do together while they are linked. All of it goes through the server. */
+function closeCard(i) {
+  const n = i.nearby, set = (f) => (s, v) => { s.nearby[f] = v; };
+  if (!n.meet) return null;
+  return card(el('div', { class: 'row head' }, 'While linked'),
+    toggle('Heat spreads', 'Their heat makes you aroused, and yours them.', n.heat, set('heat')),
+    n.heat && !i.adult.arousal?.enabled && openRow('arousal', false, 'Z Arousal', 'To feel it, turn on Z Arousal.'),
+    toggle('Finishing together', 'Counts when you both come within 10 seconds.', n.both, set('both')),
+    toggle('Headpats by name', 'You both see who patted whom.', n.pats, set('pats')),
+    n.pats && !i.counters.headpat.enabled && openRow('counters', false, 'Counters', 'To count yours, turn on Headpats.'),
+    el('div', { class: 'row dim', id: 'close-last', hidden: true }),
+    el('p', { class: 'hint foot-note' }, 'Both need these on. Your avatars only say who you are, our server passes on the rest.'));
+}
+
+/** Who patted them the most. */
+function drawPats(pats) {
+  const box = $('live-pats');
+  if (box) fill(box, pats.map(([name, n]) => el('div', { class: 'row' }, el('span', { class: 'dim' }, pregBook.who(name)), el('span', {}, num.format(n)))), [pats, pregBook.streaming()]);
+}
+
+/** One pregnancy for both, through the server, also after they part. */
+function carryCard(i) {
+  const n = i.nearby;
+  const pick = el('select', { 'aria-label': 'Share pregnancies with', onchange: async () => {
+    const to = pick.value;
+    if (to === 'anyone' && !await ask('Strangers you had sex with then follow your pregnancy and see your Nyamote name.', { title: 'Share with anyone?', ok: 'Turn on' })) return renderInteg();
+    saveInteg((s) => { s.nearby.carry_who = to; });
+  } }, el('option', { value: 'friends' }, 'Friends on Nyamote'), el('option', { value: 'anyone' }, 'Anyone close by'));
+  pick.value = n.carry_who;
+  return card(toggle('Share pregnancies', 'You both see the same result and progress, also when apart.', n.carry, (s, v) => { s.nearby.carry = v; }),
+    n.carry && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'With'), pick),
+    n.carry && el('p', { class: 'hint foot-note' }, 'Goes through our server until the birth. Both need this on.'),
+    n.carry && !(i.adult.pregnancy.enabled) && openRow('pregnancy', false, 'Pregnancy'));
 }
 
 /** What the avatar lacks for something that came with a newer package, or null. */
@@ -2475,6 +2565,12 @@ function renderLive() {
   const link = live.together ?? {};
   set('linked-now', link.linked?.length ? link.linked.map(pregBook.who).join(', ') : 'Nobody');
   set('linked-hint', lacks(link.crystal, live) ?? 'You both get a crystal above your head.');
+  const last = live.close?.last, lastRow = $('close-last');
+  if (lastRow) {
+    lastRow.hidden = !last || pregBook.streaming();
+    lastRow.textContent = last?.[0] ?? '';
+  }
+  drawPats(live.close?.pats ?? []);
   kinkCards.draw(live);
   set('live-caption', captionText(live.caption, live.speech));
   set('live-caption-text', live.caption?.text || 'Nothing');
@@ -2603,7 +2699,7 @@ function showReport(r) {
 
 async function viewReport(id) {
   showError('reports-error', null);
-  try { showReport(await invoke('get_report', { id })); }
+  try { showReport(await invoke('get_report', { id })); $('report-view').scrollIntoView({ block: 'start' }); }
   catch (err) { showError('reports-error', err); return; }
   loadReports();
 }

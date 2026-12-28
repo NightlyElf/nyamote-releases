@@ -20,6 +20,7 @@ use crate::integrations::xsoverlay::Topic;
 
 mod apps;
 mod body;
+mod cocks;
 mod counters;
 mod height;
 mod integ;
@@ -33,6 +34,8 @@ mod sps;
 mod systems;
 mod taken;
 mod together;
+mod carry;
+mod close;
 mod vest;
 mod cum;
 mod hold;
@@ -58,6 +61,7 @@ pub(crate) use counters::Strokes;
 pub use body::BodyLive;
 pub use sps::SpsLive;
 pub use body::SeenBody;
+pub use close::CloseLive;
 pub use cum::CumEffect;
 pub(crate) use cum::plain;
 pub use react::CockReacts;
@@ -124,6 +128,8 @@ pub enum Action {
     SaveVore(Box<crate::vore::Book>),
     /// Write the kinks file.
     SaveKink(Box<crate::kink::Book>),
+    /// Write what the wearer swallowed, and who patted them.
+    SaveClose(Box<crate::close::Book>),
     /// Write what each avatar looked like.
     SaveBodies(Box<crate::seen::Book>),
     /// Write which avatar was worn last.
@@ -356,6 +362,8 @@ pub struct Engine {
     meet: meet::Meet,
     patterns: pattern::Patterns,
     together: together::Together,
+    close: close::Closely,
+    carry: carry::Carrying,
     cum: cum::Cum,
     react: react::React,
     arousal: arousal::Arousal,
@@ -403,6 +411,8 @@ impl Engine {
             meet: Default::default(),
             patterns: Default::default(),
             together: Default::default(),
+            close: Default::default(),
+            carry: Default::default(),
             cum: cum::Cum::default(),
             react: react::React::default(),
             arousal: arousal::Arousal::default(),
@@ -435,6 +445,7 @@ impl Engine {
         s.integrations.meet = self.meet.live.clone();
         s.integrations.patterns = self.patterns.live.clone();
         s.integrations.together = self.together.live.clone();
+        s.integrations.close = self.close.live.clone();
         s.integrations.height = self.height_view();
         s.safety = (1..=self.safety_count())
             .map(|n| {
@@ -669,6 +680,7 @@ impl Engine {
         self.vore_unsent();
         self.kink_unsent();
         self.together_unsent();
+        self.carry_unsent();
         self.push_integrations(&mut out);
         let i = &self.status.integrations;
         out.push(Action::Server(BridgeMsg::HeartRate { bpm: i.heart_rate }));
@@ -695,6 +707,7 @@ impl Engine {
         self.pending.clear();
         self.patterns_lost();
         self.together_lost();
+        self.carry_unsent();
         // Nobody can run a toy while the server is gone.
         self.stop_toys()
     }
@@ -923,6 +936,12 @@ impl Engine {
             // The number is for the avatar to say, see "Meeting in game".
             ServerMsg::TogetherCode { code } => self.on_together_code(code),
             ServerMsg::Together { names } => self.on_together(&names),
+            ServerMsg::Close { from, what } => self.on_close(&mut out, &from, what),
+            ServerMsg::CameTogether { names, first } => self.close_together(&mut out, &names, first),
+            ServerMsg::CarryCode { token, code } => self.carry_code(token, code),
+            ServerMsg::CarryTaken { token, id, name } => self.carry_taken(&mut out, token, id, &name),
+            ServerMsg::Carry { id, name, new, state } => self.carry_goes(&mut out, id, &name, new, state),
+            ServerMsg::CarryEnd { id } => self.carry_end(&mut out, id),
             ServerMsg::ChangeAvatar { id } => {
                 if is_avatar_id(&id) {
                     out.push(Action::Osc(OscOut::AvatarChange(id)));

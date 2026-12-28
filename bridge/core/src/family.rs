@@ -238,7 +238,11 @@ impl Book {
             o.raised = true;
             let other = o.name.as_ref().filter(|_| !o.guessed).and_then(|n| self.persons.get(n)?.species);
             let kin = Kin::both(o.own, other, o.at as u8);
-            new.extend((0..o.babies).map(|i| Kid { mine: false, ..Kid::new(0, born, o.at, i, kin, worn, None, o.length) }));
+            new.extend((0..o.babies).map(|i| {
+                let k = Kid::new(0, born, o.at, i, kin, worn, None, o.length);
+                // Their bridge says what each one is.
+                Kid { mine: false, species: o.kin.get(usize::from(i)).copied().unwrap_or(k.species), ..k }
+            }));
         }
         let mut changed = !new.is_empty();
         let mut seen: BTreeMap<(i64, Species), u8> = BTreeMap::new();
@@ -359,7 +363,7 @@ impl Book {
                 });
             }
         }
-        for o in self.others.iter().filter(|o| o.known && !o.missed()) {
+        for o in self.others.iter().filter(|o| o.pregnant() || o.born.is_some()) {
             add(&o.name, o.guessed, o.at, &|v| {
                 let babies = if o.born.is_some() { o.babies } else { 0 };
                 v.history.push(Shared { at: o.born.unwrap_or(o.at), mine: false, born: o.born.is_some(), babies, eggs: false });
@@ -500,7 +504,7 @@ mod tests {
     fn a_name_can_be_changed_or_forgotten_everywhere() {
         let mut b = book(vec![past(100 * DAY, 2, false, Some("Ann")), past(50 * DAY, 1, false, Some("Bo"))], vec![other(90 * DAY, 2, Some(130 * DAY), Some("Ann")), other(140 * DAY, 1, None, Some("Ann"))]);
         let s = b.slots.get_mut("").unwrap();
-        s.wait = Some(Wait { since: 0, until: 1, babies: 0, times: 1, ml: 0.0, tries: vec![vec!["Ann".into(), "Cy".into()]], hit: None });
+        s.wait = Some(Wait { since: 0, until: 1, babies: 0, times: 1, ml: 0.0, tries: vec![vec!["Ann".into(), "Cy".into()]], hit: None, kinds: BTreeMap::new() });
         let p: Pregnancy = serde_json::from_value(serde_json::json!({ "began": 150 * DAY, "length": DAY, "babies": 1, "people": ["Ann", "Annie"] })).unwrap();
         s.now = Some(p);
         b.person("Ann").unwrap().fav = true;

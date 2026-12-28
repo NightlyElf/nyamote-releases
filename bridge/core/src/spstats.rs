@@ -66,6 +66,9 @@ pub struct Sum {
     pub pace: u16,
     /// Time with something in a pussy and an ass at once.
     pub both_ms: u64,
+    /// Time with two of the wearer's own cocks in at once, and of that in two people who move apart.
+    pub cocks_ms: u64,
+    pub pair_ms: u64,
     /// The last contact (unix ms); 0 for never.
     pub last: i64,
 }
@@ -130,6 +133,8 @@ impl Sum {
         self.stay_ms = self.stay_ms.max(o.stay_ms);
         self.pace = self.pace.max(o.pace);
         self.both_ms += o.both_ms;
+        self.cocks_ms += o.cocks_ms;
+        self.pair_ms += o.pair_ms;
         self.last = self.last.max(o.last);
     }
 
@@ -231,6 +236,11 @@ pub struct Book {
     pub sessions: VecDeque<Session>,
     /// What the last finishes left.
     pub reserve: Reserve,
+    /// The same for the second cock and on.
+    pub reserves: Vec<Reserve>,
+    /// How often the wearer finished together with linked partners, and how many of them did at once.
+    pub synced: u32,
+    pub synced_most: u8,
     /// The session going on, so a crash loses at most a minute of it.
     pub now: Option<Session>,
 }
@@ -304,6 +314,33 @@ impl Book {
                 sum.inside(times, ml);
                 sum.fullest = sum.fullest.max(most);
             }
+        }
+        true
+    }
+
+    /// How much is left in the wearer's first cock, their second one and so on.
+    pub fn reserve_of(&self, cock: usize) -> Reserve {
+        match cock.checked_sub(1) {
+            None => self.reserve,
+            Some(i) => self.reserves.get(i).copied().unwrap_or_default(),
+        }
+    }
+
+    pub fn reserve_mut(&mut self, cock: usize) -> &mut Reserve {
+        let Some(i) = cock.checked_sub(1) else { return &mut self.reserve };
+        if self.reserves.len() <= i {
+            self.reserves.resize(i + 1, Reserve::default());
+        }
+        &mut self.reserves[i]
+    }
+
+    /// This plug of the wearer finished, in the session going on. Without a name it is only in the totals. False
+    /// without a session.
+    pub fn came(&mut self, plug: &str, ml: f64, eggs: u64) -> bool {
+        let Some(s) = &mut self.now else { return false };
+        let zone = zone_in(&mut s.zones, ZoneKind::Plug, plug).filter(|_| !plug.is_empty());
+        for sum in [Some(&mut s.sum), zone.map(|z| &mut z.sum)].into_iter().flatten() {
+            (sum.came, sum.ml, sum.eggs) = (sum.came + 1, sum.ml + ml, sum.eggs + eggs);
         }
         true
     }
@@ -432,6 +469,8 @@ pub struct Tracker {
     same: BTreeSet<(ZoneId, ZoneId)>,
     /// Holes of this avatar that are a pussy although their name doesn't say so.
     pub pussy: BTreeSet<String>,
+    /// The wearer's own cocks.
+    pub cocks: BTreeSet<String>,
 }
 
 impl Tracker {
@@ -443,7 +482,7 @@ impl Tracker {
     }
 
     pub fn clear(&mut self) {
-        *self = Self { pussy: std::mem::take(&mut self.pussy), ..Self::default() };
+        *self = Self { pussy: std::mem::take(&mut self.pussy), cocks: std::mem::take(&mut self.cocks), ..Self::default() };
     }
 
     /// Whoever is with the wearer next is someone new.
@@ -487,6 +526,13 @@ impl Tracker {
         heads
     }
 
+    /// Two of the wearer's cocks are in others who don't move together: that is two people.
+    fn apart(&self, company: &[(ZoneKind, &str)]) -> bool {
+        let mine: Vec<&Following> =
+            company.iter().filter(|(k, n)| *k == ZoneKind::Plug && self.cocks.contains(*n)).filter_map(|(k, n)| self.zones.get(&(*k, (*n).to_owned()))).collect();
+        mine.iter().enumerate().any(|(i, a)| mine[..i].iter().any(|b| rhythm(&a.others, &b.others) == Rhythm::Different))
+    }
+
     /// The zones now. Call it often; true when a session was just closed (kept or not).
     pub fn step(&mut self, book: &mut Book, now: i64, readings: &[Reading], idle_ms: i64) -> bool {
         // After the PC slept, the gap is not contact.
@@ -504,6 +550,7 @@ impl Tracker {
         self.depth = 0.0;
         // Something is in a pussy, in an ass.
         let mut both = [false; 2];
+        let mut cocks: BTreeSet<&str> = BTreeSet::new();
         for r in readings {
             // The wearer's own plug in their own socket is counted at the socket.
             let own = if r.kind == ZoneKind::Plug { 0.0 } else { r.depth[0] };
@@ -538,6 +585,8 @@ impl Tracker {
             if r.kind == ZoneKind::Socket {
                 both[0] |= vaginal(r.name) || self.pussy.contains(r.name);
                 both[1] |= anal(r.name);
+            } else if self.cocks.contains(r.name) {
+                cocks.insert(r.name);
             }
             self.depth = self.depth.max(depth);
             // They in the wearer, or the wearer in them.
@@ -577,11 +626,14 @@ impl Tracker {
         }
         if self.depth > 0.0 {
             let pace = self.pace(now);
+            let pair = self.apart(&company);
             let steady = self.recent.len() >= PACE_RECORD;
             if let Some(s) = &mut book.now {
                 s.end = now;
                 s.sum.contact(self.depth, dt);
                 s.sum.both_ms += if both == [true; 2] { dt } else { 0 };
+                s.sum.cocks_ms += if cocks.len() > 1 { dt } else { 0 };
+                s.sum.pair_ms += if pair { dt } else { 0 };
                 if steady {
                     s.fastest = s.fastest.max(pace);
                 }
@@ -625,6 +677,17 @@ impl Part {
     }
 }
 
+/// One hole or plug on the Stats page.
+#[derive(Debug, Clone, Serialize)]
+pub struct ZoneRow {
+    pub kind: ZoneKind,
+    pub name: String,
+    /// From the kept sessions, by the day each began.
+    pub today: Sum,
+    pub week: Sum,
+    pub total: Sum,
+}
+
 /// What the bridge window's Stats page shows.
 #[derive(Debug, Clone, Serialize)]
 pub struct View {
@@ -635,12 +698,16 @@ pub struct View {
     pub records: Records,
     /// The last 14 days, oldest first: the date and what happened.
     pub days: Vec<(String, Sum)>,
-    /// Most thrusts first, each with its average depth.
-    pub zones: Vec<(ZoneSum, f32)>,
+    /// Most thrusts first.
+    pub zones: Vec<ZoneRow>,
     /// Newest first, each with its average depth.
     pub sessions: Vec<(Session, f32)>,
     pub pussy: Part,
     pub cock: Part,
+    /// Each cock by its name.
+    pub cocks: Vec<(String, Part)>,
+    pub synced: u32,
+    pub synced_most: u8,
 }
 
 impl View {
@@ -649,18 +716,29 @@ impl View {
         let b = book.with_now();
         let today = day_of(now);
         let date = |d| NaiveDate::from_num_days_from_ce_opt(d).map(|d| d.to_string()).unwrap_or_default();
-        let mut zones: Vec<_> = b.zones.iter().map(|z| (z.clone(), z.sum.average())).collect();
-        zones.sort_by(|a, b| (b.0.sum.thrusts, b.0.sum.ms).cmp(&(a.0.sum.thrusts, a.0.sum.ms)));
+        let since = |z: &ZoneSum, days: i32| {
+            let mut sum = Sum::default();
+            for s in b.sessions.iter().filter(|s| (today - days + 1..=today).contains(&day_of(s.start))) {
+                s.zones.iter().filter(|o| o.kind == z.kind && o.name == z.name).for_each(|o| sum.add(&o.sum));
+            }
+            sum
+        };
+        let mut zones: Vec<_> =
+            b.zones.iter().map(|z| ZoneRow { kind: z.kind, name: z.name.clone(), today: since(z, 1), week: since(z, 7), total: z.sum.clone() }).collect();
+        zones.sort_by_key(|z| std::cmp::Reverse((z.total.thrusts, z.total.ms)));
         Self {
             today: b.last_days(1, now),
             week: b.last_days(7, now),
             average: b.total.average(),
+            synced: b.synced,
+            synced_most: b.synced_most,
             days: (today - 13..=today).map(|d| (date(d), b.days.get(&d).cloned().unwrap_or_default())).collect(),
             zones,
             // The one going on has its own place on the page.
             sessions: book.sessions.iter().rev().map(|s| (s.clone(), s.sum.average())).collect(),
             pussy: Part::of(&b, now, |z| z.kind == ZoneKind::Socket && (vaginal(&z.name) || picked.contains(&z.name))),
             cock: Part::of(&b, now, |z| z.kind == ZoneKind::Plug && is_cock(&z.name)),
+            cocks: b.zones.iter().filter(|z| z.kind == ZoneKind::Plug && is_cock(&z.name)).map(|z| (z.name.clone(), Part::of(&b, now, |o| o.kind == z.kind && o.name == z.name))).collect(),
             total: b.total,
             records: b.records,
         }
@@ -773,7 +851,7 @@ mod tests {
         r.thrusts(6, "A", false);
         let v = View::of(&r.book, r.now, &BTreeSet::new());
         assert_eq!((v.today.thrusts, v.week.thrusts, v.total.thrusts, v.total.sessions), (16, 16, 16, 2));
-        assert_eq!((v.days.len(), v.sessions.len(), v.zones[0].0.sum.thrusts), (14, 1, 16));
+        assert_eq!((v.days.len(), v.sessions.len(), v.zones[0].total.thrusts), (14, 1, 16));
         assert_eq!(r.book.total.thrusts, 10, "looking changes nothing");
         r.book.save(&path).unwrap();
         let b = Book::load(&path);
@@ -884,6 +962,10 @@ mod tests {
         r.rest(IDLE + 1000);
         let v = View::of(&r.book, r.now + 86_400_000, &BTreeSet::new());
         assert_eq!((v.pussy.today.clone(), v.pussy.total.thrusts), (Sum::default(), 40));
+        let z = &v.zones[0];
+        assert_eq!((z.name.as_str(), &z.today, z.week.thrusts, z.week.deepest, z.total.thrusts), ("Pussy", &Sum::default(), 40, 0.8, 40));
+        let z = &View::of(&r.book, r.now + 8 * 86_400_000, &BTreeSet::new()).zones[0];
+        assert_eq!((&z.week, z.total.thrusts), (&Sum::default(), 40));
         // Out for long starts a new stay, a slip doesn't.
         let mut r = Rig::new();
         r.thrusts(10, "Pussy", false);

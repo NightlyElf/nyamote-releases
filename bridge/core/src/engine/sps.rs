@@ -9,10 +9,10 @@ use nyamote_protocol::value::{ParamKind, Value};
 use rand::Rng;
 use serde::Serialize;
 
+use super::cocks::Cock;
 use super::{Action, Engine, OscOut};
 use crate::depth::{self, Zone, ZoneKind};
 use crate::integrations::xsoverlay::Topic;
-use crate::finish::Finish;
 use crate::pregnancy::Plan;
 use crate::species::{balls_factor, Body};
 use crate::spstats::{amount, Book, Reading, Records, Sum, Tracker, View};
@@ -49,12 +49,14 @@ pub struct SpsLive {
     pub pace: u16,
     /// The session going on: thrusts, and seconds from its first to its last contact.
     pub session: Option<(u64, u64)>,
-    /// What the wearer would come now, in ml; 0 when that isn't counted.
+    /// What the wearer would come now, all cocks together, in ml; 0 when that isn't counted.
     pub shot: f64,
     /// What it goes by: the height in metres, if VRChat told it, and how full they are in percent.
     pub tall: Option<f32>,
     pub full: u8,
-    /// The avatar's cum effect.
+    /// Each cock of theirs, when they have more than one.
+    pub cocks: Vec<CockLive>,
+    /// The avatar's cum effect, or one per cock.
     pub effect: Option<String>,
     /// How it gets hard, its throbbing, and what fills its condom.
     pub erect: Option<String>,
@@ -64,7 +66,15 @@ pub struct SpsLive {
     pub rev: u32,
 }
 
-/// What the wearer comes now: ml, and whether eggs come with it.
+/// One of several cocks: what it would come now, and how full it is.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct CockLive {
+    pub name: String,
+    pub shot: f64,
+    pub full: u8,
+}
+
+/// What a cock comes now: ml, and whether eggs come with it.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Shot {
     pub ml: f64,
@@ -80,8 +90,11 @@ pub(super) struct Sps {
     /// The avatar's zones, when something here wants them: the stats, the thrust counter or a pregnancy.
     pub zones: Vec<Zone>,
     tracker: Tracker,
-    /// Follows the wearer's own plug.
-    finish: Finish,
+    /// The wearer's own, each followed by itself. There is always one.
+    pub cocks: Vec<Cock>,
+    /// The avatar they were noticed on, and when they were last looked at.
+    pub cocks_of: String,
+    pub cocks_at: i64,
     pub live: SpsLive,
     shown_at: i64,
     sent: Option<SpsStats>,
@@ -96,19 +109,26 @@ pub(super) struct Sps {
 }
 
 impl Sps {
-    /// The wearer finished, in the session going on. False without one.
-    fn came(&mut self, shot: Shot, now: i64, tune: &Tuning) -> bool {
-        let Some(n) = &mut self.book.now else { return false };
-        n.sum.came += 1;
-        n.sum.ml += shot.ml;
-        if shot.eggs {
-            n.sum.eggs += u64::from(rand::thread_rng().gen_range(tune.eggs[0]..=tune.eggs[1]));
-        }
-        if let Some(mins) = shot.rest {
-            self.book.reserve.finish(now, mins, tune.keeps, tune.least);
+    /// These cocks of the wearer finished, in the session going on: how many eggs came with each. `None` without one.
+    pub(super) fn came(&mut self, done: &[(usize, Shot)], now: i64, tune: &Tuning) -> Option<Vec<u32>> {
+        let mut all = Vec::new();
+        for (i, shot) in done {
+            let eggs = if shot.eggs { rand::thread_rng().gen_range(tune.eggs[0]..=tune.eggs[1]) } else { 0 };
+            if !self.book.came(self.cocks.get(*i).map_or("", |c| &c.name), shot.ml, u64::from(eggs)) {
+                return None;
+            }
+            all.push(eggs);
+            if let Some(mins) = shot.rest {
+                self.book.reserve_mut(*i).finish(now, mins, tune.keeps, tune.least);
+            }
         }
         self.live.rev += 1;
-        true
+        Some(all)
+    }
+
+    /// Which plugs count as the wearer's own cocks.
+    pub(super) fn follow_cocks(&mut self, names: std::collections::BTreeSet<String>) {
+        self.tracker.cocks = names;
     }
 }
 
@@ -185,6 +205,7 @@ impl Engine {
         self.sps.live.rev += 1;
         self.sps.shown_at = 0;
         self.sps.sent_at = 0;
+        self.close_forget_swallowed();
         vec![Action::SaveSps(Box::default())]
     }
 
@@ -216,6 +237,7 @@ impl Engine {
         s.shown_at = 0;
         self.sps.tracker.pussy = self.body().map(|b| b.pussy.clone()).unwrap_or_default();
         self.refresh_body();
+        self.refresh_cocks();
         self.refresh_vore();
         self.refresh_kink();
         self.refresh_react();
@@ -224,19 +246,14 @@ impl Engine {
         self.refresh_arousal();
     }
 
-    /// By their height, species and balls, how long they rested, and who they digested.
-    fn shot(&self, now: i64) -> Shot {
-        self.shot_of(self.body(), self.last_tall(), self.balls_now(), now)
-    }
-
-    /// The same for any avatar of theirs.
-    pub(super) fn shot_of(&self, body: Option<&Body>, tall: Option<f32>, balls: Option<f32>, now: i64) -> Shot {
+    /// By their height, species and balls, how long this cock rested, and who they digested. For any avatar of theirs.
+    pub(super) fn shot_of(&self, body: Option<&Body>, tall: Option<f32>, balls: Option<f32>, cock: usize, now: i64) -> Shot {
         let (species, tune) = (body.map(Body::kind).unwrap_or_default(), self.tune());
         let cfg = &self.integ.settings.adult.sps;
         let (more, sooner) = self.kink_more();
         let rest = cfg.recover.then_some(cfg.recover_min.clamp(5, 600) / sooner);
-        let full = rest.map_or(1.0, |mins| self.sps.book.reserve.now(now, mins, tune.least));
-        let ml = amount(tall, tune.ml) * tune.kind(species).much * balls_factor(balls, tune.balls) * self.vore_boost() * more * full;
+        let full = rest.map_or(1.0, |mins| self.sps.book.reserve_of(cock).now(now, mins, tune.least));
+        let ml = amount(tall, tune.ml) * tune.kind(species).times() * balls_factor(balls, tune.balls) * self.vore_boost() * more * full;
         Shot { ml, eggs: body.is_some_and(|b| b.lays(tune)), full, rest }
     }
 
@@ -256,6 +273,7 @@ impl Engine {
         };
         let deepest = depths.iter().flatten().copied().fold(0.0, f32::max);
         self.count_depth(deepest, Instant::now());
+        self.cocks_watch(&zones, &depths, now);
         self.preg_watch(&mut out, &zones, &depths, now);
         let kink = self.kink_tick(&mut out, &zones, &depths, now);
         let vore = self.vore_tick(&mut out, &zones, &depths, now) || kink;
@@ -266,6 +284,7 @@ impl Engine {
         if self.near_tick(&mut out, &zones, &depths, now) {
             self.vore_save(&mut out);
         }
+        let vore = self.close_tick(&mut out, now) || vore;
         self.vest_tick(&mut out, deepest);
         self.voice_watch(&mut out, &zones, &depths, now);
         self.teach_tick(&mut out, now);
@@ -295,9 +314,7 @@ impl Engine {
         self.taken_watch(&mut out, &zones, &depths, now);
         let readings: Vec<Reading> =
             zones.iter().zip(depths).map(|(z, depth)| Reading { kind: z.kind, name: &z.name, depth }).collect();
-        let plug = readings.iter().filter(|r| r.kind == ZoneKind::Plug).flat_map(|r| r.depth).fold(0.0, f32::max);
         let cock = self.has_cock();
-        let shot = cock.then(|| self.shot(now));
         // Rounded, so the window isn't redrawn for a hair.
         let tall = self.last_tall().filter(|_| cock).map(|m| (m * 100.0).round() / 100.0);
         let s = &mut self.sps;
@@ -307,8 +324,16 @@ impl Engine {
         s.tracker.partner_ms = cfg.partners.then(|| partner_ms(cfg.partner_s));
         let closed = s.tracker.step(&mut s.book, now, &readings, idle);
         // Told from how it ends, like someone finishing in the wearer.
-        let came = shot.filter(|_| s.finish.step(plug, &Plan::default(), now)).is_some_and(|shot| s.came(shot, now, self.tunes.now()));
+        let mut done = Vec::new();
+        for (i, c) in s.cocks.iter_mut().enumerate().filter(|_| cock) {
+            if c.finish.step(c.depth[0].max(c.depth[1]), &Plan::default(), now) {
+                done.push(i);
+            }
+        }
         s.zones = zones;
+        let more = self.vore_boost() > 1.0;
+        let came = !done.is_empty() && self.cocks_came(&mut out, &done, now);
+        let s = &mut self.sps;
         if closed {
             s.live.rev += 1;
         }
@@ -317,13 +342,9 @@ impl Engine {
             out.push(Action::SaveSps(Box::new(s.book.clone())));
         }
         if came {
-            let more = self.vore_boost() > 1.0;
-            self.cum_start(&mut out, false, more);
-            let ml = shot.map_or(0.0, |s| s.ml);
-            self.near_finished(ml);
-            self.react_came(ml);
-            self.arousal_came(&mut out, now);
-            self.vore_spent(&mut out);
+            for i in done {
+                self.cum_start(&mut out, false, more, Some(i));
+            }
         }
         if closed && self.sps.book.total.sessions > sessions {
             self.sps_news(&mut out, &records);
@@ -333,6 +354,8 @@ impl Engine {
             return (out, vore);
         }
         s.shown_at = now;
+        let shots = if cock { self.shots(now) } else { Vec::new() };
+        let once: Vec<Shot> = self.all_at_once().into_iter().filter_map(|i| shots.get(i).copied()).collect();
         let s = &mut self.sps;
         let session = s.book.now.as_ref().map(|n| (n.sum.thrusts, (n.length_ms() / 1000) as u64));
         let live = SpsLive {
@@ -341,10 +364,11 @@ impl Engine {
             depth: percent(s.tracker.depth),
             pace: s.tracker.pace(now),
             session,
-            shot: shot.map_or(0.0, |s| s.ml),
+            shot: once.iter().map(|s| s.ml).sum(),
             tall,
-            full: shot.map_or(0, |s| percent(s.full as f32)),
-            effect: self.cum.effect.clone(),
+            full: percent(once.iter().map(|s| s.full as f32).sum::<f32>() / once.len().max(1) as f32),
+            cocks: if shots.len() > 1 { s.cocks.iter().zip(&shots).map(|(c, s)| CockLive { name: c.name.clone(), shot: s.ml, full: percent(s.full as f32) }).collect() } else { Vec::new() },
+            effect: self.cum.shown(),
             throb: self.react.parts.throb.clone().or_else(|| self.react.parts.throb_speed.clone()),
             erect: self.react.parts.erect.as_ref().map(|e| e.name.clone()),
             condom: self.react.parts.fill.as_ref().map(|f| f.0.clone()),
@@ -365,17 +389,16 @@ impl Engine {
         self.integ.settings.adult.sps.enabled && self.has_cock()
     }
 
-    /// They said that they finished. True when it counted, false when it was already.
-    pub(super) fn sps_said(&mut self, out: &mut Vec<Action>, now: i64) -> bool {
-        if !self.sps_cock() || self.sps.book.now.is_none() || !self.sps.finish.said(now) {
+    /// They said that they finished: that is all of their cocks at once, or only this one. True when one counted, false
+    /// when it was already.
+    pub(super) fn sps_said(&mut self, out: &mut Vec<Action>, now: i64, only: Option<usize>) -> bool {
+        if !self.sps_cock() || self.sps.book.now.is_none() {
             return false;
         }
-        let shot = self.shot(now);
-        if self.sps.came(shot, now, self.tunes.now()) {
-            self.near_finished(shot.ml);
-            self.react_came(shot.ml);
-            self.arousal_came(out, now);
-            self.vore_spent(out);
+        let which = only.map_or_else(|| self.all_at_once(), |i| vec![i]);
+        let done: Vec<usize> = which.into_iter().filter(|i| self.sps.cocks.get_mut(*i).is_some_and(|c| c.finish.said(now))).collect();
+        if !self.cocks_came(out, &done, now) {
+            return false;
         }
         self.sps.saved_at = now;
         out.push(Action::SaveSps(Box::new(self.sps.book.clone())));
@@ -648,7 +671,7 @@ mod tests {
         let finish = |r: &mut Rig| {
             r.e.on_param("OGB/Pen/P/PenOthers", Value::Float(0.8));
             r.ticks(5);
-            assert!(r.e.sps_said(&mut Vec::new(), r.now));
+            assert!(r.e.sps_said(&mut Vec::new(), r.now, None));
             r.e.on_param("OGB/Pen/P/PenOthers", Value::Float(0.0));
             // A bit more than a minute, so the next one counts.
             r.ticks(1300);
@@ -718,7 +741,7 @@ mod tests {
         assert!(live(&r).eggs);
         r.e.on_param("OGB/Pen/HorseCock/PenOthers", Value::Float(0.8));
         r.ticks(5);
-        assert!(r.e.sps_said(&mut Vec::new(), r.now));
+        assert!(r.e.sps_said(&mut Vec::new(), r.now, None));
         let sum = r.e.sps_view(r.now).total;
         assert_eq!((sum.came, sum.ml.round()), (1, 200.0));
         assert!((4..=12).contains(&sum.eggs), "{}", sum.eggs);
@@ -738,9 +761,9 @@ mod tests {
         r.e.on_param("Cock/BallSize", Value::Float(0.9));
         r.e.vore.book.was.entry(AV.into()).or_default().insert("Cock/BallSize".into(), 0.2);
         assert_eq!(r.e.balls(), Some(0.2));
-        assert_eq!(r.e.shot(r.now).ml, own);
+        assert_eq!(r.e.shots(r.now)[0].ml, own);
         r.e.vore.book.was.clear();
-        assert!(r.e.shot(r.now).ml > own, "the wearer's own choice does count");
+        assert!(r.e.shots(r.now)[0].ml > own, "the wearer's own choice does count");
     }
 
     #[test]

@@ -1371,7 +1371,7 @@ mod tests {
         for left in [2, 1, 0, 0] {
             r.e.on_param("OGB/Pen/Shaft/PenOthers", Value::Float(0.8));
             r.run(1);
-            assert!(r.e.sps_said(&mut Vec::new(), r.now));
+            assert!(r.e.sps_said(&mut Vec::new(), r.now, None));
             assert_eq!(r.e.vore.book.boost, left);
             r.e.on_param("OGB/Pen/Shaft/PenOthers", Value::Float(0.0));
             r.run(400);

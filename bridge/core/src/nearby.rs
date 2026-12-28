@@ -25,6 +25,8 @@ pub const AT_MOUTH: &str = "Nyamote/Near/Mouth";
 pub const OPEN: &str = "Nyamote/Vore/Open";
 pub const BELLY: &str = "Nyamote/Touch/Belly";
 pub const HUG: &str = "Nyamote/Touch/Hug";
+/// The wearer's own hand on someone else's head. Since our package 2.5.0.
+pub const REACH: &str = "Nyamote/Touch/Reach";
 /// Buttons in the avatar's menu: share the panel, partner up, and yes to the one question that waits.
 pub const SHARE: &str = "Nyamote/Near/Share";
 pub const PARTNER: &str = "Nyamote/Near/Partner";
@@ -49,7 +51,7 @@ const STEPS: usize = 5;
 const TIMES: usize = 2;
 const MAX_WAITING: usize = 12;
 
-/// What the wearer tells and hears. All off until they turn it on.
+/// What the wearer tells and hears. All off until they turn it on; `carry` goes along with `finish`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NearbySettings {
@@ -57,8 +59,11 @@ pub struct NearbySettings {
     pub vore: bool,
     /// Whoever ate the wearer may digest them.
     pub digest: bool,
-    /// Finishing inside someone, and how much.
+    /// Finishing inside someone, how much, and what the wearer is.
     pub finish: bool,
+    /// A pregnancy that comes of it shows the same for both, through the server while it lasts, and with whom.
+    pub carry: bool,
+    pub carry_who: LinkWho,
     /// A code of the wearer's VRChat name goes along.
     pub name: bool,
     /// A hand on the belly gets a little kick back.
@@ -69,6 +74,12 @@ pub struct NearbySettings {
     pub kinks: bool,
     /// Share the panel and partner up in game.
     pub meet: bool,
+    /// With linked partners, through the server: heat spreads, finishing together, whose milk goes where, and whose
+    /// headpats these are.
+    pub heat: bool,
+    pub both: bool,
+    pub drink: bool,
+    pub pats: bool,
     /// A partner who isn't heard for a while isn't linked any more.
     pub far: bool,
     /// What "Auto share" in the avatar's menu does by itself while it is on, and for whom.
@@ -93,11 +104,17 @@ impl Default for NearbySettings {
             vore: false,
             digest: false,
             finish: false,
+            carry: true,
+            carry_who: LinkWho::Friends,
             name: false,
             belly: false,
             hug: false,
             kinks: false,
             meet: false,
+            heat: false,
+            both: false,
+            drink: false,
+            pats: false,
             far: false,
             auto_panel: true,
             auto_partner: false,
@@ -130,6 +147,14 @@ pub enum Signal {
     AutoPartner(u16),
     /// The server's number for a toy pattern that plays, said for as long as it does.
     Pattern(u16),
+    /// What the sender is, right before a finish: its place in `Species::ALL`.
+    Is(u16),
+    /// A finish with this much arrived.
+    Got(u16),
+    /// Nobody said so: the same finish once more.
+    FinishAgain(u16),
+    /// The server's number for sharing how it goes with whoever finished in the sender.
+    Carry(u16),
     /// The server's number for a wearer whose partners may be close. Kind 16.
     Together(u16),
     /// The sender milks whoever is close, gives them a treat, or says a command: see [`say`].
@@ -160,6 +185,10 @@ impl Signal {
             Self::Treat => (14, 0),
             Self::Command(n) => (15, n),
             Self::Together(n) => (16, n),
+            Self::Is(n) => (17, n),
+            Self::Got(n) => (18, n),
+            Self::FinishAgain(n) => (19, n),
+            Self::Carry(n) => (20, n),
             Self::Inside(n) => (24, n),
             Self::Taking(n) => (25, n),
         }
@@ -184,6 +213,10 @@ impl Signal {
             14 => Self::Treat,
             15 => Self::Command(value),
             16 => Self::Together(value),
+            17 => Self::Is(value),
+            18 => Self::Got(value),
+            19 => Self::FinishAgain(value),
+            20 => Self::Carry(value),
             24 => Self::Inside(value),
             25 => Self::Taking(value),
             _ => return None,
@@ -463,7 +496,7 @@ mod tests {
 
     #[test]
     fn what_a_newer_version_says_is_left_out() {
-        assert_eq!(Signal::of(20, 1), None);
+        assert_eq!(Signal::of(31, 1), None);
         assert_eq!(Signal::of(2, 3), Some(Signal::Eat { kind: VoreKind::Anal, digests: false }));
         assert_eq!(Signal::of(4, 900), Some(Signal::Digest(100)));
         assert_ne!(code("Luna"), code("luna"));

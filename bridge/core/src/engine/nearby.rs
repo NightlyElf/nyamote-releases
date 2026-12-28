@@ -3,6 +3,7 @@
 //! yes (`pattern.rs`).
 
 use nyamote_protocol::bridge::{LinkKind, VoreKind, VoreStage};
+use nyamote_protocol::close::Given;
 use nyamote_protocol::value::{ParamKind, Value};
 use rand::Rng;
 use serde::Serialize;
@@ -13,7 +14,7 @@ use crate::depth::{Zone, ZoneKind};
 use crate::finish::IN as TOUCH;
 use crate::integrations::vest::VestCmd;
 use crate::integrations::xsoverlay::Topic;
-use crate::nearby::{code, Ear, NearbySettings, Signal, Voice, AT_MOUTH, AUTO, BELLY, DO, HUG, IN, OPEN, OUT, PATTERN, WIDE};
+use crate::nearby::{code, Ear, NearbySettings, Signal, Voice, AT_MOUTH, AUTO, BELLY, DO, HUG, IN, OPEN, OUT, PATTERN, REACH, WIDE};
 use crate::vore::End;
 
 /// They were at the mouth, or between the breasts, this long ago at most when they got eaten.
@@ -124,6 +125,21 @@ impl Engine {
         n.voice.busy() || n.ear.busy() || n.wide.busy()
     }
 
+    /// The wearer's avatar says nothing, and none close to it did for `ms`.
+    pub(super) fn near_quiet(&self, ms: i64, now: i64) -> bool {
+        self.nearby.voice.idle() && self.nearby.ear.quiet(ms, now)
+    }
+
+    /// Someone was in the wearer lately, in any hole.
+    pub(super) fn near_felt(&self) -> bool {
+        self.nearby.with[IN_ME].lately(self.nearby.now)
+    }
+
+    /// The wearer's avatar is saying something.
+    pub(super) fn near_talks(&self) -> bool {
+        self.nearby.voice.busy()
+    }
+
     /// Before or after something that others may put a name to.
     fn near_name(&mut self) {
         if self.near_cfg().is_some_and(|n| n.name) {
@@ -133,12 +149,33 @@ impl Engine {
         }
     }
 
-    /// The wearer finished, with this much.
-    pub(super) fn near_finished(&mut self, ml: f64) {
-        let lately = self.cum.plug_at().is_some_and(|t| self.nearby.now - t <= LATELY);
+    /// How long the wearer is in someone (`out`) or someone in them, in ms, if they were lately.
+    pub(super) fn near_age(&self, out: bool) -> Option<u32> {
+        let (w, now) = (&self.nearby.with[if out { IN_THEM } else { IN_ME }], self.nearby.now);
+        w.lately(now).then(|| (now - w.since).clamp(0, i64::from(u32::MAX)) as u32)
+    }
+
+    /// The wearer finished in someone, with this much and so many eggs, once for each cock.
+    pub(super) fn near_finished(&mut self, out: &mut Vec<Action>, shots: &[(f64, u32)]) {
+        let lately = !shots.is_empty() && self.cum.plug_at().is_some_and(|t| self.nearby.now - t <= LATELY);
         if lately && self.near_cfg().is_some_and(|n| n.finish) {
             self.near_name();
-            self.near_say(Signal::Finish(ml.round().clamp(1.0, f64::from(u16::MAX)) as u16));
+            self.carry_kind();
+            let (mut said, now) = (Vec::new(), self.nearby.now);
+            let mut given = Vec::new();
+            for (ml, eggs) in shots {
+                // Each differs by a drop, so an answer is about one of them.
+                let mut ml = ml.round().clamp(1.0, f64::from(u16::MAX - 8)) as u16;
+                while said.contains(&ml) {
+                    ml += 1;
+                }
+                said.push(ml);
+                given.push(Given { ml, eggs: *eggs });
+                self.near_say(Signal::Finish(ml));
+                self.carry_gave(ml, now);
+            }
+            let age = self.near_age(true);
+            self.close_gave(out, given, age);
         }
     }
 
@@ -178,6 +215,12 @@ impl Engine {
             // Letting go of the button is 0.
             if n >= 1.0 && before.is_some_and(|b| b.as_f32() != n) {
                 self.kink_near(out, n as u8);
+            }
+            return;
+        }
+        if name == REACH {
+            if value.as_f32() > 0.5 && before.is_some_and(|b| b.as_f32() <= 0.5) {
+                self.close_reached(out);
             }
             return;
         }
@@ -230,6 +273,7 @@ impl Engine {
         }
         self.meet_tick(out, now);
         self.pattern_tick(out, now);
+        self.carry_say(now);
         self.together_tick(out, now);
         if let Some(byte) = self.nearby.voice.tick(now) {
             self.near_show(out, byte);
@@ -379,19 +423,21 @@ impl Engine {
                 self.nearby.shaken_at = now;
                 self.vore_shake_one(id)
             }
-            Signal::Finish(ml) if cfg.finish => {
-                let mut who = self.near_who();
-                if let ([one], true) = (&self.nearby.with[IN_ME].names[..], who.is_empty()) {
-                    who = one.clone();
-                }
-                self.kink_told();
-                self.preg_told(out, f64::from(ml), who);
-                self.taken_told(out, f64::from(ml), now);
-                // They want to know in whom.
-                let w = &self.nearby.with[IN_ME];
-                if w.lately(now) && w.said_at.is_none_or(|t| !(0..NAME_FOR).contains(&(now - t))) {
-                    self.near_tell(IN_ME);
-                }
+            Signal::Is(n) if cfg.finish => {
+                self.carry_is(n, now);
+                false
+            }
+            Signal::Got(ml) => {
+                self.carry_got(ml);
+                false
+            }
+            Signal::Carry(code) => {
+                self.carry_code_heard(out, code, now);
+                false
+            }
+            Signal::Finish(ml) | Signal::FinishAgain(ml) if cfg.finish => {
+                let again = matches!(signal, Signal::FinishAgain(_)) || self.close_told(ml, now);
+                self.near_came(out, ml, again);
                 false
             }
             Signal::Inside(n) | Signal::Taking(n) => {
@@ -451,6 +497,28 @@ impl Engine {
         }
     }
 
+    /// Someone close finished with this much. `again`: it may have been told before.
+    pub(super) fn near_came(&mut self, out: &mut Vec<Action>, ml: u16, again: bool) {
+        let now = self.nearby.now;
+        // Only whoever was finished in answers.
+        let felt = self.nearby.with[IN_ME].lately(now);
+        if felt && !self.carry_heard(ml, again, now) {
+            return;
+        }
+        let mut who = self.near_who();
+        if let ([one], true) = (&self.nearby.with[IN_ME].names[..], who.is_empty()) {
+            who = one.clone();
+        }
+        self.kink_told();
+        self.preg_told(out, f64::from(ml), who);
+        self.taken_told(out, f64::from(ml), now);
+        // They want to know in whom.
+        let w = &self.nearby.with[IN_ME];
+        if w.lately(now) && w.said_at.is_none_or(|t| !(0..NAME_FOR).contains(&(now - t))) {
+            self.near_tell(IN_ME);
+        }
+    }
+
     /// The name that was said lately, empty for none.
     fn near_who(&self) -> String {
         self.nearby.named.as_ref().filter(|(_, t)| self.nearby.now - t <= NAME_FOR).map(|n| n.0.clone()).unwrap_or_default()
@@ -467,7 +535,9 @@ mod tests {
     use crate::integrations::IntegrationSettings;
     use crate::pregnancy::Chance;
     use crate::vrclog::LogEvent;
-    use nyamote_protocol::bridge::BridgeMsg;
+    use crate::species::Species;
+    use nyamote_protocol::bridge::{BridgeMsg, ServerMsg};
+    use nyamote_protocol::carry::{CarryStage, Carried};
     use ParamKind::{Bool, Float};
 
     const T0: i64 = 1_790_000_000_000;
@@ -797,8 +867,241 @@ mod tests {
         t.a.e.on_param(PLUG, Value::Float(0.8));
         t.run(2);
         let mut out = Vec::new();
-        t.a.e.sps_said(&mut out, t.now);
+        t.a.e.sps_said(&mut out, t.now, None);
         t.run(14);
+    }
+
+    /// Linked partners tell it through the server first, and their avatars say it after.
+    #[test]
+    fn a_finish_told_by_the_server_and_the_avatar_is_one() {
+        let on = |s: &mut IntegrationSettings| s.nearby.meet = true;
+        let mut t = Two::new(&on, &on);
+        t.a.e.on_server(ServerMsg::Together { names: vec!["BoN".into()] }, std::time::Instant::now());
+        t.b.e.on_server(ServerMsg::Together { names: vec!["AshN".into()] }, std::time::Instant::now());
+        t.b.e.on_param(SOCKET, Value::Float(0.8));
+        t.a.e.on_param(PLUG, Value::Float(0.8));
+        t.run(3);
+        let (mut out, now) = (Vec::new(), t.now);
+        t.a.e.sps_said(&mut out, now, None);
+        let what = out.iter().find_map(|a| if let Action::Server(BridgeMsg::Close { what }) = a { Some(what.clone()) } else { None }).expect("told");
+        t.b.e.on_server(ServerMsg::Close { from: "AshN".into(), what }, std::time::Instant::now());
+        let wait = |t: &Two| t.b.e.slot().unwrap().wait.as_ref().map(|w| (w.times, w.ml));
+        let ml = t.a.e.sps.book.now.as_ref().unwrap().sum.ml.round();
+        assert_eq!(wait(&t), Some((1, ml)), "at once");
+        t.run(40);
+        assert_eq!(wait(&t), Some((1, ml)), "and still one");
+        assert_eq!(t.b.e.sps_view(t.now).total.creampies, 1);
+        assert_eq!(t.b.e.slot().unwrap().wait.as_ref().unwrap().tries, [["Ash"]], "with the name from VRChat, once it is known");
+    }
+
+    #[test]
+    fn two_cocks_in_the_same_person_are_two_shots_there() {
+        let mut t = Two::new(&|_| (), &|_| ());
+        const MORE: &str = "OGB/Pen/Second/PenOthers";
+        let mut desc = t.a.e.last.avatar.clone().map(|l| nyamote_protocol::oscquery::AvatarDesc { id: Some(l.id), name: l.name, params: l.params }).unwrap();
+        desc.params.push(nyamote_protocol::ParamInfo { name: MORE.into(), kind: ParamKind::Float, value: None, access: nyamote_protocol::Access::Read });
+        t.a.e.on_avatar(desc);
+        t.run(12);
+        t.a.e.on_param(MORE, Value::Float(0.8));
+        finish(&mut t);
+        t.run(10);
+        let (w, ml) = (t.b.e.slot().unwrap().wait.clone().unwrap(), t.a.e.sps.book.now.as_ref().unwrap().sum.ml);
+        // The second one is told with a drop more, so that an answer is about one of them.
+        assert_eq!((w.times, w.ml), (2, ml.round() + 1.0));
+    }
+
+    /// Between the two bridges, as the server does it. Ash finishes in Bo.
+    #[derive(Default)]
+    struct Between {
+        offer: Option<(u32, Carried, Vec<u16>)>,
+        id: i64,
+        seen: Vec<Carried>,
+        /// Lost on the way from now on.
+        cut: bool,
+    }
+
+    impl Between {
+        fn run(&mut self, t: &mut Two, secs: i64) {
+            for _ in 0..secs {
+                t.run(1);
+                for (bo, act) in t.a.out.split_off(0).into_iter().map(|a| (false, a)).chain(t.b.out.split_off(0).into_iter().map(|a| (true, a))) {
+                    let Action::Server(m) = act else { continue };
+                    let (mut to_a, mut to_b) = (Vec::new(), Vec::new());
+                    match m {
+                        BridgeMsg::CarryOffer { token, mls, state, .. } if bo => {
+                            self.offer = Some((token, state, mls));
+                            to_b.push(ServerMsg::CarryCode { token, code: 4711 });
+                        }
+                        BridgeMsg::CarryHeard { code: 4711, mls, .. } if !bo => {
+                            let Some((token, state, _)) = self.offer.take().filter(|o| o.2.iter().any(|m| mls.contains(m))) else { continue };
+                            self.id = self.id.max(1);
+                            self.seen.push(state.clone());
+                            to_b.push(ServerMsg::CarryTaken { token, id: self.id, name: "BoN".into() });
+                            to_a.push(ServerMsg::Carry { id: self.id, name: "BoN".into(), new: true, state });
+                        }
+                        BridgeMsg::CarryState { id, state } if bo && !self.cut => {
+                            self.seen.push(state.clone());
+                            if state.over() {
+                                to_b.push(ServerMsg::CarryEnd { id });
+                            }
+                            to_a.push(ServerMsg::Carry { id, name: "BoN".into(), new: false, state });
+                        }
+                        _ => {}
+                    }
+                    for m in to_a {
+                        t.a.e.on_server(m, std::time::Instant::now());
+                    }
+                    for m in to_b {
+                        t.b.e.on_server(m, std::time::Instant::now());
+                    }
+                }
+            }
+        }
+    }
+
+    fn sharing(chance: Chance) -> impl Fn(&mut IntegrationSettings) {
+        move |s| {
+            s.nearby.carry = true;
+            let p = &mut s.adult.pregnancy.plan;
+            (p.sire, p.chance, p.length_min, p.wait_min) = (true, chance, 60, 2);
+            s.adult.bodies.insert(super::super::tests::AV.into(), crate::species::Body { species: Some(Species::Dragon), ..Default::default() });
+        }
+    }
+
+    /// Ash finishes in Bo, who stays close until it is shared.
+    fn shared(chance: Chance) -> (Two, Between) {
+        let mut t = Two::new(&sharing(chance), &sharing(chance));
+        t.b.e.on_param(SOCKET, Value::Float(0.8));
+        t.a.e.on_param(PLUG, Value::Float(0.8));
+        t.run(2);
+        // Never by their own guess, whatever it would be.
+        t.a.e.try_tuning(Some(nyamote_protocol::tuning::Tuning { sire: if chance == Chance::Always { 0 } else { 100 }, ..Default::default() }));
+        let mut out = Vec::new();
+        let now = t.now;
+        t.a.e.sps_said(&mut out, now, None);
+        t.a.e.sire_said(&mut out, now, None);
+        let mut b = Between::default();
+        b.run(&mut t, 40);
+        assert_eq!(t.a.e.preg.book.others.len(), 1);
+        t.b.e.on_param(SOCKET, Value::Float(0.0));
+        t.a.e.on_param(PLUG, Value::Float(0.0));
+        (t, b)
+    }
+
+    #[test]
+    fn both_see_the_same_pregnancy_until_the_birth() {
+        let (mut t, mut b) = shared(Chance::Always);
+        assert_eq!(b.seen[0].stage, CarryStage::Waiting);
+        let o = t.a.e.preg_book().others[0].clone();
+        assert!(o.shared && !o.known);
+        assert_eq!(o.until, t.b.e.slot().unwrap().wait.as_ref().unwrap().until);
+        // Far apart now. The answer comes for both at once.
+        b.run(&mut t, 120);
+        let p = t.b.e.slot().unwrap().now.clone().expect("it took");
+        let o = t.a.e.preg_book().others[0].clone();
+        assert!(o.known && !o.missed && o.born.is_none());
+        assert_eq!(o.due, p.began + p.length);
+        assert_eq!((p.kin.other, t.b.e.preg_book().now.unwrap().shared), (Some(Species::Dragon), vec!["BoN".to_owned()]));
+        assert_eq!(o.babies, 0, "a surprise for both");
+        t.b.e.preg_command(PregCmd::Jump { week: 30.0 });
+        b.run(&mut t, 2);
+        let o = t.a.e.preg_book().others[0].clone();
+        assert_eq!((o.week10, o.babies), (300, p.babies));
+        t.b.e.preg_command(PregCmd::Birth);
+        b.run(&mut t, 2);
+        assert_eq!(b.seen.last().unwrap().stage, CarryStage::Born);
+        let o = t.a.e.preg_book().others[0].clone();
+        assert_eq!((o.babies, o.born, o.shared), (p.babies, Some(t.b.e.slot().unwrap().past[0].born), false));
+        assert!(t.b.e.preg.book.carries.is_empty());
+        let kin = |e: &Engine| e.preg.book.kids.iter().map(|k| k.species).collect::<Vec<_>>();
+        assert_eq!(kin(&t.a.e).len(), usize::from(p.babies));
+        assert_eq!(kin(&t.a.e), kin(&t.b.e));
+    }
+
+    #[test]
+    fn it_did_not_take_for_both() {
+        let (mut t, mut b) = shared(Chance::Never);
+        b.run(&mut t, 5);
+        let o = t.a.e.preg_book().others[0].clone();
+        assert!(o.missed && !o.shared, "{o:?}");
+        assert!(t.b.e.preg.book.carries.is_empty() || t.b.e.preg.book.carries[0].state.over());
+        assert!(b.seen.iter().all(|s| s.stage == CarryStage::Missed));
+    }
+
+    #[test]
+    fn turning_it_off_ends_it_and_says_so() {
+        let (mut t, _) = shared(Chance::Always);
+        let mut s = t.a.e.integrations().clone();
+        s.nearby.carry = false;
+        t.a.e.set_integrations(s);
+        t.run(2);
+        assert!(t.a.out.iter().any(|a| matches!(a, Action::Server(BridgeMsg::CarryOff))));
+        assert!(t.a.e.preg_book().others.is_empty(), "out of sight");
+        // The other one hears of it from the server.
+        let id = t.b.e.preg.book.carries[0].id;
+        t.b.e.on_server(ServerMsg::CarryEnd { id }, std::time::Instant::now());
+        t.run(200);
+        assert!(t.b.e.slot().unwrap().now.is_some() && t.b.e.preg.book.carries.is_empty(), "it goes on for the one who carries");
+        // The one who carries turns it off or blocks: gone for the other one, and theirs goes on.
+        let (mut t, mut b) = shared(Chance::Always);
+        b.run(&mut t, 125);
+        assert!(t.a.e.preg_book().others[0].known);
+        t.a.e.on_server(ServerMsg::CarryEnd { id: 1 }, std::time::Instant::now());
+        assert!(t.a.e.preg_book().others.is_empty() && t.b.e.slot().unwrap().now.is_some());
+        // On along with the finishes, unless the wearer turned it off. Then nothing goes to the server.
+        assert!(NearbySettings::default().carry && serde_json::from_str::<NearbySettings>(r#"{"finish":true}"#).unwrap().carry);
+        let mut t = Two::new(&|s| s.nearby.carry = false, &|s| s.nearby.carry = false);
+        finish(&mut t);
+        t.run(20);
+        assert!(t.a.out.iter().chain(&t.b.out).all(|a| !matches!(a, Action::Server(BridgeMsg::CarryOffer { .. } | BridgeMsg::CarryHeard { .. }))));
+    }
+
+    #[test]
+    fn a_new_connection_catches_up_on_both_sides() {
+        let (mut t, mut b) = shared(Chance::Always);
+        b.cut = true;
+        b.run(&mut t, 125);
+        assert!(!t.a.e.preg_book().others[0].known, "nothing by itself");
+        b.cut = false;
+        t.b.e.on_disconnected(super::super::Link::Connecting);
+        t.b.e.on_connected();
+        t.a.e.on_disconnected(super::super::Link::Connecting);
+        t.a.e.on_connected();
+        t.run(1);
+        assert!(t.a.out.iter().any(|a| matches!(a, Action::Server(BridgeMsg::CarryHello { ids }) if ids == &[1])));
+        assert!(t.b.out.iter().any(|a| matches!(a, Action::Server(BridgeMsg::CarryState { id: 1, state }) if state.stage == CarryStage::Pregnant)));
+    }
+
+    #[test]
+    fn a_lost_finish_is_said_again_and_counts_once() {
+        for lost in [true, false] {
+            let mut t = Two::new(&|_| (), &|_| ());
+            t.b.e.on_param(SOCKET, Value::Float(0.8));
+            t.a.e.on_param(PLUG, Value::Float(0.8));
+            t.run(2);
+            let now = t.now;
+            t.a.e.sps_said(&mut Vec::new(), now, None);
+            for _ in 0..70 {
+                t.run(1);
+                // The first time nothing gets there, or no answer comes back.
+                if t.now - now < 20_000 {
+                    if lost { t.b.air.clear() } else { t.a.air.clear() }
+                }
+            }
+            let w = t.b.e.slot().unwrap().wait.clone().expect("it got there");
+            assert_eq!((w.times, w.ml), (1, t.a.e.sps.book.now.as_ref().unwrap().sum.ml.round()), "{lost}");
+        }
+    }
+
+    #[test]
+    fn someone_next_to_them_offers_and_answers_nothing() {
+        let mut t = Two::new(&sharing(Chance::Always), &sharing(Chance::Always));
+        t.a.e.on_param(PLUG, Value::Float(0.8));
+        t.run(2);
+        let now = t.now;
+        t.a.e.sps_said(&mut Vec::new(), now, None);
+        t.run(30);
+        assert!(!t.b.out.iter().any(|a| matches!(a, Action::Server(BridgeMsg::CarryOffer { .. }))));
     }
 
     #[test]
@@ -815,7 +1118,7 @@ mod tests {
             t.b.e.on_param(SOCKET, Value::Float(socket));
             t.a.e.on_param(PLUG, Value::Float(0.8));
             t.run(2);
-            t.a.e.sps_said(&mut Vec::new(), t.now);
+            t.a.e.sps_said(&mut Vec::new(), t.now, None);
             t.run(14);
             assert!(t.b.e.slot().is_none_or(|s| s.wait.is_none()), "{a} {b} {socket}");
         }

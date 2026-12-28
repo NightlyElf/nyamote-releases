@@ -16,7 +16,7 @@ use super::pregmore::{day_time, Hole, More};
 use super::robot;
 use super::{Action, Engine, OscOut, UiEvent, Vrc};
 use crate::depth::{Zone, ZoneKind};
-use crate::finish::{Came, Finish, AGAIN, IN, NEAR_MS};
+use crate::finish::{Came, Finish, Heard, AGAIN, IN, NEAR_MS};
 use crate::integrations::xsoverlay::Topic;
 use crate::integrations::ToySource;
 use crate::pregnancy::{vaginal, Book, Chance, Happened, Kin, Mood, Moves, Now, Past, Plan, Slot, BORN, LABOR_FROM};
@@ -180,6 +180,8 @@ struct Just {
     named: bool,
     /// The try it became: the pregnancy, when its wait began, and which one of its tries.
     put: Option<(String, i64, Option<usize>)>,
+    /// Others that finished while the wearer was asked: one answer is about all of them.
+    more: Vec<(Vec<String>, f64)>,
 }
 
 #[derive(Debug, Default)]
@@ -189,7 +191,6 @@ pub(super) struct Preg {
     pub(super) moves: Moves,
     finish: Finish,
     /// The wearer's own plug in someone else.
-    pub(super) finish_out: Finish,
     rev: u32,
     /// Asked the wearer whether someone finished inside, then.
     asked: Option<i64>,
@@ -313,7 +314,7 @@ impl Engine {
         p.pressing.clear();
         (p.start_held, p.stop_held) = (None, None);
         p.finish = Finish::default();
-        p.finish_out = Finish::default();
+        self.sps.cocks.iter_mut().for_each(|c| c.sire = Finish::default());
         // The birth was the other avatar's.
         p.moves.birth = None;
         p.trial = None;
@@ -620,6 +621,7 @@ impl Engine {
                 self.sps_wake(&mut out);
             }
         }
+        self.carry_tick(&mut out, now);
         let running = self.running();
         if !running {
             self.preg_save(&mut out);
@@ -880,7 +882,7 @@ impl Engine {
         if self.preg.loading {
             return;
         }
-        self.sire_watch(out, zones, depths, now);
+        self.sire_watch(out, now);
         if !self.preg_tries() || !self.running() {
             return;
         }
@@ -974,16 +976,48 @@ impl Engine {
         if !self.preg_decides() {
             return;
         }
-        if !self.preg.finish.told(true, now) {
+        match self.preg.finish.heard(now) {
+            // Nobody was in a hole that can get them pregnant.
+            None if self.near_felt() => return self.carry_put(None, now),
+            None => return,
             // Counted already, or asked about: this says more about the same one.
-            return self.preg_fix(out, Some(ml), &who, now);
+            Some(Heard::Same) => {
+                self.preg_fix(out, Some(ml), &who, now);
+                if self.preg.asked.is_none() {
+                    let put = self.preg.just.as_ref().and_then(|j| j.put.clone());
+                    self.carry_put(put, now);
+                }
+                return;
+            }
+            // It went into a hole that can't get them pregnant.
+            Some(Heard::More) if self.taken_elsewhere(now) => return self.carry_put(None, now),
+            Some(Heard::More) if self.preg.asked.is_some() => {
+                let people = if who.is_empty() { self.near_in_me() } else { vec![who] };
+                if let Some(j) = &mut self.preg.just {
+                    j.more.push((people, ml));
+                }
+                return self.taken_by_preg(out, ml, true, true, now);
+            }
+            Some(_) => {}
         }
         self.preg_noticed(Some(ml), who, now);
         // Anyone's avatar can say so.
         if self.plan().came == Came::Ask {
-            return self.preg_ask(out, now);
+            self.preg_ask(out, now);
+            if self.preg.asked.is_none() {
+                self.carry_put(None, now);
+            }
+            return;
         }
         self.preg_came(out, now);
+        self.carry_just(now);
+    }
+
+    /// What became of the last one, when their avatar told it.
+    fn carry_just(&mut self, now: i64) {
+        if let Some(put) = self.preg.just.as_ref().filter(|j| j.told).map(|j| j.put.clone()) {
+            self.carry_put(put, now);
+        }
     }
 
     /// The time the zones were last looked at, which is more often than the pregnancy.
@@ -1001,7 +1035,7 @@ impl Engine {
     fn preg_noticed(&mut self, ml: Option<f64>, who: String, now: i64) {
         let named = !who.is_empty();
         let people = if named { vec![who] } else { self.near_in_me() };
-        self.preg.just = Some(Just { at: now, ml: ml.unwrap_or_else(|| self.some_inside()), people, told: ml.is_some(), named, put: None });
+        self.preg.just = Some(Just { at: now, ml: ml.unwrap_or_else(|| self.some_inside()), people, told: ml.is_some(), named, put: None, more: Vec::new() });
     }
 
     /// Their avatar was a little later than the guess: put its amount and its name in the place of the guessed ones, once.
@@ -1030,8 +1064,21 @@ impl Engine {
     fn preg_answer(&mut self, out: &mut Vec<Action>, yes: bool) {
         self.preg.asked = None;
         if yes {
+            let more = self.preg.just.as_mut().map(|j| std::mem::take(&mut j.more)).unwrap_or_default();
+            let now = self.preg.now;
             self.preg_try(out);
+            self.carry_just(now);
+            for (people, ml) in more {
+                if let Some(j) = &mut self.preg.just {
+                    (j.people, j.ml, j.told) = (people, ml, true);
+                    self.preg_try(out);
+                    self.carry_just(now);
+                }
+            }
         } else {
+            if self.preg.just.as_ref().is_some_and(|j| j.told) {
+                self.carry_put(None, self.preg.now);
+            }
             self.preg.just = None;
         }
         self.taken_answer(out, yes);

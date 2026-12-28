@@ -87,6 +87,8 @@ pub struct NowBook {
     pub names: Vec<String>,
     pub votes: Vec<u16>,
     pub guesses: Vec<Guess>,
+    /// Who follows it on their own PC.
+    pub shared: Vec<String>,
 }
 
 /// Someone else with the wearer's baby. Before the wait is over, only that there is a wait and who it was with.
@@ -105,6 +107,13 @@ pub struct OtherView {
     pub name: Option<String>,
     pub guessed: bool,
     pub people: Vec<String>,
+    /// Their own bridge says how it goes.
+    pub shared: bool,
+    /// Or said so, and not the wearer's chance.
+    pub theirs: bool,
+    pub paused: bool,
+    pub labor: u8,
+    pub eggs: bool,
 }
 
 /// Everything the Pregnancy page asks for when [`super::PregView::rev`] changed.
@@ -247,49 +256,73 @@ impl Engine {
         self.integ.settings.pregnancy_on() && self.plan().sire
     }
 
-    pub(super) fn sire_watch(&mut self, out: &mut Vec<Action>, zones: &[Zone], depths: &[[f32; 2]], now: i64) {
+    pub(super) fn sire_watch(&mut self, out: &mut Vec<Action>, now: i64) {
         if !self.sires() {
             return;
         }
-        let depth = zones.iter().zip(depths).filter(|(z, _)| z.kind == ZoneKind::Plug).map(|(_, d)| d[1]).fold(0.0, f32::max).clamp(0.0, 1.0);
         let plan = self.plan().clone();
-        if !self.preg.finish_out.step(depth, &plan, now) {
+        // Each cock is a try of its own.
+        let mut done = 0;
+        for c in &mut self.sps.cocks {
+            if c.sire.step(c.depth[1].clamp(0.0, 1.0), &plan, now) {
+                done += 1;
+                // Nothing comes of it, so the wearer's voice still can.
+                if plan.came == Came::Param {
+                    c.sire.unused();
+                }
+            }
+        }
+        if done == 0 {
             return;
         }
         match plan.came {
-            Came::Auto => self.sired(out),
+            Came::Auto => (0..done).for_each(|_| self.sired(out)),
+            // One question at a time.
+            Came::Ask if self.preg.more.asked.is_some_and(|t| (0..AGAIN).contains(&(now - t))) => {}
             Came::Ask => {
                 self.preg.more.asked_who = self.near_in_them();
                 self.preg.more.asked = Some(now);
                 out.push(Action::Ui(UiEvent::Came));
                 self.push_apps(out);
             }
-            // Nothing came of it, so the wearer's voice still can.
-            Came::Param => self.preg.finish_out.unused(),
+            Came::Param => {}
         }
     }
 
-    /// They said that they finished in someone. True when it counted, false when it was already.
-    pub(super) fn sire_said(&mut self, out: &mut Vec<Action>, now: i64) -> bool {
+    /// They said that they finished in someone: with every cock that is in one, or with this one. True when it counted,
+    /// false when it was already.
+    pub(super) fn sire_said(&mut self, out: &mut Vec<Action>, now: i64, only: Option<usize>) -> bool {
         if !self.sires() {
             return false;
         }
-        let new = self.preg.finish_out.said(now);
+        // Whoever asks knows that a plug was in someone. When it is none of these, it is one try.
+        let all = &mut self.sps.cocks;
+        let some = all.iter().any(|c| c.lately(now));
+        let new = all.iter_mut().enumerate().filter(|(i, c)| only.map_or(if some { c.lately(now) } else { *i == 0 }, |o| o == *i)).filter_map(|(_, c)| c.sire.said(now).then_some(())).count();
         // Saying it answers the question too.
-        if !new && self.preg.more.asked.is_none() {
+        if new == 0 && self.preg.more.asked.is_none() {
             return false;
         }
-        self.sired(out);
+        (0..new.max(1)).for_each(|_| self.sired(out));
         true
     }
 
     pub(super) fn sired(&mut self, out: &mut Vec<Action>) {
+        // Their own bridge told already how this one goes.
+        if self.carry_counted(self.preg.now) {
+            self.preg.more.asked = None;
+            return;
+        }
         let who = std::mem::take(&mut self.preg.more.asked_who);
         // They were asked about whoever was there then.
         let people = if self.preg.more.asked.take().is_some() { who } else { self.near_in_them() };
         let (plan, now) = (self.plan().clone(), self.preg.now);
         let own = self.body().and_then(|b| b.species);
+        let was: Vec<(i64, u8)> = self.preg.book.others.iter().map(|o| (o.at, o.times)).collect();
         let id = self.preg.book.sire(&plan, own, people, now, &mut rand::thread_rng());
+        if let Some(at) = self.preg.book.others.iter().rev().find(|o| !was.contains(&(o.at, o.times))).map(|o| o.at) {
+            self.carry_mine(at, now);
+        }
         self.preg.more.sired = id.map(|id| (id, now));
         self.preg.dirty = true;
         self.preg_save(out);
@@ -599,6 +632,9 @@ impl Engine {
         let now = self.preg.now;
         let key = self.slot_key();
         let mut said = Vec::new();
+        if let PregCmd::OtherDrop { id } = cmd {
+            self.carry_drop(out, *id);
+        }
         {
             let book = &mut self.preg.book;
             // A current one, or a past one by its birth.
@@ -709,7 +745,7 @@ impl Engine {
                 }
                 PregCmd::PersonName { name, to } => book.rename(name, clean(to).as_deref()),
                 PregCmd::OtherFindOut { id } => {
-                    if let Some(o) = book.others.iter_mut().find(|o| o.at == *id && !o.known) {
+                    if let Some(o) = book.others.iter_mut().find(|o| o.at == *id && !o.known && !o.live) {
                         o.until = now;
                         said = book.step_others(now);
                     }
@@ -758,6 +794,7 @@ impl Engine {
                     names: p.plays.names.clone(),
                     votes: p.plays.tally(),
                     guesses: p.plays.guesses.values().cloned().collect(),
+                    shared: book.carries.iter().filter(|c| c.since == p.since && !c.state.over()).map(|c| c.name.clone()).collect(),
                 }
             }),
             past: slot.map(|s| s.past.iter().rev().cloned().collect()).unwrap_or_default(),
@@ -775,15 +812,20 @@ impl Engine {
                         name: o.name.clone(),
                         guessed: o.guessed,
                         people: o.people.clone(),
+                        shared: o.live,
+                        theirs: o.shared.is_some(),
                         ..OtherView::default()
                     };
                     if !o.known || o.missed() {
                         return wait;
                     }
                     OtherView {
-                        babies: if o.born.is_some() || o.week(now) >= super::preg::COUNT_FROM { o.babies } else { 0 },
+                        babies: if !o.unsure && (o.born.is_some() || o.kin.len() == usize::from(o.babies) || o.week(now) >= super::preg::COUNT_FROM) { o.babies } else { 0 },
                         week10: (o.week(now) * 10.0) as u16,
-                        due: o.at + o.length,
+                        due: o.began() + o.length,
+                        paused: o.paused.is_some(),
+                        labor: o.labor,
+                        eggs: o.eggs,
                         born: o.born,
                         ..wait
                     }

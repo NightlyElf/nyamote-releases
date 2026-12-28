@@ -734,6 +734,7 @@ pub fn run(context: tauri::Context, extra: Extra) {
                 sps_file: Some(data_dir.join("sps-stats.json")),
                 vore_file: Some(data_dir.join("vore.json")),
                 kink_file: Some(data_dir.join("kinks.json")),
+                close_file: Some(data_dir.join("close.json")),
                 bodies_file: Some(data_dir.join("bodies.json")),
                 last_file: Some(data_dir.join("last-avatar.json")),
                 voice_file: Some(data_dir.join("voice.json")),

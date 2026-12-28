@@ -324,6 +324,7 @@ pub const AWARDS: &[(&str, &str, &str)] = &[
     ("hours_24", "Lost in you", "24 hours of contact in all"),
     ("midnight", "After midnight", "Start a session between midnight and 4"),
     ("encore", "Once more, with feeling", "5 times before finding out if it took"),
+    ("in_sync", "Perfect timing", "Finish within 10 seconds of a linked partner"),
     ("flame", "Old flame", "Have little ones with the same partner 3 times"),
 ];
 
@@ -375,6 +376,7 @@ fn from_stats(book: &Book, sps: &Stats, id: &str) -> (u64, u64, &'static str) {
             let mine = book.slots.values().flat_map(|s| [s.wait.as_ref().map(|w| w.times), s.now.as_ref().map(|p| p.times)]).flatten();
             (mine.chain(book.others.iter().map(|o| o.times)).max().unwrap_or(0).into(), 5, "")
         }
+        "in_sync" => yes(sps.synced >= 1),
         "flame" => (book.people().iter().map(|p| p.carried + p.gave).max().unwrap_or(0) as u64, 3, ""),
         _ => yes(false),
     }

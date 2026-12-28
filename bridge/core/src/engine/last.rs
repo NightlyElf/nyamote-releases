@@ -75,6 +75,7 @@ impl Engine {
             live.preg.holes = f.preg.holes.clone();
             live.body.pussy = f.body.pussy;
             live.body.holes = f.body.holes.clone();
+            live.body.cocks = f.body.cocks.clone();
             live.sps.zones = f.sps.zones;
             live.sps.effect = f.sps.effect.clone();
             live.sps.erect = f.sps.erect.clone();

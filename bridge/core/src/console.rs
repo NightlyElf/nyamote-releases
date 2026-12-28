@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use nyamote_protocol::close::Close;
 use nyamote_protocol::kink::{KinkAct, KinkStatus};
 use nyamote_protocol::bridge::{BridgeMsg, IntegrationState, PlayAct, Pregnancy, ServerMsg, SpsStats, StopReason, VoreStatus};
 use nyamote_protocol::Value;
@@ -52,6 +53,18 @@ pub struct Entry {
 
 fn entry(kind: Kind, text: impl Into<String>, detail: impl Into<String>) -> Entry {
     Entry { kind, text: text.into(), detail: detail.into(), private: false }
+}
+
+/// What linked partners tell each other.
+fn close(what: &Close) -> String {
+    match what {
+        Close::Mood { heat, pats } => format!("{}, headpats by name {}", if heat.is_some() { "in heat" } else { "not in heat" }, on_off(*pats)),
+        Close::Gave { shots, .. } => format!("finished inside, {}", shots.iter().map(|s| format!("{} ml", s.ml)).collect::<Vec<_>>().join(" and ")),
+        Close::Came => "finished".into(),
+        Close::Drink => "drinks milk".into(),
+        Close::Milked { ml } => format!("milked, {ml} ml"),
+        Close::Pat => "gives a headpat".into(),
+    }
 }
 
 impl Entry {
@@ -239,6 +252,14 @@ fn integrations(s: &IntegrationState) -> String {
     if on.is_empty() { "nothing on panels".into() } else { on.join(", ") }
 }
 
+fn carried(s: &nyamote_protocol::carry::Carried) -> String {
+    let mut text = format!("{:?}", s.stage).to_lowercase();
+    if s.babies > 0 {
+        text += &format!(", {} inside", s.babies);
+    }
+    text
+}
+
 fn pregnancy(p: &Pregnancy) -> String {
     let mut s: Vec<String> = Vec::new();
     if p.pregnant {
@@ -358,6 +379,13 @@ pub fn describe_out(msg: &BridgeMsg) -> Option<Entry> {
         BridgeMsg::PatternSend { slot } => entry(Viewers, "Toy pattern", match slot { Some(n) => format!("sending number {n}"), None => "stopped".into() }),
         // Said every few seconds while one plays.
         BridgeMsg::PatternHeard { .. } => return None,
+        BridgeMsg::CarryOffer { .. } => entry(Stats, "Shared pregnancy", "offered to who finished in you"),
+        BridgeMsg::CarryHeard { .. } => entry(Stats, "Shared pregnancy", "asked for theirs"),
+        BridgeMsg::CarryState { state, .. } => entry(Stats, "Shared pregnancy", carried(state)).private(),
+        BridgeMsg::CarrySeen { .. } => entry(Stats, "Shared pregnancy", "one is closed"),
+        BridgeMsg::CarryHello { ids } => entry(Stats, "Shared pregnancies", format!("on, following {}", ids.len())),
+        BridgeMsg::Close { what } => entry(Stats, "Linked partners", close(what)),
+        BridgeMsg::CarryOff => entry(Stats, "Shared pregnancies", "off"),
         BridgeMsg::PatternStop => entry(Viewers, "Toy pattern", "you stopped theirs"),
         BridgeMsg::Kinks { status } => entry(Stats, "Kinks", status.as_ref().map_or_else(|| "nothing to show".into(), kinks)),
         BridgeMsg::VoreAnswer { yes, .. } => entry(Viewers, if *yes { "Eaten: yes" } else { "Eaten: no" }, "to a viewer who asked"),
@@ -421,6 +449,12 @@ pub fn describe_in(msg: &ServerMsg) -> Option<Entry> {
             Some(b) => entry(Viewers, format!("{} plays on your toys", b.name), b.pattern.clone()).private(),
             None => entry(Viewers, "Toy pattern", "their pattern stopped"),
         },
+        ServerMsg::CarryCode { .. } => entry(Stats, "Shared pregnancy", "got a number"),
+        ServerMsg::CarryTaken { name, .. } => entry(Stats, format!("{name} follows your pregnancy"), "").private(),
+        ServerMsg::Carry { name, state, .. } => entry(Stats, format!("Shared by {name}"), carried(state)).private(),
+        ServerMsg::Close { from, what } => entry(Stats, format!("From {from}"), close(what)).private(),
+        ServerMsg::CameTogether { names, .. } => entry(Stats, "Came together", list(names.iter().map(String::as_str))).private(),
+        ServerMsg::CarryEnd { .. } => entry(Stats, "Shared pregnancy", "over"),
         // Said again and again while partners are close.
         ServerMsg::TogetherCode { .. } => return None,
         ServerMsg::Together { names } => entry(Viewers, "Linked partners", names.len().to_string()),

@@ -66,6 +66,7 @@ pub struct Options {
     /// Where vore keeps who is inside, and its history.
     pub vore_file: Option<PathBuf>,
     pub kink_file: Option<PathBuf>,
+    pub close_file: Option<PathBuf>,
     /// Where what each avatar looked like is kept; `None` keeps it in memory only.
     pub bodies_file: Option<PathBuf>,
     /// Which avatar was worn last.
@@ -98,6 +99,7 @@ impl Default for Options {
             sps_file: None,
             vore_file: None,
             kink_file: None,
+            close_file: None,
             bodies_file: None,
             last_file: None,
             voice_file: None,
@@ -311,6 +313,9 @@ pub async fn start(opts: Options) -> Result<Handle> {
     if let Some(f) = &opts.kink_file {
         engine.set_kink_book(crate::kink::Book::load(f));
     }
+    if let Some(f) = &opts.close_file {
+        engine.set_close_book(crate::close::Book::load(f));
+    }
     if let Some(f) = &opts.bodies_file {
         engine.set_seen(crate::seen::Book::load(f));
     }
@@ -354,6 +359,7 @@ pub async fn start(opts: Options) -> Result<Handle> {
         sps_file: opts.sps_file.clone(),
         vore_file: opts.vore_file.clone(),
         kink_file: opts.kink_file.clone(),
+        close_file: opts.close_file.clone(),
         bodies_file: opts.bodies_file.clone(),
         last_file: opts.last_file.clone(),
         voice_file: opts.voice_file.clone(),
@@ -422,6 +428,7 @@ struct Runtime {
     sps_file: Option<PathBuf>,
     vore_file: Option<PathBuf>,
     kink_file: Option<PathBuf>,
+    close_file: Option<PathBuf>,
     bodies_file: Option<PathBuf>,
     last_file: Option<PathBuf>,
     voice_file: Option<PathBuf>,
@@ -633,6 +640,13 @@ impl Runtime {
                     if let Some(f) = &self.kink_file {
                         if let Err(e) = book.save(f) {
                             tracing::warn!("saving the kinks file: {e:#}");
+                        }
+                    }
+                }
+                Action::SaveClose(book) => {
+                    if let Some(f) = &self.close_file {
+                        if let Err(e) = book.save(f) {
+                            tracing::warn!("saving the file about linked partners: {e:#}");
                         }
                     }
                 }

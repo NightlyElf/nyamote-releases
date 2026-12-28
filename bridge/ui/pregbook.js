@@ -76,7 +76,8 @@ const pregBook = (() => {
   function parent(n) {
     const hint = n.people.length ? 'Names stay on this PC, and are erased once you answer.' : '';
     return section('Other parent', ...picker({ name: n.partner, people: n.people, guessed: n.guessed },
-      (name) => preg({ do: 'partner', name }), () => preg({ do: 'forget' })), hint && el('p', { class: 'hint' }, hint), ...looks(n));
+      (name) => preg({ do: 'partner', name }), () => preg({ do: 'forget' })),
+      n.shared?.length > 0 && el('p', { class: 'hint' }, `${n.shared.map(who).join(', ')} can follow it too.`), hint && el('p', { class: 'hint' }, hint), ...looks(n));
   }
 
   // --- kicks ------------------------------------------------------------------
@@ -289,20 +290,21 @@ const pregBook = (() => {
     const head = ['Carrying yours', on && button('I finished inside someone', async () => {
       if (await ask(`${nums().sire}% chance. You find out when the wait is over.`, { title: 'Did you finish inside someone?', ok: 'Yes' })) preg({ do: 'sired' });
     })];
-    const intro = el('p', { class: 'hint' }, on ? 'People you got pregnant. Only you see this.'
+    const intro = el('p', { class: 'hint' }, on ? 'People you got pregnant.'
       : 'Turn on "I can get others pregnant" in Pregnancy first.');
     return [section(head, intro, ...(book.others.length ? book.others.map((o) => {
       const wait = !o.known, left = (ms) => pregPage.long(ms / 1000);
       const kids = o.babies ? count(o.babies, 'baby', 'babies') : 'how many is a surprise until week 12';
+      const inside = o.eggs ? count(o.babies, 'egg', 'eggs') : kids, more = o.shared && (o.labor ? 'In labor.' : o.paused ? 'Paused.' : '');
       if (o.missed) return el('div', { class: 'other' }, el('div', { class: 'row flat' }, el('span', {}, el('b', {}, 'It didn\'t take'),
-        el('span', { class: 'hint' }, `${date(o.id)}, ${count(o.times, 'time', 'times')}. Your chance is ${nums().sire}%.`)),
+        el('span', { class: 'hint' }, `${date(o.id)}, ${count(o.times, 'time', 'times')}.${o.theirs ? '' : ` Your chance is ${nums().sire}%.`}`)),
       el('span', { class: 'acts' }, button('Close', () => preg({ do: 'other_drop', id: o.id })))));
       return el('div', { class: 'other' },
-        el('div', { class: 'row flat' }, el('span', {}, el('b', {}, wait ? 'Will it take?' : o.name ? who(o.name) : 'Someone'),
+        el('div', { class: 'row flat' }, el('span', {}, el('b', {}, wait ? 'Will it take?' : o.name ? who(o.name) : 'Someone'), o.shared && ' ', o.shared && el('span', { class: 'status working' }, 'Shared'),
           el('span', { class: 'hint' }, wait ? `${date(o.id)}, ${count(o.times, 'time', 'times')}. The answer is ${o.until > now ? `in ${left(o.until - now)}` : 'coming'}.`
-            : o.born ? `Born ${date(o.born)}: ${kids}` : `Week ${weekOf(o.week10)}, ${kids}. Due in ${left(o.due - now)} (${date(o.due)})`)),
-        el('span', { class: 'acts' }, wait && button('Find out now', () => preg({ do: 'other_find_out', id: o.id })),
-          button('Delete', async () => { if (await ask('It is deleted from this PC.', { title: 'Delete this one?', ok: 'Delete', danger: true })) preg({ do: 'other_drop', id: o.id }); }, 'small danger'))),
+            : o.born ? `Born ${date(o.born)}: ${inside}` : `Week ${weekOf(o.week10)}, ${o.babies ? inside : kids}. ${more || (o.due > now ? `Due in ${left(o.due - now)} (${date(o.due)})` : 'Any time now.')}`)),
+        el('span', { class: 'acts' }, wait && !o.shared && button('Find out now', () => preg({ do: 'other_find_out', id: o.id })),
+          button('Delete', async () => { if (await ask(o.shared ? 'You stop following it.' : 'It is deleted from this PC.', { title: 'Delete this one?', ok: 'Delete', danger: true })) preg({ do: 'other_drop', id: o.id }); }, 'small danger'))),
         el('div', { class: 'who' }, ...picker({ name: o.name, people: o.people, guessed: o.guessed }, (name) => preg({ do: 'other_name', id: o.id, name }), () => preg({ do: 'forget', id: o.id }))));
     }) : [nothing('Nobody yet.')]))];
   }

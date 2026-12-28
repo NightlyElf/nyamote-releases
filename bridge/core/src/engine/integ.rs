@@ -42,6 +42,7 @@ pub struct LiveIntegrations {
     pub meet: super::meet::MeetLive,
     pub patterns: super::pattern::PatternLive,
     pub together: super::together::TogetherLive,
+    pub close: super::CloseLive,
     pub body: super::BodyLive,
     /// The numbers its texts tell.
     pub nums: super::tune::Told,

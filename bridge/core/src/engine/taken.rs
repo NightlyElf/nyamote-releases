@@ -4,8 +4,14 @@
 
 use super::{Action, Engine};
 use crate::depth::{Zone, ZoneKind};
-use crate::finish::{Came, Finish, AGAIN, NEAR_MS};
-use crate::pregnancy::{vaginal, Plan};
+use crate::finish::{Came, Finish, AGAIN, MANY, NEAR_MS};
+use crate::close::Swallowed;
+use crate::pregnancy::{oral, vaginal, Plan};
+
+/// Someone was in this long ago at most, for one more to be there.
+const IN_USE: i64 = 5_000;
+/// Kept to be corrected or answered.
+const KEEP: usize = 16;
 
 #[derive(Debug, Default)]
 struct Hole {
@@ -40,10 +46,25 @@ struct Last {
 #[derive(Debug, Default)]
 pub(super) struct Taken {
     holes: Vec<Hole>,
-    last: Option<Last>,
+    /// The last ones, the newest at the end.
+    lasts: Vec<Last>,
+    /// The pregnancy just counted what their avatar said.
+    heard: bool,
 }
 
 impl Taken {
+    /// The last one, while it is about the same finish.
+    fn last(&mut self, now: i64) -> Option<&mut Last> {
+        self.lasts.last_mut().filter(|l| (0..AGAIN).contains(&(now - l.at)))
+    }
+
+    /// Where one more went right after another: a hole in use that took the fewest so far.
+    fn next(&self, now: i64) -> Option<usize> {
+        let took = |h: &Hole| self.lasts.iter().filter(|l| l.hole == h.name && (0..AGAIN).contains(&(now - l.at))).count();
+        let rank = |h: &(usize, &Hole)| (std::cmp::Reverse(took(h.1)), h.1.finish.last_in(), vaginal(&h.1.name));
+        self.holes.iter().enumerate().filter(|h| h.1.finish.near(IN_USE, now)).max_by_key(rank).map(|h| h.0)
+    }
+
     /// Other sockets, or another avatar.
     pub fn forget_holes(&mut self) {
         self.holes.clear();
@@ -92,56 +113,80 @@ impl Engine {
     /// The pregnancy noticed one; `asks`: the wearer has to say so first.
     pub(super) fn taken_by_preg(&mut self, out: &mut Vec<Action>, ml: f64, told: bool, asks: bool, now: i64) {
         if let Some(i) = self.taken.pick(Some(true), now) {
-            self.taken_in(out, i, ml, told, asks, now);
+            // Otherwise it was noticed before, and what they said has yet to correct that.
+            self.taken.heard = self.taken_in(out, i, ml, told, asks, now) && told;
         }
     }
 
-    fn taken_in(&mut self, out: &mut Vec<Action>, hole: usize, ml: f64, told: bool, asks: bool, now: i64) {
-        // One finish, however many holes and ways it was noticed in.
+    /// One more went into a hole that the pregnancy doesn't decide about.
+    pub(super) fn taken_elsewhere(&self, now: i64) -> bool {
+        self.taken.next(now).is_some_and(|i| !self.taken.holes[i].preg)
+    }
+
+    /// False when it was noticed already.
+    fn taken_in(&mut self, out: &mut Vec<Action>, hole: usize, ml: f64, told: bool, asks: bool, now: i64) -> bool {
+        // One finish, however many holes and ways it was noticed in. Only their avatar can tell that it was two.
         self.taken.holes.iter_mut().for_each(|h| _ = h.finish.said(now));
-        if self.taken.last.as_ref().is_some_and(|l| (0..AGAIN).contains(&(now - l.at))) {
-            return;
+        if self.taken.last(now).is_some_and(|l| !told || !l.told) {
+            return false;
         }
         let on = self.integ.settings.adult.sps.enabled;
-        let Some(start) = self.sps.book.now.as_ref().filter(|_| on).map(|n| n.start) else { return };
+        let Some(start) = self.sps.book.now.as_ref().filter(|_| on).map(|n| n.start) else { return false };
         let state = if asks { State::Waits } else { State::Counted };
         let hole = self.taken.holes[hole].name.clone();
         if !asks {
             self.taken_write(out, start, &hole, 1, ml);
         }
-        self.taken.last = Some(Last { at: now, start, hole, ml, told, state });
+        self.taken.lasts.retain(|l| l.state == State::Waits || (0..AGAIN).contains(&(now - l.at)));
+        if self.taken.lasts.len() < KEEP {
+            self.taken.lasts.push(Last { at: now, start, hole, ml, told, state });
+        }
+        true
     }
 
     /// The answer to the question whether someone finished inside, or none came.
     pub(super) fn taken_answer(&mut self, out: &mut Vec<Action>, yes: bool) {
-        let Some(l) = self.taken.last.as_mut().filter(|l| l.state == State::Waits) else { return };
-        l.state = if yes { State::Counted } else { State::Refused };
-        if yes {
-            let (start, hole, ml) = (l.start, l.hole.clone(), l.ml);
+        let mut all = Vec::new();
+        for l in self.taken.lasts.iter_mut().filter(|l| l.state == State::Waits) {
+            l.state = if yes { State::Counted } else { State::Refused };
+            all.push((l.start, l.hole.clone(), l.ml));
+        }
+        for (start, hole, ml) in all.into_iter().filter(|_| yes) {
             self.taken_write(out, start, &hole, 1, ml);
         }
     }
 
     /// The avatar of whoever is inside says that they finished, with this much. What was just counted for the same one
-    /// gets the right amount. The pregnancy heard it first.
+    /// gets the right amount; any after that is one more. The pregnancy heard it first.
     pub(super) fn taken_told(&mut self, out: &mut Vec<Action>, ml: f64, now: i64) {
-        if let Some(l) = self.taken.last.as_mut().filter(|l| (0..AGAIN).contains(&(now - l.at))) {
-            if l.told || l.state == State::Refused || !self.taken.holes.iter().any(|h| h.finish.near(NEAR_MS, now)) {
-                return;
-            }
+        if std::mem::take(&mut self.taken.heard) || !self.taken.holes.iter().any(|h| h.finish.near(NEAR_MS, now)) {
+            return;
+        }
+        if let Some(l) = self.taken.last(now).filter(|l| !l.told) {
             let more = ml - l.ml;
             (l.ml, l.told) = (ml, true);
             if l.state == State::Counted {
                 let (start, hole) = (l.start, l.hole.clone());
                 self.taken_write(out, start, &hole, 0, more);
             }
-        } else if let Some(i) = self.taken.pick(None, now) {
+        } else if self.taken.lasts.iter().filter(|l| l.told && (0..AGAIN).contains(&(now - l.at))).count() >= MANY {
+            // Said too often to be true.
+        } else if let Some(i) = self.taken.next(now).filter(|_| self.taken.last(now).is_some()).or_else(|| self.taken.pick(None, now)) {
             self.taken_in(out, i, ml, true, false, now);
         }
     }
 
+    /// Whether the finish their avatar just told went into the mouth.
+    pub(super) fn taken_oral(&self, ml: u16, now: i64) -> bool {
+        let is = |l: &Last| l.told && l.state == State::Counted && l.ml == f64::from(ml) && (0..AGAIN).contains(&(now - l.at));
+        self.taken.lasts.iter().rev().find(|l| is(l)).is_some_and(|l| oral(&l.hole))
+    }
+
     fn taken_write(&mut self, out: &mut Vec<Action>, start: i64, hole: &str, times: u32, ml: f64) {
         if self.sps.book.inside(start, hole, times, ml) {
+            if oral(hole) {
+                self.close_swallow(Swallowed { cum: ml, ..Swallowed::default() });
+            }
             self.sps_changed(out);
         }
     }
@@ -233,7 +278,7 @@ mod tests {
         }
 
         fn hole(&self, name: &str) -> u32 {
-            self.e.sps_view(self.now).zones.iter().find(|z| z.0.name == name).map_or(0, |z| z.0.sum.creampies)
+            self.e.sps_view(self.now).zones.iter().find(|z| z.name == name).map_or(0, |z| z.total.creampies)
         }
 
         fn answer(&mut self, yes: bool) {
@@ -299,7 +344,6 @@ mod tests {
             let mut r = Rig::new(change);
             r.ending(&[PUSSY]);
             r.told(400.0);
-            r.told(900.0);
             assert_eq!((r.sum().creampies, r.sum().taken, r.sum().fullest), (1, 400.0, 400.0));
             assert!(r.wait().is_none_or(|w| w == (1, 400.0)));
             // Said first, noticed after: still one.
@@ -309,6 +353,47 @@ mod tests {
             r.ending(&[PUSSY]);
             assert_eq!((r.sum().creampies, r.sum().taken), (2, 410.0));
             assert!(r.wait().is_none_or(|w| w == (2, 410.0)));
+        }
+    }
+
+    #[test]
+    fn two_cocks_in_one_person_are_two_finishes() {
+        for change in [off as fn(&mut IntegrationSettings), on] {
+            // Both in the pussy, noticed by the bridge and then said by their avatar.
+            let mut r = Rig::new(change);
+            r.ending(&[PUSSY]);
+            r.told(400.0);
+            r.run(8_000);
+            r.told(100.0);
+            assert_eq!((r.hole("Pussy"), r.sum().taken), (2, 500.0));
+            assert!(r.wait().is_none_or(|w| w == (2, 500.0)), "two tries: {:?}", r.wait());
+            // Said right at once, with nothing noticed yet; the ending that follows is one of these.
+            r.run(61_000);
+            r.at(&[PUSSY, ASS], 0.8, 1_000);
+            r.told(10.0);
+            r.told(20.0);
+            assert_eq!((r.hole("Pussy"), r.hole("Ass"), r.sum().taken), (3, 1, 530.0), "one in each");
+            assert!(r.wait().is_none_or(|w| w == (3, 510.0)), "only one could: {:?}", r.wait());
+            r.ending(&[PUSSY]);
+            assert_eq!(r.sum().creampies, 4);
+            // Not without end.
+            r.run(61_000);
+            r.at(&[PUSSY], 0.8, 1_000);
+            (0..30).for_each(|_| r.told(1.0));
+            assert_eq!(r.sum().creampies, 4 + MANY as u32);
+        }
+        // One answer is about both.
+        for yes in [true, false] {
+            let mut r = Rig::new(|s| {
+                on(s);
+                s.adult.pregnancy.plan.came = Came::Ask;
+            });
+            r.at(&[PUSSY], 0.8, 1_000);
+            r.told(400.0);
+            r.told(100.0);
+            assert_eq!(r.out.iter().filter(|a| matches!(a, Action::Ui(UiEvent::Came))).count(), 1);
+            r.answer(yes);
+            assert_eq!((r.hole("Pussy"), r.sum().taken, r.wait()), if yes { (2, 500.0, Some((2, 500.0))) } else { (0, 0.0, None) });
         }
     }
 
@@ -331,9 +416,10 @@ mod tests {
             let want = u32::from(yes == Some(true));
             assert_eq!((r.sum().creampies, r.sum().taken), (want, 400.0 * f64::from(want)), "{yes:?}");
             assert_eq!(r.wait(), (want == 1).then_some((1, 400.0)));
+            r.run(30_000);
             r.told(700.0);
             r.answer(true);
-            assert_eq!(r.sum().creampies, want, "that was it");
+            assert_eq!(r.sum().creampies, want, "nobody is in any more");
         }
         // Another hole isn't asked about, and nothing is while there is a baby.
         let mut r = Rig::new(ask);

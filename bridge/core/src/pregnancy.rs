@@ -14,6 +14,7 @@ use crate::family::{Kid, Person};
 use crate::finish::{Came, Guess};
 use crate::plays::{Join, Plays, Right};
 use crate::species::Species;
+use nyamote_protocol::carry::{CarryStage, Carried};
 use nyamote_protocol::prefabs::words;
 use nyamote_protocol::tuning::Tuning;
 
@@ -322,6 +323,12 @@ pub struct Pregnancy {
     /// How many tries it took; 0: it was started by hand.
     #[serde(default)]
     pub times: u8,
+    /// When its wait began, whatever happens to its clock later; 0: it was started by hand.
+    #[serde(default)]
+    pub since: i64,
+    /// The try that worked.
+    #[serde(default)]
+    pub hit: Option<usize>,
     #[serde(default)]
     pub diary: Diary,
     /// Guesses and votes of viewers, until the birth.
@@ -350,7 +357,7 @@ pub const PUSHING: u8 = 3;
 pub const BORN: u8 = 4;
 
 impl Labor {
-    fn phase(&self, eggs: bool) -> u8 {
+    pub(crate) fn phase(&self, eggs: bool) -> u8 {
         let t = self.done as f64 / self.length.max(1) as f64;
         match (eggs, self.water_first) {
             (true, _) if t < 0.6 => EARLY,
@@ -435,10 +442,29 @@ pub struct Wait {
     /// The try that worked. Nobody is told before the wait is over.
     #[serde(default)]
     pub hit: Option<usize>,
+    /// What the other one was at a try, when their avatar said so.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub kinds: BTreeMap<usize, Species>,
+}
+
+/// Someone who follows how it goes for the wearer, through the server.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Carry {
+    /// The server's.
+    pub id: i64,
+    /// Whose pregnancy line it is, and when the wait began.
+    pub key: String,
+    pub since: i64,
+    /// Which tries were theirs.
+    pub tries: Vec<usize>,
+    pub name: String,
+    /// What they were told last.
+    pub state: Carried,
 }
 
 /// Someone else, with the wearer's baby. Nothing about it ever reaches them.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Other {
     /// When it happened; also its id.
     pub at: i64,
@@ -466,6 +492,26 @@ pub struct Other {
     /// Its children are in the nursery.
     #[serde(default)]
     pub raised: bool,
+    /// Their own bridge says how it goes, under this id.
+    #[serde(default)]
+    pub shared: Option<i64>,
+    /// And still does: nothing here is a guess or goes by itself.
+    #[serde(default)]
+    pub live: bool,
+    /// Their clock, when it isn't simply `at`.
+    #[serde(default)]
+    pub began: Option<i64>,
+    #[serde(default)]
+    pub paused: Option<i64>,
+    #[serde(default)]
+    pub labor: u8,
+    #[serde(default)]
+    pub eggs: bool,
+    /// How many is still a surprise for them too. `babies` is 1 then.
+    #[serde(default)]
+    pub unsure: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kin: Vec<Species>,
 }
 
 impl Other {
@@ -478,8 +524,48 @@ impl Other {
         self.known && self.babies == 0
     }
 
+    pub fn began(&self) -> i64 {
+        self.began.unwrap_or(self.at)
+    }
+
     pub fn week(&self, now: i64) -> f64 {
-        ((self.born.unwrap_or(now) - self.at) as f64 / self.length.max(1) as f64 * WEEKS).max(0.0)
+        ((self.born.or(self.paused).unwrap_or(now) - self.began()) as f64 / self.length.max(1) as f64 * WEEKS).max(0.0)
+    }
+
+    /// Their bridge said how it goes.
+    pub fn follow(&mut self, s: &Carried, name: &str, now: i64) -> Option<Happened> {
+        let was = (self.known, self.born.is_some());
+        if self.name.is_none() && !self.asked && !name.is_empty() {
+            (self.name, self.guessed, self.asked) = (Some(name.to_owned()), false, true);
+            self.people.clear();
+        }
+        self.times = s.times.max(1);
+        match s.stage {
+            CarryStage::Waiting => {
+                self.until = s.until;
+                return None;
+            }
+            CarryStage::Missed => {
+                (self.known, self.babies, self.until) = (true, 0, now);
+                self.people.clear();
+                (self.name, self.guessed) = (None, false);
+                return (!was.0).then_some(Happened::TheyDidNot);
+            }
+            // Its keeper takes it away.
+            CarryStage::Ended => return None,
+            CarryStage::Pregnant | CarryStage::Born => {}
+        }
+        (self.known, self.babies, self.unsure) = (true, s.babies.max(1), s.babies == 0);
+        (self.began, self.length, self.paused, self.labor, self.eggs) = (Some(s.began), s.length, s.paused, s.labor, s.eggs);
+        self.kin.clone_from(&s.kin);
+        self.born = s.born;
+        if self.born.is_some() {
+            if self.name.is_some() {
+                self.people.clear();
+            }
+            return (!was.1).then_some(Happened::TheyHad { babies: self.babies });
+        }
+        (!was.0).then_some(Happened::TheyConceived)
     }
 }
 
@@ -524,6 +610,11 @@ pub struct Past {
     /// The names viewers voted on, the most wanted first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub names: Vec<String>,
+    /// As in [`Pregnancy`].
+    #[serde(default)]
+    pub since: i64,
+    #[serde(default)]
+    pub hit: Option<usize>,
 }
 
 impl Past {
@@ -570,6 +661,10 @@ pub struct Book {
     pub kids: Vec<Kid>,
     /// What the wearer said about people, by name.
     pub persons: BTreeMap<String, Person>,
+    /// Who follows how it goes for the wearer.
+    pub carries: Vec<Carry>,
+    /// Shared ones the wearer deleted, until the server knows.
+    pub let_go: Vec<i64>,
 }
 
 impl Book {
@@ -593,6 +688,7 @@ impl Book {
         // The same company again while the wait goes on: most likely the same one.
         let same = |o: &&mut Other| {
             !o.known
+                && !o.live
                 && match &o.name {
                     Some(n) if !o.guessed => people.contains(n),
                     _ => o.people == people || o.people.iter().any(|p| people.contains(p)),
@@ -624,8 +720,24 @@ impl Book {
         while self.others.iter().any(|o| o.at == at) {
             at += 1;
         }
-        self.others.push(Other { at, until: now + plan.wait_ms(), length: plan.length_ms(), babies, times: 1, known: false, people, guessed: guess.is_some(), name: guess, asked: false, born: None, own, raised: false });
+        self.others.push(Other { at, until: now + plan.wait_ms(), length: plan.length_ms(), babies, times: 1, people, guessed: guess.is_some(), name: guess, own, ..Other::default() });
         Some(at)
+    }
+
+    /// One that their own bridge tells about, and the wearer's didn't count. False when there is no room.
+    pub fn other_shared(&mut self, id: i64, own: Option<Species>, now: i64) -> bool {
+        if self.others.len() >= MAX_OTHERS {
+            match self.others.iter().position(|o| o.born.is_some() || o.missed()) {
+                Some(i) => _ = self.others.remove(i),
+                None => return false,
+            }
+        }
+        let mut at = now;
+        while self.others.iter().any(|o| o.at == at) {
+            at += 1;
+        }
+        self.others.push(Other { at, until: now, length: LENGTH_MS.0, times: 1, own, shared: Some(id), live: true, ..Other::default() });
+        true
     }
 
     /// The avatar of the one the wearer finished in says who it was. A guess, like any other. True when that is new.
@@ -639,6 +751,9 @@ impl Book {
     pub fn step_others(&mut self, now: i64) -> Vec<Happened> {
         let mut out = Vec::new();
         self.others.retain_mut(|o| {
+            if o.live {
+                return true;
+            }
             if !o.known && o.until <= now {
                 o.known = true;
                 if o.missed() {
@@ -879,6 +994,8 @@ impl Slot {
             usual: plan.nums.litter.clamp(1, 8),
             people: Vec::new(),
             times: 0,
+            since: 0,
+            hit: None,
             diary: Diary::new(babies, rng),
             plays: Plays::default(),
             kin: Kin { takes: rng.gen(), ..Kin::default() },
@@ -919,7 +1036,7 @@ impl Slot {
             return None;
         }
         let babies = if hit { Self::roll_babies(plan, rng) } else { 0 };
-        self.wait = Some(Wait { since: now, until: now + plan.wait_ms(), babies, times: 1, ml: 0.0, tries: vec![people], hit: hit.then_some(0) });
+        self.wait = Some(Wait { since: now, until: now + plan.wait_ms(), babies, times: 1, ml: 0.0, tries: vec![people], hit: hit.then_some(0), kinds: BTreeMap::new() });
         Some(Happened::Waiting)
     }
 
@@ -937,6 +1054,8 @@ impl Slot {
             // It began with the try, not with finding out.
             p.began = w.since;
             p.times = w.times;
+            (p.since, p.hit) = (w.since, w.hit);
+            p.kin.other = w.hit.and_then(|i| w.kinds.get(&i).copied());
             p.people = w.hit.and_then(|i| w.tries.into_iter().nth(i)).unwrap_or_default();
             if let Some(n) = p.diary.notes.first_mut() {
                 n.at = w.since;
@@ -1012,6 +1131,8 @@ impl Slot {
             diary: p.diary,
             raised: false,
             names: p.plays.wanted(),
+            since: p.since,
+            hit: p.hit,
         });
         let extra = self.past.len().saturating_sub(MAX_PAST);
         self.past.drain(..extra);
@@ -1121,9 +1242,22 @@ pub fn anal(socket: &str) -> bool {
         || words(socket).iter().any(|w| ["anal", "anus", "ass", "arse", "butt", "booty", "bum", "rectum", "backdoor"].contains(&w.as_str()))
 }
 
+/// Whether a socket's name says mouth.
+pub fn oral(socket: &str) -> bool {
+    let s = socket.to_lowercase();
+    ["mouth", "throat", "blowjob", "口", "フェラ"].iter().any(|w| s.contains(w))
+        || words(socket).iter().any(|w| ["oral", "bj", "maw", "muzzle", "jaw", "tongue"].contains(&w.as_str()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn which_sockets_are_a_mouth() {
+        assert!(["Blowjob", "Mouth", "Deepthroat", "Oral", "BJ", "Maw Socket"].iter().all(|n| oral(n)));
+        assert!(!["Pussy", "Anal", "Handjob", "Titjob", "Floral", "Object"].iter().any(|n| oral(n)));
+    }
     use rand::{rngs::StdRng, SeedableRng};
 
     fn rng() -> StdRng {
@@ -1315,7 +1449,7 @@ mod tests {
         let (mut s, mut r) = (Slot::default(), rng());
         let sure = Plan { chance: Chance::Always, ..plan() };
         // One that didn't work, then one that did.
-        s.wait = Some(Wait { since: 0, until: HOUR, babies: 0, times: 1, ml: 0.0, tries: vec![who(&["Ash"])], hit: None });
+        s.wait = Some(Wait { since: 0, until: HOUR, babies: 0, times: 1, ml: 0.0, tries: vec![who(&["Ash"])], hit: None, kinds: BTreeMap::new() });
         s.try_now(&sure, 0, who(&["Luna", "Mo"]), 5, &mut r);
         s.try_now(&sure, 0, who(&["Zed"]), 6, &mut r);
         assert_eq!(s.wait.as_ref().unwrap().hit, Some(1));
@@ -1339,7 +1473,7 @@ mod tests {
         s.give_birth(&sure, &mut Moves::default(), 1);
         assert!(s.past[1].people.is_empty() && s.past[1].guessed);
         // Nothing of a try that didn't work stays.
-        s.wait = Some(Wait { since: 0, until: 1, babies: 0, times: 1, ml: 0.0, tries: vec![who(&["Ash"])], hit: None });
+        s.wait = Some(Wait { since: 0, until: 1, babies: 0, times: 1, ml: 0.0, tries: vec![who(&["Ash"])], hit: None, kinds: BTreeMap::new() });
         assert_eq!(s.reveal(&sure, false, 2, &mut r), Some(Happened::NotThisTime));
         assert!(!serde_json::to_string(&s).unwrap().contains("Ash"));
     }

@@ -97,10 +97,10 @@ mod tests {
     fn the_servers_numbers_count_and_own_ones_come_first() {
         let mut e = ready();
         let dragon = Body { species: Some(Species::Dragon), ..Body::default() };
-        let ml = |e: &super::Engine| e.shot_of(Some(&dragon), Some(1.6), None, 0).ml;
+        let ml = |e: &super::Engine| e.shot_of(Some(&dragon), Some(1.6), None, 0, 0).ml;
         assert_eq!(ml(&e).round(), 625.0);
         let mut t = Tuning { ml: 200.0, chances: [0, 0, 0, 90], ..Tuning::default() };
-        t.species.insert(Species::Dragon, Kind { much: 2.0, eggs: true });
+        t.species.insert(Species::Dragon, Kind { much: 2.0, eggs: true, fantasy: true });
         e.on_server(ServerMsg::Tuning { tuning: t }, Instant::now());
         assert_eq!((ml(&e).round(), dragon.lays(e.tune())), (400.0, true));
         assert_eq!(e.plan().nums.chances, [0, 0, 0, 90]);

@@ -90,7 +90,32 @@ pub fn zones<'a>(params: impl IntoIterator<Item = &'a str>) -> Vec<Zone> {
     out
 }
 
+/// What says that a plug is on: a contact on something that is off feels nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Trace {
+    /// Its size, as newer plugs measure it, and only while they are on. See [`UNMEASURED`].
+    pub size: Option<f32>,
+    /// Touched by the wearer, by others, by other plugs, and near a socket of each. None where it has no such contact.
+    pub felt: [Option<f32>; 5],
+}
+
+/// What the size is before it was measured once.
+pub const UNMEASURED: f32 = 0.01;
+
 impl Zone {
+    pub fn trace(&self, get: impl Fn(&str) -> Option<f32>) -> Trace {
+        let val = |c: &str| get(&format!("{}{c}", self.prefix)).filter(|v| v.is_finite());
+        let near = match self.layout {
+            Layout::Classic => ["PenSelf", "PenOthers"],
+            Layout::Points => ["DepthSelf", "DepthOthers"],
+            Layout::Tps => ["", "RootRoot"],
+        };
+        Trace {
+            size: val("LengthMult1").filter(|_| self.layout == Layout::Points),
+            felt: ["TouchSelf", "TouchOthers", "FrotOthers", near[0], near[1]].map(val),
+        }
+    }
+
     /// Same zone on the avatar (whatever was measured so far).
     pub fn same(&self, other: &Zone) -> bool {
         self.prefix == other.prefix && self.flags == other.flags

@@ -30,15 +30,30 @@ pub struct Body {
     pub hyper: bool,
     /// Holes that are a pussy although their name doesn't say so. For the stats and the figure; the pregnancy has its own picks.
     pub pussy: std::collections::BTreeSet<String>,
+    /// Cocks the wearer says are always on or never, by name. Of the others the bridge notices it.
+    pub cocks: std::collections::BTreeMap<String, Wear>,
+}
+
+/// Whether a cock on the avatar is on, in the wearer's words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Wear {
+    On,
+    Off,
 }
 
 impl Default for Body {
     fn default() -> Self {
-        Self { name: String::new(), species: None, eggs: None, balls: true, balls_param: String::new(), sliders: Default::default(), build: Default::default(), hyper: false, pussy: Default::default() }
+        Self { name: String::new(), species: None, eggs: None, balls: true, balls_param: String::new(), sliders: Default::default(), build: Default::default(), hyper: false, pussy: Default::default(), cocks: Default::default() }
     }
 }
 
 impl Body {
+    /// One the wearer said is never on.
+    pub fn without(&self, cock: &str) -> bool {
+        self.cocks.get(cock) == Some(&Wear::Off)
+    }
+
     pub fn kind(&self) -> Species {
         self.species.unwrap_or_default()
     }

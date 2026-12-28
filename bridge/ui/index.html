@@ -271,41 +271,16 @@
           <h1>SPS stats</h1>
           <p>Kept on this PC. You pick what panels show.</p>
         </header>
-        <p id="stats-error" class="error" hidden></p>
-        <section class="card pad">
-          <div class="ch"><span id="stats-live-title">Between sessions</span><span id="stats-live-sub" class="hint"></span></div>
-          <div class="stat-tiles">
-            <div><span class="hint">Thrusts</span><b id="stats-thrusts">0</b></div>
-            <div><span class="hint">Session time</span><b id="stats-time">0:00</b></div>
-            <div><span class="hint">Pace, a minute</span><b id="stats-pace">0</b></div>
-            <div><span class="hint">Depth</span><b id="stats-depth">0%</b></div>
-          </div>
-        </section>
-        <div id="stats-sums" class="stat-cards"></div>
-        <section id="stats-came" class="card pad" hidden>
-          <div class="ch">How much you cum <span id="stats-shot" class="hint"></span></div>
-          <div id="stats-came-sums" class="stat-tiles"></div>
-        </section>
-        <section id="stats-pussy" class="card pad" hidden>
-          <div class="ch">Your pussy <span id="stats-pussy-last" class="hint"></span></div>
-          <div id="stats-pussy-sums" class="stat-tiles"></div>
-        </section>
-        <section id="stats-taken" class="card pad" hidden>
-          <div class="ch">How much you took <span class="hint">Finished inside you</span></div>
-          <div id="stats-taken-sums" class="stat-tiles"></div>
-        </section>
-        <div class="grid2">
-          <section class="card pad">
-            <div class="ch">Thrusts a day <span id="stats-day" class="hint">Last 14 days</span></div>
-            <div id="stats-days" class="bars"></div>
-          </section>
-          <section class="card pad"><div class="ch">Records</div><div id="stats-records"></div></section>
+        <div class="stats-top">
+          <div id="stats-views" class="stats-tabs" role="group" aria-label="Part of the stats"></div>
+          <div id="stats-time" class="stats-pick" role="group" aria-label="Time"></div>
         </div>
-        <section class="card pad"><div class="ch">Zones</div><div id="stats-zones" class="stat-table"></div></section>
-        <section class="card pad"><div class="ch">Past sessions</div><div id="stats-sessions" class="stat-table"></div></section>
+        <p id="stats-error" class="error" hidden></p>
+        <section id="stats-live" class="card stats-live" hidden></section>
+        <div id="stats-view" class="stack-page"></div>
         <div class="row foot">
-          <span class="hint">Depth is a share of the plug's length.</span>
-          <button id="stats-reset" class="small danger">Reset stats</button>
+          <span id="stats-foot" class="hint"></span>
+          <button id="stats-reset" class="small danger" hidden>Reset stats</button>
         </div>
       </section>
 
@@ -400,11 +375,31 @@
       <section id="tab-help" class="view wide" hidden>
         <header class="page-h">
           <h1>Help</h1>
-          <p>Report a problem, or see what isn't shared.</p>
+          <p>See what the bridge does, or report a problem.</p>
         </header>
 
         <div class="grid2 top">
-          <div id="report-list-view" class="reports">
+          <div class="card console-card">
+            <div class="card-h row"><span>Console <span class="hint inline">↑ sent · ↓ received</span></span>
+              <span class="num"><label class="check"><input id="console-follow" type="checkbox" checked> Follow</label><button id="console-copy" class="link">Copy</button><button id="console-clear" class="link">Clear</button></span></div>
+            <div class="console-find">
+              <input id="console-search" type="text" placeholder="Search" aria-label="Search the console" spellcheck="false">
+              <select id="console-kind" aria-label="What to show">
+                <option value="">Everything</option>
+                <option value="connection">Connection</option>
+                <option value="avatar">Avatar</option>
+                <option value="values">Parameters</option>
+                <option value="viewers">Viewers</option>
+                <option value="devices">Devices</option>
+                <option value="stats">Stats</option>
+              </select>
+            </div>
+            <p id="console-empty" class="empty">Nothing yet.</p>
+            <ol id="console" class="console mono"></ol>
+            <p class="hint console-note">The last 500 lines, newest at the bottom. Click one with an arrow to see all of it.</p>
+          </div>
+
+          <div id="report-list-view" class="grid2 top">
             <form id="report-form" class="card">
               <div class="card-h">Report a problem</div>
               <div class="stack">
@@ -448,26 +443,6 @@
               </div>
             </form>
             <p id="rv-closed" class="hint" hidden>Closed. If it comes back, file a new one.</p>
-          </div>
-
-          <div class="card console-card">
-            <div class="card-h row"><span>Console <span class="hint inline">↑ sent · ↓ received</span></span>
-              <span class="num"><label class="check"><input id="console-follow" type="checkbox" checked> Follow</label><button id="console-copy" class="link">Copy</button><button id="console-clear" class="link">Clear</button></span></div>
-            <div class="console-find">
-              <input id="console-search" type="text" placeholder="Search" aria-label="Search the console" spellcheck="false">
-              <select id="console-kind" aria-label="What to show">
-                <option value="">Everything</option>
-                <option value="connection">Connection</option>
-                <option value="avatar">Avatar</option>
-                <option value="values">Parameters</option>
-                <option value="viewers">Viewers</option>
-                <option value="devices">Devices</option>
-                <option value="stats">Stats</option>
-              </select>
-            </div>
-            <p id="console-empty" class="empty">Nothing yet.</p>
-            <ol id="console" class="console mono"></ol>
-            <p class="hint console-note">The last 500 lines, newest at the bottom. Click one with an arrow to see all of it.</p>
           </div>
         </div>
 

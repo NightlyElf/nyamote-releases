@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::hold::Hold;
 use super::{Action, Engine, OscOut, UiEvent};
 use crate::depth::{Zone, ZoneKind};
-use crate::finish::Finish;
+use crate::finish::{Finish, Heard};
 use crate::integrations::coyote;
 use crate::integrations::vest::{At, VestCmd};
 use crate::integrations::xsoverlay::Topic;
@@ -415,11 +415,17 @@ impl Engine {
         if self.kink.heat && self.kink_cfg().heat.more { (self.tune().heat, self.tune().heat_rest) } else { (1.0, 1) }
     }
 
-    /// Up to where arousal climbs by itself now, in heat or with a racing heart.
+    /// Up to where arousal climbs by itself now: in heat, with linked partners in heat, or with a racing heart.
     pub(super) fn kink_arousal(&self) -> Option<f32> {
         let faster = self.kink_faster();
         let more = ((faster - 1.0) / 1.5) as f32 * RACING_MORE;
-        (self.kink.heat && self.kink_cfg().heat.arousal || faster >= RACING).then_some(HEAT_AROUSED + more)
+        let heat = self.close_heat(self.kink.heat && self.kink_cfg().heat.arousal, more);
+        heat.or_else(|| (faster >= RACING).then_some(HEAT_AROUSED + more))
+    }
+
+    /// In heat or rut now.
+    pub(super) fn kink_heat(&self) -> Option<HeatKind> {
+        self.kink.heat.then(|| if self.kink_cfg().heat.rut { HeatKind::Rut } else { HeatKind::Heat })
     }
 
     /// How much the wearer's own pulse hurries things.
@@ -438,7 +444,7 @@ impl Engine {
 
     /// The avatar of whoever is inside says that they finished.
     pub(super) fn kink_told(&mut self) {
-        if self.kink_wants_zones() && self.kink.finish.told(true, self.kink.now) {
+        if self.kink_wants_zones() && matches!(self.kink.finish.heard(self.kink.now), Some(Heard::New | Heard::More)) {
             self.kink_came();
         }
     }
@@ -515,6 +521,9 @@ impl Engine {
         if !self.kink.near_said.is_some_and(|(_, t)| (0..NEAR_GAP).contains(&(now - t))) {
             self.kink.near_said = Some((signal, now));
             self.near_say(signal);
+            if signal == Signal::Milk {
+                self.close_drink(out);
+            }
         }
     }
 
@@ -545,6 +554,9 @@ impl Engine {
                 let Some(ml) = self.kink.book.pull(&cfg.milk) else { return };
                 self.kink_feel(out, &cfg, Felt::Milk, full, near);
                 self.kink_vest(out, VestCmd::Press { at: At::Chest, level: 60, ms: 600 }, near);
+                if near {
+                    self.close_milked(out, ml);
+                }
                 format!("{name} milked you: {} ml", ml.round())
             }
             KinkAct::Command { id } => {

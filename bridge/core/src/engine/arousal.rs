@@ -146,13 +146,14 @@ impl Engine {
             self.arousal.last = Some(now);
             self.arousal.calm_at = Some(now + AFTER);
             self.react.spent = true;
+            self.close_came(out);
             if cfg.count {
                 let more = self.vore_boost() > 1.0;
-                self.sps_said(out, now);
+                self.sps_said(out, now, None);
                 if self.cum.plug_at().is_some_and(|t| now - t <= LATELY) {
-                    self.sire_said(out, now);
+                    self.sire_said(out, now, None);
                 }
-                self.cum_start(out, false, more);
+                self.cum_start(out, false, more, None);
             }
         }
         // One we started ends at once when it has to stop.
@@ -415,7 +416,7 @@ mod tests {
             r.level(0.7);
             assert_eq!(only(&r.run(1), "Cock_Throb"), [1.0]);
             if ours {
-                assert!(r.e.sps_said(&mut Vec::new(), r.now));
+                assert!(r.e.sps_said(&mut Vec::new(), r.now, None));
                 assert_eq!(r.e.aroused(), Some(1.0));
             } else {
                 r.level(1.0);

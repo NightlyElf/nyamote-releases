@@ -26,6 +26,10 @@ pub struct Seen {
     pub arousal: Option<u8>,
     /// What it has, by its plugs, sockets and sliders.
     pub found: Build,
+    /// The plugs that are a cock, by name.
+    pub cocks: Vec<String>,
+    /// How many of them were on.
+    pub cocks_on: usize,
     /// How far along it was, in tenths of a week, when the bridge doesn't run the pregnancy itself.
     pub week10: Option<u16>,
 }

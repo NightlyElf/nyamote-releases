@@ -13,7 +13,7 @@ const bodyPage = (() => {
   /** With both, they sit side by side. */
   const SPOT_BOTH = { ...SPOT, cock: [120, 236], balls: [102, 268], pussy: [138, 268] };
   /** What brings more to a part that has nothing to tell yet. */
-  const MORE = { chest: 'Milk, Inflation or Breast vore', belly: 'Pregnancy, Inflation or Vore', butt: 'Anal vore', thighs: '', cock: 'SPS stats, Z Arousal or Heat and rut', balls: 'SPS stats, Inflation or Cock vore', pussy: 'SPS stats, Z Arousal or Heat and rut' };
+  const MORE = { chest: 'Milk, Inflation or Breast vore', belly: 'Pregnancy, SPS stats, Inflation or Vore', butt: 'Anal vore', thighs: '', cock: 'SPS stats, Z Arousal or Heat and rut', balls: 'SPS stats, Inflation or Cock vore', pussy: 'SPS stats, Z Arousal or Heat and rut' };
 
   /** What each species has, in words: the figure never shows it. */
   const TYPE = {
@@ -205,24 +205,55 @@ const bodyPage = (() => {
     })))];
   }
 
+  /** Each cock found on the avatar: whether it is on, how full it is and what it did. */
+  function cockRows(i) {
+    const all = i.adult.sps.enabled && picked === avId() ? status.integrations?.body?.cocks ?? [] : [];
+    if (all.length < 2) return [];
+    const now = new Map((live().sps?.cocks ?? []).map((c) => [c.name, c])), past = new Map(sums?.cocks ?? []), t = sums?.total ?? {};
+    return [line('Found', `${all.length} cocks`),
+      ...all.flatMap(({ name, set, on }) => {
+        const c = now.get(name), s = past.get(name);
+        return [selectRow([name, ''], set ?? '', [['', `Automatic${on === null ? '' : on ? ': on' : ': off'}`], ['on', 'Always on'], ['off', 'Never on']], (n, v) => {
+          const x = n.adult.bodies[picked] = { ...NEW_BODY, ...n.adult.bodies[picked], name: n.adult.bodies[picked]?.name || avatarNow()?.name || '' };
+          x.cocks = { ...x.cocks };
+          if (v) x.cocks[name] = v; else delete x.cocks[name];
+        }), c && (set === 'on' || on !== false) && bar('Full', i.adult.sps.recover ? c.full : 100, pregPage.volume(c.shot)),
+        s?.total.came > 0 && line('Came', `${s.today.came} today, ${count(s.total.came, 'time', 'times')} in all, ${pregPage.volume(s.total.ml)}`)];
+      }),
+      t.cocks_ms > 0 && line('Two in at once', span(t.cocks_ms)), t.pair_ms > 0 && line('In two people at once', span(t.pair_ms)),
+      el('p', { class: 'hint foot-note' }, 'Each finishes by itself. Saying it makes all that are on cum.')];
+  }
+
   /** Between the legs, with or without a cock. */
   function belowRows(i, id) {
     const l = live(), k = l.kink ?? {}, heat = kink(i, 'heat'), hot = arousal(i), left = k.heat_until ? k.heat_until - Date.now() : 0;
     const kind = l.body?.species ?? 'humanoid', size = (l.body?.shape ?? []).find((x) => x.part === 'cock');
     return [id === 'cock' && line('Type', SPECIES[kind][0]), id === 'cock' && el('p', { class: 'hint foot-note' }, TYPE[kind]),
       id === 'cock' && size && bar('Size', size.pct), hot !== null && bar('Arousal', hot),
-      ...usedRows(i, id),
+      ...usedRows(i, id), ...(id === 'cock' ? cockRows(i) : []),
       id === 'pussy' && !i.adult.sps.enabled && i.adult.pregnancy.enabled && l.preg?.times > 0 && line('Finished inside', count(l.preg.times, 'time', 'times')),
       ...kinks(i, heat && line(heat.rut ? 'In rut' : 'In heat', !k.heat ? 'Not now' : left > 0 ? `${pregPage.long(left / 1000)} to go` : 'Now'), id === 'pussy' && kink(i, 'uses') && line('Used', count(k.used ?? 0, 'time', 'times')))].filter(Boolean);
   }
 
+  /** What went in through the mouth: cum, milk and eggs. */
+  function swallowed(i) {
+    const c = live().close ?? {}, any = (s) => s && (s.cum > 0 || s.milk > 0 || s.eggs > 0);
+    const text = (s) => [s.cum > 0 && `${pregPage.volume(s.cum)} of cum`, s.milk > 0 && `${pregPage.volume(s.milk)} of milk`, s.eggs > 0 && count(s.eggs, 'egg', 'eggs')].filter(Boolean).join(', ');
+    if (!any(c.total)) return i.adult.sps.enabled || (i.nearby.enabled && i.nearby.meet && i.nearby.kinks && i.nearby.drink) ? [line('Swallowed', 'Nothing yet')] : [];
+    return [line('Swallowed today', any(c.today) ? text(c.today) : 'Nothing so far'), line('Swallowed in all', text(c.total))];
+  }
+
   function bellyRows(i) {
+    return [...pregRows(i), ...swallowed(i),
+      i.adult.pregnancy.enabled && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Everything else'), el('button', { class: 'small', onclick: () => showTab('preg') }, 'Open Pregnancy'))];
+  }
+
+  function pregRows(i) {
     if (!i.adult.pregnancy.enabled) return [];
     const p = preg(), v = live().preg ?? {};
     return [line('Pregnancy', p?.pregnant ? `Week ${Math.floor(pregPage.weekOf(p))}` : 'Not pregnant'),
       !p?.pregnant && v.times > 0 && line('Fluid inside', `About ${pregPage.volume(v.ml)}`),
-      v.others > 0 && line('Carrying yours', String(v.others)),
-      el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Everything else'), el('button', { class: 'small', onclick: () => showTab('preg') }, 'Open Pregnancy'))];
+      v.others > 0 && line('Carrying yours', String(v.others))];
   }
 
   function ballsRows(i) {
@@ -235,7 +266,7 @@ const bodyPage = (() => {
     return [s.shot > 0 && bar('Left', full, each), s.shot > 0 && bar('Right', full, each),
       s.shot > 0 && line('Inside', b.eggs ? 'Cum and eggs' : 'Cum'), s.shot > 0 && full < 100 && line('When full', `About ${fluid(s.shot / full * 100)}`),
       s.shot > 0 && full < 100 && line('Full again in', pregPage.long(Math.ceil(wait) * 60)),
-      line('Each time now', shotText(s, !!b.eggs)), s.shot > 0 && el('p', { class: 'hint foot-note' }, shotWhy(l)),
+      line(s.cocks?.length ? 'All at once now' : 'Each time now', shotText(s, !!b.eggs)), s.shot > 0 && el('p', { class: 'hint foot-note' }, shotWhy(l)),
       sums && line('Came today', past(sums.today)), sums && line('All time', past(sums.total)), b.balls && line('Balls size', `${b.balls[1]}%`),
       l.vore?.boost > 0 && line(`${nums().boost}x as much`, count(l.vore.boost, 'more time', 'more times')),
       el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Your numbers'), el('button', { class: 'small', onclick: () => showTab('stats') }, 'Open Stats'))];
@@ -314,8 +345,8 @@ const bodyPage = (() => {
     // Known: worn now, or seen before.
     const here = !!picked && picked === worn(), old = before(), known = here || !!old, l = live(), list = spots(i, known);
     if (part && !list.some((s) => s.id === part)) part = '';
-    const key = JSON.stringify([picked, part, all, bodies, i.adult.sps, i.adult.vore, i.adult.pregnancy.enabled, list, i.robot, i.counters, i.adult.kink, i.adult.arousal, old && [old.name, ago(old.at)], known && [sums?.today, sums?.total, sums?.pussy, sums?.cock, l.kink?.milk_ml, l.kink?.milked_ml, l.kink?.heat, l.kink?.heat_until && Math.round((l.kink.heat_until - Date.now()) / 6e4), l.kink?.used, l.preg?.times, l.sps?.shot, l.sps?.tall, l.sps?.full, l.body, l.vore?.ways, l.vore?.boost,
-      (l.vore?.inside ?? []).map((p) => [p.kind, p.name]), preg()?.pregnant, l.preg?.ml, l.preg?.others, status?.integrations?.body?.holes], pregBook.streaming(), status?.avatar_name]);
+    const key = JSON.stringify([picked, part, all, bodies, i.adult.sps, i.adult.vore, i.adult.pregnancy.enabled, list, i.robot, i.counters, i.adult.kink, i.adult.arousal, old && [old.name, ago(old.at)], known && [sums?.today, sums?.total, sums?.pussy, sums?.cock, sums?.cocks, l.sps?.cocks, l.kink?.milk_ml, l.kink?.milked_ml, l.kink?.heat, l.kink?.heat_until && Math.round((l.kink.heat_until - Date.now()) / 6e4), l.kink?.used, l.preg?.times, l.sps?.shot, l.sps?.tall, l.sps?.full, l.body, l.vore?.ways, l.vore?.boost,
+      (l.vore?.inside ?? []).map((p) => [p.kind, p.name]), preg()?.pregnant, l.preg?.ml, l.preg?.others, l.close?.today, l.close?.total, status?.integrations?.body?.holes, status?.integrations?.body?.cocks], pregBook.streaming(), status?.avatar_name]);
     // A redraw would close a list that is open.
     if (key === shape || (!now && listOpen($('tab-body')))) return;
     shape = key;

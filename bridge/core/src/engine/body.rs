@@ -9,7 +9,15 @@ use crate::depth::{self, Zone, ZoneKind};
 use crate::seen::{Book, Seen};
 use crate::pregnancy::{anal, vaginal};
 use crate::shape::{is_cock, Build, Part, PartSize};
-use crate::species::{self, Body, Hint, Species};
+use crate::species::{self, Body, Hint, Species, Wear};
+
+/// A cock on the avatar: what the wearer said about it, and whether it is on as far as the bridge noticed.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CockSeen {
+    pub name: String,
+    pub set: Option<Wear>,
+    pub on: Option<bool>,
+}
 
 /// What the window shows.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -23,6 +31,8 @@ pub struct BodyLive {
     pub pussy: bool,
     /// The holes on the avatar whose name doesn't say pussy or ass, and whether the wearer says it's a pussy.
     pub holes: Vec<(String, bool)>,
+    /// The plugs on the avatar that are a cock.
+    pub cocks: Vec<CockSeen>,
     /// What the avatar has, for an automatic figure.
     pub found: Build,
     /// They leave eggs in others.
@@ -81,6 +91,8 @@ pub(super) struct Found {
     hints: Vec<Hint>,
     /// Whether it has a cock, a pussy or both.
     has: Build,
+    /// The plugs that are a cock, also those the wearer doesn't have on.
+    cocks: Vec<String>,
     balls: Option<String>,
     shape: Vec<(Part, String)>,
     /// What the window last heard.
@@ -115,14 +127,17 @@ impl Engine {
         let body = self.body().cloned().unwrap_or_default();
         let picks = Part::ALL.map(|part| (part, self.size_pick(part)));
         let f = &mut self.found;
-        (f.hints, f.has, f.balls, f.shape) = (Vec::new(), Build::Auto, None, Vec::new());
+        (f.hints, f.has, f.cocks, f.balls, f.shape) = (Vec::new(), Build::Auto, Vec::new(), None, Vec::new());
         let Some(a) = self.avatar.as_ref().filter(|_| wanted) else { return };
         let params = || a.params.values().map(|p| (p.name.as_str(), p.kind));
         let zones = depth::zones(a.params.keys().map(String::as_str));
         let plugs = zones.iter().filter(|z| z.kind == ZoneKind::Plug).map(|z| z.name.as_str());
         f.hints = species::hints(a.name.as_deref(), plugs, params());
         f.shape = picks.into_iter().filter_map(|(part, pick)| Some((part, pick.unwrap_or_else(|| part.slider(params()))?))).collect();
-        let cock = zones.iter().any(|z| z.kind == ZoneKind::Plug && is_cock(&z.name)) || f.shape.iter().any(|(p, _)| *p == Part::Cock);
+        // Sorted by name; an avatar can list one plug in two ways.
+        f.cocks = zones.iter().filter(|z| z.kind == ZoneKind::Plug && is_cock(&z.name)).map(|z| z.name.clone()).collect();
+        f.cocks.dedup();
+        let cock = f.cocks.iter().any(|n| !body.without(n)) || f.shape.iter().any(|(p, _)| *p == Part::Cock);
         f.has = Build::found(cock, zones.iter().any(|z| z.kind == ZoneKind::Socket && (vaginal(&z.name) || body.pussy.contains(&z.name))));
         if body.balls && self.integ.settings.adult.sps.enabled && body.build.cock(f.has) {
             f.balls = f.shape.iter().find(|(p, _)| *p == Part::Balls).map(|(_, n)| n.clone());
@@ -147,6 +162,11 @@ impl Engine {
     /// What the avatar worn now has, or the last one had.
     fn has(&self) -> Build {
         if self.avatar.is_some() { self.found.has } else { self.keep.book.avatars.get(self.last_id()).map_or(Build::Auto, |s| s.found) }
+    }
+
+    /// Every cock on it, also those the wearer doesn't have on.
+    pub(super) fn all_cocks(&self) -> &[String] {
+        if self.avatar.is_some() { &self.found.cocks } else { self.keep.book.avatars.get(self.last_id()).map_or(&[], |s| &s.cocks) }
     }
 
     /// How tall it is, or was when VRChat told last.
@@ -196,6 +216,7 @@ impl Engine {
             cock: self.has_cock(),
             pussy: body.map(|b| b.build).unwrap_or_default().pussy(self.has()),
             holes: self.odd_holes(body),
+            cocks: self.all_cocks().iter().map(|n| CockSeen { name: n.clone(), set: body.and_then(|b| b.cocks.get(n).copied()), on: self.cock_on(n) }).collect(),
             found: self.has(),
             eggs: body.is_some_and(|b| b.lays(self.tune())),
             balls: self.last_balls(),
@@ -212,6 +233,7 @@ impl Engine {
 
     pub fn set_seen(&mut self, book: Book) {
         self.keep.book = book;
+        self.refresh_cocks();
     }
 
     /// Remember what the avatar worn looks like. About once a second.
@@ -260,6 +282,8 @@ impl Engine {
             tall: self.tall().map(|m| (m * 100.0).round() / 100.0).or(was.tall),
             shape: shape.collect(),
             found: self.found.has,
+            cocks: self.found.cocks.clone(),
+            cocks_on: self.all_at_once().len(),
             // What is off now is as it was.
             arousal: if adult.arousal.enabled { live.arousal.found.then_some(live.arousal.pct) } else { was.arousal },
             week10: if !self.integ.settings.pregnancy_on() {
@@ -281,7 +305,9 @@ impl Engine {
             let body = adult.bodies.get(id);
             let balls = self.seen_balls(body, s);
             let slot = self.slot_of(id);
-            let shot = self.shot_of(body, s.tall, balls.as_ref().map(|b| f32::from(b.1) / 100.0), now);
+            // All of theirs together.
+            let cocks = s.cocks.iter().filter(|n| body.is_none_or(|b| !b.without(n))).count().min(s.cocks_on).max(1);
+            let shot = (0..cocks).map(|i| self.shot_of(body, s.tall, balls.as_ref().map(|b| f32::from(b.1) / 100.0), i, now).ml).sum();
             let (times, ml) = slot.and_then(|s| s.wait.as_ref()).map_or((0, 0.0), |w| (w.times, w.ml));
             SeenBody {
                 id: id.clone(),
@@ -294,7 +320,7 @@ impl Engine {
                 balls,
                 shape: s.shape.clone(),
                 tall: s.tall,
-                shot: shot.ml,
+                shot,
                 arousal: s.arousal,
                 // Ours goes on by itself; another one is as it was.
                 week10: slot.and_then(|s| s.now.as_ref()).map(|p| (p.week(now) * 10.0) as u16).or(s.week10),

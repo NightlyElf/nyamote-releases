@@ -210,6 +210,7 @@ impl Engine {
         self.vest_count(kind);
         if kind == CounterKind::Headpat {
             self.kink_patted(n);
+            self.close_felt();
         }
         let c = &mut self.counters;
         if milestone(before, c.session[idx(kind)]) {
@@ -239,6 +240,9 @@ impl Engine {
         let c = &mut self.counters;
         c.session[idx(kind)] = 0;
         c.unsent[idx(kind)] = 0;
+        if kind == CounterKind::Headpat {
+            self.close_forget_pats();
+        }
         let mut out = Vec::new();
         self.server(&mut out, BridgeMsg::CounterReset { kind });
         out

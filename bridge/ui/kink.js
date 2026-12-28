@@ -300,6 +300,7 @@ const kinkCards = (() => {
     const n = i.nearby, does = ['Milk them', 'Give a treat', 'Sit', 'Kneel', 'Beg', 'Roll over', 'Speak', 'Come here'];
     return card(toggle('Kinks', 'Milk, treat and command each other in person.', n.kinks, (s, v) => { s.nearby.kinks = v; }),
       n.kinks && el('div', { class: 'row wrap' }, ...does.map((text, at) => btn(text, () => send({ do: 'near', n: at + 1 })))),
+      n.kinks && n.meet && toggle('Drink the milk', 'With a linked partner, you drink what you milk and they drink yours.', n.drink, (s, v) => { s.nearby.drink = v; }),
       n.kinks && !i.adult.kink?.enabled && openRow('kink', false, 'Kinks', 'For them to do it to you, turn on Kinks.'),
       n.kinks && note('They can only do what is open to everyone in Kinks. It never moves your devices.'));
   }

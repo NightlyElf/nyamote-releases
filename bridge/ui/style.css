@@ -574,12 +574,47 @@ i.due { background: var(--warn) !important; }
 .legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 10px; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .cal-line { display: flex; align-items: baseline; gap: 10px; padding: 5px 0; }
-#vore-name, #vore-mine input { width: 100%; }
-.vore-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.prey { display: grid; gap: 8px; padding: 10px 0; }
-.prey + .prey { border-top: 1px solid var(--line); }
-.prey .top { display: grid; gap: 6px; }
-.prey .acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.stats-top .plain { align-self: center; background: none; border: 0; padding: 4px; color: var(--dim); font-size: 13px; }
+.stats-top .plain:hover { color: var(--text); }
+.vore-places { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.vore-places[hidden], .vore-add[hidden], .vore-acts[hidden] { display: none; }
+.place { display: grid; gap: 7px; min-width: 0; padding: 13px 15px; border-radius: 10px; background: var(--s1); text-align: left; }
+.place:hover { background: var(--s2); }
+.place.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--s1)); }
+.place .top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.place .top b { font-size: 15px; }
+.place .hint { margin: 0; }
+.vore-add { display: flex; gap: 10px; padding: 12px; }
+.vore-add input { flex: 1; min-width: 0; }
+.vore-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.prey { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.2fr) auto; gap: 10px 20px; align-items: center; padding: 12px 16px; font-variant-numeric: tabular-nums; }
+.prey + .prey { border-top: 1px solid var(--s3); }
+.prey.slim { grid-template-columns: minmax(0, 1fr) auto; }
+.prey .mine-l { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.prey .name { display: grid; min-width: 0; }
+.prey .meter { margin-bottom: 6px; }
+.prey .hint, #vore-boost { margin: 0; }
+.prey .mine-l .hint { display: inline; }
+.prey .acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; min-width: 226px; }
+.prey.slim .acts { min-width: 0; }
+.prey .more { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+.prey .more input { flex: 1; min-width: 160px; }
+#vore-inside .none { padding: 22px 16px; color: var(--dim); text-align: center; }
+.vore-hero { align-items: center; }
+.vore-split { display: flex; gap: 3px; height: 12px; border-radius: 4px; background: var(--s3); overflow: hidden; }
+.vore-split span { flex: 0 1 0; min-width: 4px; background: var(--accent); }
+.vore-split .out { background: color-mix(in srgb, var(--accent) 45%, var(--s1)); }
+.vore-key { display: flex; justify-content: space-between; margin-top: 8px; }
+.vore-kinds > div { display: grid; grid-template-columns: 110px minmax(0, 1fr) 40px 210px; gap: 18px; align-items: center; padding: 12px 16px; font-variant-numeric: tabular-nums; }
+.vore-kinds > div + div { border-top: 1px solid var(--s3); }
+.vore-kinds .hint { margin: 0; }
+@media (max-width: 860px) {
+  .prey:not(.slim) { grid-template-columns: minmax(0, 1fr) auto; }
+  .prey:not(.slim) > :nth-child(2) { grid-row: 2; grid-column: 1 / -1; }
+  .prey.me .acts { grid-row: 3; grid-column: 1 / -1; }
+  .prey.me .name { grid-column: 1 / -1; }
+  .vore-kinds > div { grid-template-columns: 90px minmax(0, 1fr) 30px 190px; gap: 12px; }
+}
 .meter { height: 6px; border-radius: 3px; background: var(--s3); overflow: hidden; }
 .meter[hidden] { display: none; }
 .meter span { display: block; width: 0; height: 100%; border-radius: 3px; background: var(--accent); transition: width .9s linear; }
@@ -604,9 +639,6 @@ i.due { background: var(--warn) !important; }
 .body-bar { display: grid; grid-template-columns: 1fr auto; }
 .body-bar .meter { grid-column: 1 / -1; }
 @media (max-width: 900px) { .body-page { grid-template-columns: minmax(0, 1fr); } .body-left { position: static; } }
-#vore-sizes { display: grid; gap: 12px; margin-top: 16px; }
-#vore-sizes .size { display: grid; grid-template-columns: auto 1fr auto; align-items: baseline; gap: 6px 10px; }
-#vore-sizes .meter { grid-column: 1 / -1; }
 .awards { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
 .awards > div { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
 .awards > div > div { display: grid; gap: 2px; min-width: 0; }

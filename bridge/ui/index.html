@@ -305,37 +305,28 @@
           <h1>Vore</h1>
           <p>Names stay on this PC.</p>
         </header>
-        <p id="vore-error" class="error" hidden></p>
-        <div class="grid2">
-          <section class="card pad">
-            <div class="ch">Inside you <span id="vore-count" class="hint"></span></div>
-            <div id="vore-inside"></div>
-            <div class="vore-acts">
-              <button id="vore-try" class="small" hidden>Struggle</button>
-              <button id="vore-out" class="small" title="Everyone inside you gets out." hidden>Let all out</button>
-            </div>
-          </section>
-          <section class="card pad">
-            <div class="ch">Eat someone</div>
-            <input id="vore-name" type="text" maxlength="32" spellcheck="false" placeholder="Name, if you like" aria-label="Name">
-            <div id="vore-eat" class="vore-acts"></div>
-            <div id="vore-sizes"></div>
-            <p id="vore-boost" class="hint"></p>
-          </section>
+        <div class="stats-top">
+          <div id="vore-views" class="stats-tabs" role="group" aria-label="Part of the page"></div>
+          <button id="vore-settings" class="plain">Settings</button>
         </div>
-        <section id="vore-mine-box" class="card pad">
-          <div class="ch">You inside someone <span id="vore-mine-sum" class="hint"></span></div>
-          <div id="vore-mine"></div>
-        </section>
-        <section class="card pad">
-          <div class="ch">All time <span id="vore-records" class="hint"></span></div>
-          <div id="vore-sums" class="stat-tiles"></div>
-        </section>
-        <section class="card pad"><div class="ch">By kind</div><div id="vore-kinds" class="stat-table"></div></section>
-        <section class="card pad"><div class="ch">History</div><div id="vore-past" class="stat-table"></div></section>
-        <section class="card pad"><div class="ch">Achievements <span id="vore-got" class="hint"></span></div><div id="vore-awards" class="awards"></div></section>
-        <div class="row foot">
-          <button id="vore-settings" class="small">Settings</button>
+        <p id="vore-error" class="error" hidden></p>
+        <div id="vore-now" class="stack-page">
+          <div id="vore-places" class="vore-places" role="group" aria-label="Where they go"></div>
+          <section id="vore-add" class="card vore-add">
+            <input id="vore-name" type="text" maxlength="32" spellcheck="false" placeholder="Name, if you like" aria-label="Name">
+            <button id="vore-eat" class="primary"></button>
+          </section>
+          <p id="vore-boost" class="hint" hidden></p>
+          <section id="vore-inside" class="card" aria-label="Inside you"></section>
+          <div id="vore-all" class="vore-acts" hidden>
+            <button id="vore-try">Struggle</button>
+            <button id="vore-out" title="Everyone inside you gets out.">Let all out</button>
+          </div>
+          <section id="vore-mine" class="card" aria-label="You inside someone"></section>
+        </div>
+        <div id="vore-view" class="stack-page" hidden></div>
+        <div id="vore-foot" class="row foot" hidden>
+          <span></span>
           <button id="vore-reset" class="small danger">Reset vore</button>
         </div>
       </section>

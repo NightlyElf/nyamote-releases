@@ -12,12 +12,19 @@ const vorePage = (() => {
   const EATEN_LINE = '♡ Inside someone for {time}';
   const LINE = '♡ {inside} inside for {time}';
 
+  const VIEWS = [['now', 'Now'], ['numbers', 'Numbers'], ['history', 'History'], ['awards', 'Achievements']];
+
   let book = null;
   let rev = -1;
   let busy = false;
   let shape = '';
   let mshape = '';
   let hidden = null;
+  let view = 'now';
+  /** The place the next one goes, whose "⋯" is open, and whether the wearer is filling in who ate them. */
+  let place = null;
+  let more = null;
+  let mineMore = false;
 
   const live = () => status?.integrations?.vore ?? {};
   const cfg = () => integ?.adult.vore;
@@ -117,18 +124,34 @@ const vorePage = (() => {
 
   // --- the page ---
 
+  const cap = (s) => s[0].toUpperCase() + s.slice(1);
+  const big = (text, onclick, attrs = {}) => el('button', { onclick, ...attrs }, text);
+  const meter = (now) => el('div', { class: 'meter', role: 'progressbar', 'aria-label': 'Progress', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(now) }, el('span', { style: `width: ${now}%` }));
+  function setMeter(bar, now, show) {
+    bar.hidden = !show;
+    bar.setAttribute('aria-valuenow', String(now));
+    bar.firstChild.style.width = `${now}%`;
+  }
+  function nameInput(name, label, cmd) {
+    const input = el('input', { type: 'text', maxlength: '32', spellcheck: 'false', placeholder: 'Someone', 'aria-label': label, onchange: (e) => send(cmd(e.target.value.trim())) });
+    input.value = name;
+    return input;
+  }
+  /** Shows the few things one rarely needs. */
+  const dots = (key, open, set) => big('⋯', () => { set(!open); shape = mshape = ''; draw(); document.querySelector(`#vore-now [data-key="${key}"]`)?.focus(); },
+    { class: 'more-b', title: 'More', 'aria-label': 'More', 'aria-expanded': String(open), 'data-key': key });
+
   function row(p) {
-    const hide = pregBook.streaming();
-    const name = hide ? el('b', {}, p.name ? 'Name hidden' : 'Someone')
-      : el('input', { type: 'text', maxlength: '32', spellcheck: 'false', placeholder: 'Someone', 'aria-label': 'Name', onchange: (e) => send({ do: 'name', id: p.id, name: e.target.value.trim() }) });
-    if (!hide) name.value = p.name;
+    const open = more === p.id;
     return el('div', { class: 'prey', 'data-id': String(p.id) },
-      el('div', { class: 'top' }, name, el('span', { class: 'hint' })),
-      el('div', { class: 'meter', role: 'progressbar', 'aria-label': 'Progress', 'aria-valuemin': '0', 'aria-valuemax': '100' }, el('span', {})),
+      el('div', { class: 'name' }, el('b', { class: 'ellipsis' }, who(p.name)), el('span', { class: 'hint at' })),
+      el('div', {}, meter(p.pct), el('span', { class: 'hint for' })),
       el('div', { class: 'acts' },
-        cfg().digest && p.stage === 'held' && btn('Digest now', () => send({ do: 'digest', id: p.id })),
-        btn('Let out', () => send({ do: 'out', id: p.id }), 'primary'),
-        btn('Never happened', () => send({ do: 'undo', id: p.id }))));
+        cfg().digest && p.stage === 'held' && big('Digest now', () => send({ do: 'digest', id: p.id }), { 'data-key': `digest-${p.id}` }),
+        big('Let out', () => send({ do: 'out', id: p.id }), { 'data-key': `out-${p.id}` }),
+        dots(`more-${p.id}`, open, (x) => { more = x ? p.id : null; })),
+      open && el('div', { class: 'more' }, !pregBook.streaming() && nameInput(p.name, 'Name', (name) => ({ do: 'name', id: p.id, name })),
+        big('Never happened', () => send({ do: 'undo', id: p.id }))));
   }
 
   /** Where in someone the wearer is. */
@@ -138,20 +161,42 @@ const vorePage = (() => {
     return s;
   }
 
-  /** The wearer inside someone. */
+  /** The wearer inside someone: one line until it happens. */
   function mine(me) {
+    const hide = pregBook.streaming();
     if (!me) {
       const by = el('input', { type: 'text', maxlength: '32', spellcheck: 'false', placeholder: 'Who, if you like', 'aria-label': 'Who ate you' });
       const at = whereSelect(null);
-      return [by, el('div', { class: 'vore-acts' }, at, tip(btn('Got eaten', () => send({ do: 'in', name: by.value.trim(), kind: at.value || null }), 'primary'), 'Someone ate you, and Nyamote didn\'t notice.'))];
+      return el('div', { class: 'prey slim' },
+        el('div', { class: 'mine-l' }, el('b', {}, 'You inside someone'), el('span', { class: 'hint' }, 'Not now')),
+        el('div', { class: 'acts' }, big(mineMore ? 'Cancel' : 'I got eaten', () => { mineMore = !mineMore; mshape = ''; draw(); $('vore-mine').querySelector(mineMore ? 'input' : 'button')?.focus(); }, { 'aria-expanded': String(mineMore), 'data-key': 'mine' })),
+        mineMore && el('div', { class: 'more' }, by, at, big('Save', () => { mineMore = false; mshape = ''; draw(); send({ do: 'in', name: by.value.trim(), kind: at.value || null }); }, { class: 'primary' })));
     }
-    const hide = pregBook.streaming();
-    const name = hide ? el('b', {}, me.name ? 'Name hidden' : 'Someone')
-      : el('input', { type: 'text', maxlength: '32', spellcheck: 'false', placeholder: 'Someone', 'aria-label': 'Who ate you', onchange: (e) => send({ do: 'by', name: e.target.value.trim() }) });
-    if (!hide) name.value = me.name;
-    return [el('div', { class: 'prey' }, el('div', { class: 'top' }, name, el('span', { class: 'hint' })),
-      me.digest > 0 && el('div', { class: 'meter', role: 'progressbar', 'aria-label': 'Progress', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(me.digest) }, el('span', { style: `width: ${me.digest}%` })),
-      el('div', { class: 'acts' }, whereSelect(me.kind, (e) => send({ do: 'where', kind: e.target.value || null })), status?.integrations?.nearby?.held && btn('Struggle', () => send({ do: 'squirm' })), tip(btn('Got out', () => send({ do: 'left' }), 'primary'), 'They let you go.'), tip(btn('Got digested', () => send({ do: 'melted' })), 'Nothing is left of you.'), btn('Never happened', () => send({ do: 'not_in' }))))];
+    return el('div', { class: 'prey me' },
+      el('div', { class: 'name' }, el('b', { class: 'ellipsis' }, `You inside ${me.name && !hide ? me.name : 'someone'}`), el('span', { class: 'hint at' })),
+      el('div', {}, meter(me.digest), el('span', { class: 'hint for' })),
+      el('div', { class: 'acts' }, status?.integrations?.nearby?.held && big('Struggle', () => send({ do: 'squirm' }), { 'data-key': 'squirm' }),
+        big('Got digested', () => send({ do: 'melted' }), { title: 'Nothing is left of you.', 'data-key': 'melted' }), big('Got out', () => send({ do: 'left' }), { title: 'They let you go.', 'data-key': 'left' }),
+        dots('mine', mineMore, (x) => { mineMore = x; })),
+      mineMore && el('div', { class: 'more' }, !hide && nameInput(me.name, 'Who ate you', (name) => ({ do: 'by', name })), whereSelect(me.kind, (e) => send({ do: 'where', kind: e.target.value || null })), big('Never happened', () => send({ do: 'not_in' }))));
+  }
+
+  /** One for each kind that is on: how big it is, and a click picks where the next one goes. */
+  const placeTile = (k) => el('button', { class: 'place', 'data-kind': k, 'data-key': `place-${k}`, onclick: () => { place = k; draw(); } },
+    el('span', { class: 'top' }, el('b', {}, cap(WHERE[k])), el('span', { class: 'hint n' })), el('span', { class: 'meter' }, el('span', {})), el('span', { class: 'hint how' }));
+
+  /** Replaces what is in `box`, and keeps the keyboard's place. */
+  function put(box, ...nodes) {
+    const key = box.contains(document.activeElement) && document.activeElement.dataset.key;
+    box.replaceChildren(...nodes);
+    if (key) box.querySelector(`[data-key="${key}"]`)?.focus();
+  }
+
+  function drawViews() {
+    put($('vore-views'), ...VIEWS.map(([key, name]) => el('button', { class: key === view ? 'on' : '', 'aria-pressed': String(key === view), 'data-key': key, onclick: () => { view = key; drawViews(); drawBook(); draw(); } }, name)));
+    $('vore-now').hidden = view !== 'now';
+    $('vore-view').hidden = view === 'now';
+    $('vore-foot').hidden = view !== 'numbers';
   }
 
   /** Redrawn when someone comes, goes or gets further; the rest only changes its text, so a click always lands. */
@@ -161,58 +206,55 @@ const vorePage = (() => {
     $('vore-tab').hidden = !v?.enabled;
     if ($('tab-vore').hidden) return;
     if (!v?.enabled) return showTab('integrations');
+    if (rev !== (live().rev ?? 0)) load();
+    if (view !== 'now') return;
     const l = live(), inside = l.inside ?? [], on = KINDS.filter((k) => v[k].on);
-    const now = JSON.stringify([on, v.digest, pregBook.streaming(), inside.map((p) => [p.id, p.name, p.stage]), (l.ways ?? []).map((w) => w.slider), avId()]);
+    const now = JSON.stringify([on, v.digest, pregBook.streaming(), inside.map((p) => [p.id, p.name, p.stage]), more]);
     // Nobody's typing is interrupted, except when a stream starts: names go at once.
     const at = document.activeElement?.closest('input') ?? null, hides = hidden !== pregBook.streaming();
     hidden = pregBook.streaming();
+    if (!on.includes(place)) place = on[0] ?? null;
     if (now !== shape && (hides || !$('vore-inside').contains(at))) {
       shape = now;
-      $('vore-inside').replaceChildren(...(inside.length ? inside.map(row) : [el('p', { class: 'empty-s' }, 'Nobody.')]));
+      put($('vore-places'), ...on.map(placeTile));
+      put($('vore-inside'), ...(inside.length ? inside.map(row) : [el('div', { class: 'none' }, on.length ? 'Nobody inside. Pick a place above and eat someone.' : 'Pick a kind in the settings first.')]));
+      $('vore-places').hidden = $('vore-add').hidden = !on.length;
+      $('vore-all').hidden = !inside.length;
       $('vore-out').hidden = inside.length < 2;
-      $('vore-try').hidden = !inside.length;
-      $('vore-eat').replaceChildren(...(on.length ? on.map((k) => btn(NAME[k], () => {
-        send({ do: 'eat', kind: k, name: $('vore-name').value.trim() });
-        $('vore-name').value = '';
-      }, 'primary')) : [btn('Pick a kind', () => { goTo('vore'); showTab('integrations'); })]));
-      $('vore-sizes').replaceChildren(...on.map((k) => {
-        const slider = (l.ways ?? []).find((w) => w.kind === k)?.slider;
-        return el('div', { class: 'size', 'data-kind': k }, el('span', {}, WHERE[k][0].toUpperCase() + WHERE[k].slice(1)),
-          el('span', { class: `hint ellipsis${slider || !avId() ? '' : ' warn'}`, title: slider ?? '' }, slider ?? (avId() ? 'No slider on this avatar' : 'No avatar yet')),
-          el('b', {}), el('div', { class: 'meter' }, el('span', {})));
-      }));
     }
-    $('vore-mine-box').hidden = !v.eaten.on;
-    const me = l.me ?? null, mnow = JSON.stringify([me && [me.name, me.kind, me.digest > 0, me.at], pregBook.streaming(), status?.integrations?.nearby?.held]);
+    if (place) $('vore-eat').textContent = `Eat into ${WHERE[place]}`;
+    for (const t of $('vore-places').children) {
+      const k = t.dataset.kind, w = (l.ways ?? []).find((x) => x.kind === k), n = inside.filter((p) => p.kind === k).length, size = w?.size ?? 0;
+      t.classList.toggle('on', k === place);
+      t.setAttribute('aria-pressed', String(k === place));
+      t.querySelector('.n').textContent = n ? `${n} inside` : '';
+      t.querySelector('.meter span').style.width = `${size}%`;
+      const how = t.querySelector('.how');
+      how.textContent = w?.slider ? (n || size ? `${size}% big` : 'Empty') : avId() ? 'No slider on this avatar' : 'No avatar yet';
+      how.title = w?.slider ?? '';
+      how.classList.toggle('warn', !w?.slider && !!avId());
+    }
+    $('vore-mine').hidden = !v.eaten.on;
+    const me = l.me ?? null, mnow = JSON.stringify([me && [me.name, me.kind, me.at], pregBook.streaming(), status?.integrations?.nearby?.held, mineMore]);
     if (mnow !== mshape && (hides || !$('vore-mine').contains(at))) {
       mshape = mnow;
-      $('vore-mine').replaceChildren(...mine(me));
+      put($('vore-mine'), mine(me));
     }
-    const bar = me && $('vore-mine').querySelector('.meter');
-    if (bar) {
-      bar.setAttribute('aria-valuenow', String(me.digest));
-      bar.firstChild.style.width = `${me.digest}%`;
+    const mbar = me && $('vore-mine').querySelector('.meter');
+    if (mbar) {
+      setMeter(mbar, me.digest, me.digest > 0);
+      $('vore-mine').querySelector('.at').textContent = `${me.digest ? 'Digesting' : 'Held'}${me.kind ? ` in their ${WHERE[me.kind]}` : ''}`;
+      $('vore-mine').querySelector('.for').textContent = span(Math.max(0, Date.now() - me.at));
     }
-    const line = me && $('vore-mine').querySelector('.hint');
-    if (line) line.textContent = `${me.digest ? 'Digesting' : 'Held'} · ${span(Math.max(0, Date.now() - me.at))}`;
+    $('vore-boost').hidden = !l.boost;
     $('vore-boost').textContent = l.boost ? `You cum ${nums().boost}x as much, ${count(l.boost, 'more time', 'more times')}.` : '';
-    $('vore-count').textContent = inside.length ? `${inside.length} now` : '';
     for (const p of inside) {
       const r = $('vore-inside').querySelector(`[data-id="${p.id}"]`);
       if (!r) continue;
-      r.querySelector('.hint').textContent = [`${STAGE[p.stage]} in your ${WHERE[p.kind]}`, span(Math.max(0, Date.now() - p.at)), p.struggles && count(p.struggles, 'struggle', 'struggles'), p.viewer && 'from a panel'].filter(Boolean).join(' · ');
-      const bar = r.querySelector('.meter');
-      bar.hidden = p.stage === 'held';
-      bar.setAttribute('aria-valuenow', String(p.pct));
-      bar.firstChild.style.width = `${p.pct}%`;
+      r.querySelector('.at').textContent = `${STAGE[p.stage]} in your ${WHERE[p.kind]}`;
+      r.querySelector('.for').textContent = [span(Math.max(0, Date.now() - p.at)), p.struggles && count(p.struggles, 'struggle', 'struggles'), p.viewer && 'from a panel'].filter(Boolean).join(' · ');
+      setMeter(r.querySelector('.meter'), p.pct, p.stage !== 'held');
     }
-    for (const w of l.ways ?? []) {
-      const r = $('vore-sizes').querySelector(`[data-kind="${w.kind}"]`);
-      if (!r) continue;
-      r.querySelector('b').textContent = `${w.size}%`;
-      r.querySelector('.meter span').style.width = `${w.size}%`;
-    }
-    if (rev !== (l.rev ?? 0)) load();
   }
 
   async function load() {
@@ -223,32 +265,59 @@ const vorePage = (() => {
     busy = false;
   }
 
+  /** The other three tabs. */
   function drawBook() {
-    if (!book) return;
-    const t = book.total, tile = (title, n) => el('div', {}, el('span', { class: 'hint' }, title), el('b', {}, n));
-    $('vore-sums').replaceChildren(tile('Eaten', num.format(t.eaten)), tile('Let out', num.format(t.out)), tile('Digested', num.format(t.digested)), tile('Struggles', num.format(t.struggles)));
-    $('vore-records').textContent = t.eaten ? `Longest ${span(t.longest_ms)} · most at once ${book.most}` : '';
-    statsTable('vore-kinds', ['Kind', 'Eaten', 'Let out', 'Digested', 'Longest'],
-      KINDS.filter((k) => book.sums[k]?.eaten).map((k) => { const s = book.sums[k]; return [NAME[k], num.format(s.eaten), num.format(s.out), num.format(s.digested), span(s.longest_ms)]; }), 'Nobody yet.');
-    const m = book.me_sum;
-    $('vore-mine-sum').textContent = m.eaten ? `${count(m.eaten, 'time', 'times')} · digested ${num.format(m.digested)} · longest ${span(m.longest_ms)}` : '';
+    if (book && view !== 'now') $('vore-view').replaceChildren(...{ numbers, history, awards }[view]().filter(Boolean));
+  }
+
+  function numbers() {
+    const t = book.total, m = book.me_sum, line = ([k, x]) => el('div', { class: 'stat-line' }, el('span', { class: 'dim' }, k), el('span', {}, x));
+    const kinds = KINDS.map((k) => [k, book.sums[k]]).filter(([, s]) => s?.eaten).sort(([, a], [, b]) => b.eaten - a.eaten), most = kinds[0]?.[1].eaten;
+    const long = (ms) => ms ? span(ms) : '-';
+    return [el('section', { class: 'card pad stats-hero vore-hero' },
+      el('div', {}, el('b', { class: 'stats-big' }, num.format(t.eaten)), el('div', { class: 'hint' }, 'eaten')),
+      el('div', {}, el('div', { class: 'vore-split' }, t.digested > 0 && el('span', { style: `flex-grow: ${t.digested}` }), t.out > 0 && el('span', { class: 'out', style: `flex-grow: ${t.out}` })),
+        el('div', { class: 'vore-key hint' }, el('span', {}, `${num.format(t.digested)} digested`), el('span', {}, `${num.format(t.out)} let out`)))),
+    kinds.length > 0 && el('section', { class: 'card vore-kinds' }, ...kinds.map(([k, s]) => el('div', { title: `${num.format(s.out)} let out` }, el('b', {}, NAME[k]),
+      el('span', { class: 'meter' }, el('span', { style: `width: ${s.eaten / most * 100}%` })), el('span', { class: 'n' }, num.format(s.eaten)), el('span', { class: 'hint' }, `${num.format(s.digested)} digested · longest ${long(s.longest_ms)}`)))),
+    el('div', { class: `stats-two${cfg().eaten.on || m.eaten ? '' : ' one'}` },
+      el('section', { class: 'card pad' }, el('div', { class: 'ch' }, 'Records'), ...[['Longest', long(t.longest_ms)], ['Most at once', num.format(book.most)], ['Struggles', num.format(t.struggles)]].map(line)),
+      (cfg().eaten.on || m.eaten > 0) && el('section', { class: 'card pad' }, el('div', { class: 'ch' }, 'You inside others'), ...[['Times', num.format(m.eaten)], ['Digested', num.format(m.digested)], ['Longest', long(m.longest_ms)]].map(line)))];
+  }
+
+  function history() {
     const rows = [...book.past.map((p) => [p.at, NAME[p.kind], num.format(p.struggles), p, 'Let out']), ...book.me_past.map((p) => [p.at, p.kind ? `You, in their ${WHERE[p.kind]}` : 'Ate you', '', p, 'You got out'])].sort((a, b) => b[0] - a[0]);
-    statsTable('vore-past', ['When', 'Who', 'Kind', 'Time inside', 'Struggles', 'How it ended'],
+    const box = el('section', { class: 'card pad stat-table tall' });
+    statsTable(box, ['When', 'Who', 'Kind', 'Time inside', 'Struggles', 'How it ended'],
       rows.map(([at, kind, struggles, p, got]) => [when(at / 1000), who(p.name), kind, span(p.until - p.at), struggles, p.end === 'digested' ? 'Digested' : got]), 'Nobody yet.');
-    $('vore-got').textContent = `${book.awards.filter((a) => a.at).length} of ${book.awards.length}`;
-    $('vore-awards').replaceChildren(...[...book.awards].sort((a, b) => !!b.at - !!a.at).map((a) => el('div', { class: a.at ? 'got' : '' },
-      el('img', { src: `awards/vore_${a.id}.webp`, width: '64', height: '64', alt: '', loading: 'lazy' }),
-      el('div', {}, el('b', {}, a.name), el('span', { class: 'hint' }, a.hint), awardStep(a) ?? el('span', { class: 'hint' }, a.at ? when(a.at / 1000) : 'Not yet')))));
+    return [box];
+  }
+
+  function awards() {
+    return [el('span', { class: 'hint' }, `${book.awards.filter((a) => a.at).length} of ${book.awards.length}`),
+      el('div', { class: 'awards' }, ...[...book.awards].sort((a, b) => !!b.at - !!a.at).map((a) => el('div', { class: a.at ? 'got' : '' },
+        el('img', { src: `awards/vore_${a.id}.webp`, width: '64', height: '64', alt: '', loading: 'lazy' }),
+        el('div', {}, el('b', {}, a.name), el('span', { class: 'hint' }, a.hint), awardStep(a) ?? el('span', { class: 'hint' }, a.at ? when(a.at / 1000) : 'Not yet')))))];
   }
 
   /** The page was opened. */
   function open() {
     shape = mshape = '';
     rev = -1;
+    more = null;
+    mineMore = false;
+    drawViews();
     draw();
   }
 
   function wire() {
+    const eat = () => {
+      if (!place) return;
+      send({ do: 'eat', kind: place, name: $('vore-name').value.trim() });
+      $('vore-name').value = '';
+    };
+    $('vore-eat').addEventListener('click', eat);
+    $('vore-name').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) eat(); });
     $('vore-out').addEventListener('click', () => send({ do: 'out_all' }));
     $('vore-try').addEventListener('click', () => send({ do: 'struggle' }));
     $('vore-settings').addEventListener('click', () => { goTo('vore'); showTab('integrations'); });

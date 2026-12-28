@@ -14,9 +14,9 @@ use crate::integrations::xsoverlay::Topic;
 use crate::integrations::{StreamMode, MAX_BUTTON_COOLDOWN_S, MIN_BUTTON_COOLDOWN_S};
 
 /// The avatar parameters Pregnancy-OSC writes.
-const IS_PREGNANT: &str = "IsPregnant";
-const CHILD_COUNT: &str = "ChildCount";
-const GESTATION: &str = "Gestation";
+pub(super) const IS_PREGNANT: &str = "IsPregnant";
+pub(super) const CHILD_COUNT: &str = "ChildCount";
+pub(super) const GESTATION: &str = "Gestation";
 
 impl Engine {
     pub(super) fn avatar_has(&self, name: &str) -> bool {
@@ -33,7 +33,7 @@ impl Engine {
     }
 
     /// Pregnancy-OSC runs and the avatar has its parameters.
-    fn pregnancy_osc(&self) -> bool {
+    pub(super) fn pregnancy_osc(&self) -> bool {
         self.status.integrations.apps.pregnancy && self.avatar_has(IS_PREGNANT)
     }
 
@@ -292,6 +292,20 @@ mod tests {
         e.on_avatar(desc_with(&[(IS_PREGNANT, ParamKind::Bool)]));
         e.on_server(ServerMsg::Cycle { start: 0, length: 28 * day, fertile: true }, Instant::now());
         assert!(fertile_sets(&e.on_clock(12 * day)).is_empty(), "no VPS on this avatar");
+    }
+
+    #[test]
+    fn the_window_gets_the_cycle_without_an_avatar_too() {
+        let day = 86_400;
+        let mut e = ready();
+        e.on_server(ServerMsg::Cycle { start: 5, length: 28 * day, fertile: false }, Instant::now());
+        assert_eq!(e.preg_view().cycle, None, "Pregnancy is off");
+        e.set_integrations(adult(false, true));
+        assert_eq!(e.preg_view().cycle, Some((5, 28 * day)), "also when it doesn't set the avatar's fertility");
+        e.on_avatar_unloaded();
+        assert_eq!(e.preg_view().cycle, Some((5, 28 * day)), "VRChat closed");
+        e.on_server(ServerMsg::Cycle { start: 0, length: 0, fertile: false }, Instant::now());
+        assert_eq!(e.preg_view().cycle, None, "turned off on the website");
     }
 
     #[test]

@@ -114,6 +114,17 @@ pub const INTEGRATION_PARAMS: &[&str] = &[
     "HeartRate3",
     "HeartRateFloat",
     "HeartBeatToggle",
+    "Heartrate3",
+    "Heartrate",
+    "HeartRateFloat01",
+    "HeartRate2",
+    "Heartrate2",
+    "HeartRate",
+    "heartRate",
+    "floatHR",
+    "RRInterval",
+    "hr_connected",
+    "hr_percent",
 ];
 
 /// Parameters of the Pregnancy-OSC app and of the VRChat Pregnancy System on the avatar that belong to

@@ -22,6 +22,7 @@ pub mod oyasumi;
 pub mod openshock;
 pub mod pishock;
 pub mod procs;
+pub mod hyperate;
 pub mod pulsoid;
 pub mod running;
 pub mod steamvr;
@@ -118,6 +119,11 @@ pub struct HeartRateSettings {
     /// The wearer's Pulsoid access token. Never leaves this PC except to Pulsoid; sealed on disk.
     #[serde(with = "crate::secret::opt", skip_serializing_if = "Option::is_none")]
     pub pulsoid_token: Option<String>,
+    /// The wearer's HypeRate API key. Never leaves this PC except to HypeRate; sealed on disk.
+    #[serde(with = "crate::secret::opt", skip_serializing_if = "Option::is_none")]
+    pub hyperate_key: Option<String>,
+    /// The device ID the HypeRate app shows.
+    pub hyperate_id: String,
     /// Write the heart rate to avatar parameters too (only names the avatar has).
     pub avatar_params: bool,
     /// The wearer's own parameters, written whether or not `avatar_params` is on (only names the
@@ -133,6 +139,8 @@ pub enum HrSource {
     Bluetooth,
     /// The wearer's Pulsoid account, over Pulsoid's real-time API.
     Pulsoid,
+    /// The wearer's HypeRate device, over HypeRate's WebSocket.
+    Hyperate,
 }
 
 /// Most custom heart rate parameters the window lets the wearer add.
@@ -181,15 +189,17 @@ pub struct SleepSettings {
     /// Show "Awake" or "Asleep" on the panel.
     pub show_on_panel: bool,
     pub on_sleep: SleepAction,
-    /// Look to apply when falling asleep (with [`SleepAction::Look`]).
+    /// Look to apply when falling asleep (with [`SleepAction::Look`]), on an avatar without its own in `looks`.
     pub look: Option<i64>,
+    /// The same for each avatar, by its id.
+    pub looks: BTreeMap<String, i64>,
     /// Start sharing again on waking, if sleep stopped it.
     pub resume_on_wake: bool,
 }
 
 impl Default for SleepSettings {
     fn default() -> Self {
-        Self { enabled: false, show_on_panel: false, on_sleep: SleepAction::Stop, look: None, resume_on_wake: false }
+        Self { enabled: false, show_on_panel: false, on_sleep: SleepAction::Stop, look: None, looks: BTreeMap::new(), resume_on_wake: false }
     }
 }
 
@@ -254,6 +264,8 @@ pub struct ChatboxSettings {
     pub captions: bool,
     /// While they are muted in VRChat too.
     pub captions_muted: bool,
+    /// Which controls the people watching just changed, never who.
+    pub changes: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -329,6 +341,11 @@ pub struct XsOverlaySettings {
     pub enabled: bool,
     /// Kinds of news the wearer switched on or off; the rest are as [`xsoverlay::Topic::usual`].
     pub topics: BTreeMap<xsoverlay::Topic, bool>,
+    /// The page for the wrist (see [`crate::wrist`]).
+    pub wrist: bool,
+    /// The secret in its address. Sealed on disk.
+    #[serde(with = "crate::secret::opt", skip_serializing_if = "Option::is_none")]
+    pub wrist_key: Option<String>,
 }
 
 impl XsOverlaySettings {
@@ -758,6 +775,8 @@ impl IntegrationSettings {
     pub fn redacted(&self) -> Self {
         let mut s = self.clone();
         s.heart_rate.pulsoid_token = s.heart_rate.pulsoid_token.as_ref().map(|_| String::new());
+        s.xsoverlay.wrist_key = None;
+        s.heart_rate.hyperate_key = s.heart_rate.hyperate_key.as_ref().map(|_| String::new());
         s.adult.openshock.token = s.adult.openshock.token.as_ref().map(|_| String::new());
         s.adult.pishock.apikey = s.adult.pishock.apikey.as_ref().map(|_| String::new());
         s.adult.chaster.token = s.adult.chaster.token.as_ref().map(|_| String::new());

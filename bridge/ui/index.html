@@ -15,6 +15,7 @@
   <script src="body.js" defer></script>
   <script src="clash.js" defer></script>
   <script src="icons.js" defer></script>
+  <script src="find.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -31,6 +32,8 @@
       <span class="share-top"><span id="share-title">Stop sharing</span></span>
       <span id="share-sub" class="sub">Viewers can change your avatar</span>
     </button>
+
+    <button id="find" class="find-open" hidden><span>Find</span><kbd>Ctrl K</kbd></button>
 
     <nav id="tabs" class="tabs" aria-label="Pages" hidden>
       <button data-tab="home" class="on">Home</button>
@@ -343,6 +346,7 @@
             <div id="preg-art"></div>
             <div class="ch"><span id="preg-title">Not pregnant</span><span id="preg-pills" class="acts"></span><span id="preg-pct" class="mono dim"></span></div>
             <progress id="preg-bar" max="100" value="0" aria-label="Progress" hidden></progress>
+            <div id="preg-cycle" hidden></div>
             <ol id="preg-steps" class="preg-steps" hidden></ol>
             <span id="preg-sub" class="hint"></span>
             <span id="preg-mood" class="hint"></span>
@@ -471,6 +475,18 @@
             <div class="row"><span class="dim">OSCQuery</span><span id="set-query" class="mono">-</span></div>
             <div class="row"><span class="dim">Service</span><span id="set-service" class="mono">-</span></div>
             <div class="row"><span></span><button id="refetch">Read avatar</button></div>
+          </div>
+          <div class="card rows">
+            <div class="card-h">Stats</div>
+            <label class="row switch">
+              <span>Sync to the website<span class="hint">Keeps a copy on your account. The newest one wins.</span></span>
+              <input id="sync-on" type="checkbox"><span class="knob"></span>
+            </label>
+            <div id="sync-ask" hidden>
+              <div class="row"><span>Which stats do you want to keep?<span id="sync-from" class="hint"></span></span></div>
+              <div class="row"><button id="sync-pc">This PC's</button><button id="sync-site">The website's</button></div>
+            </div>
+            <div id="sync-row" class="row" hidden><span id="sync-state" class="dim" role="status"></span></div>
           </div>
           <div class="card rows">
             <div class="card-h">Streaming</div>

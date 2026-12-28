@@ -72,7 +72,7 @@ impl Engine {
         }
 
         if self.companion() {
-            add("runs", Ok, "Run by", "Another pregnancy app runs it. Nyamote only shows it on your panels.");
+            add("runs", Ok, "Run by", "Pregnancy OSC runs it, and Nyamote goes along.");
         } else if plan.run {
             add("runs", Ok, "Run by", "Nyamote runs it.");
         } else {

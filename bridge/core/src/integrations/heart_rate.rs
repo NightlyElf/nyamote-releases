@@ -32,11 +32,16 @@ pub fn avatar_values(bpm: Option<u16>, beat: bool) -> Vec<(&'static str, Value)>
             ("isHRConnected", Value::Bool(false)),
             ("isHRActive", Value::Bool(false)),
             ("VRCOSC/Heartrate/Connected", Value::Bool(false)),
+            ("VRCOSC/Heartrate/Enabled", Value::Bool(false)),
+            ("hr_connected", Value::Bool(false)),
         ];
     };
     let b = i32::from(bpm);
     let digit = |n: i32| Value::Int(n % 10);
     let frac = (f32::from(bpm) / MAX_BPM).clamp(0.0, 1.0);
+    // Avatars made for Pulsoid read 0–255 back out of the float.
+    let byte = (f32::from(bpm) / 255.0).clamp(0.0, 1.0);
+    let whole = Value::Int(b.min(255));
     vec![
         // HRtoVRChat style
         ("HR", Value::Int(b.min(255))),
@@ -51,11 +56,27 @@ pub fn avatar_values(bpm: Option<u16>, beat: bool) -> Vec<(&'static str, Value)>
         // Pulsoid style
         ("HeartRateInt", Value::Int(b.min(255))),
         ("HeartRate3", Value::Int(b.min(255))),
-        ("HeartRateFloat", Value::Float(frac * 2.0 - 1.0)),
+        ("Heartrate3", whole),
+        ("HeartRateFloat", Value::Float(byte * 2.0 - 1.0)),
+        ("Heartrate", Value::Float(byte * 2.0 - 1.0)),
+        ("HeartRateFloat01", Value::Float(byte)),
+        ("HeartRate2", Value::Float(byte)),
+        ("Heartrate2", Value::Float(byte)),
         ("HeartBeatToggle", Value::Bool(beat)),
+        // Other tools for watches and straps
+        ("HeartRate", whole),
+        ("heartRate", whole),
+        ("floatHR", Value::Float(byte * 2.0 - 1.0)),
+        // The time between two beats, worked out from the rate.
+        ("RRInterval", Value::Int(60_000 / b.max(1))),
+        ("hr_connected", Value::Bool(true)),
+        ("hr_percent", Value::Float(frac)),
         // VRCOSC style
         ("VRCOSC/Heartrate/Connected", Value::Bool(true)),
+        ("VRCOSC/Heartrate/Enabled", Value::Bool(true)),
+        ("VRCOSC/Heartrate/Beat", Value::Bool(beat)),
         ("VRCOSC/Heartrate/Value", Value::Int(b.min(255))),
+        ("VRCOSC/Heartrate/Average", whole),
         ("VRCOSC/Heartrate/Normalised", Value::Float(frac)),
         ("VRCOSC/Heartrate/Units", digit(b)),
         ("VRCOSC/Heartrate/Tens", digit(b / 10)),
@@ -183,8 +204,17 @@ mod tests {
         assert_eq!(v["hundredsHR"], Value::Int(1));
         assert_eq!(v["VRCOSC/Heartrate/Tens"], Value::Int(2));
         assert_eq!(v["isHRBeat"], Value::Bool(true));
-        let Value::Float(f) = v["HeartRateFloat"] else { panic!() };
-        assert!((-1.0..=1.0).contains(&f));
+        assert_eq!(v["RRInterval"], Value::Int(487));
+        for (name, _) in avatar_values(Some(123), true) {
+            let known = nyamote_protocol::rules::INTEGRATION_PARAMS.contains(&name) || name.starts_with("VRCOSC/");
+            assert!(known, "{name} must stay out of looks and random");
+        }
+        let float = |bpm| {
+            let v: std::collections::BTreeMap<_, _> = avatar_values(Some(bpm), true).into_iter().collect();
+            (v["HeartRateFloat"], v["HeartRateFloat01"])
+        };
+        assert_eq!(float(255), (Value::Float(1.0), Value::Float(1.0)));
+        assert_eq!(float(51), (Value::Float(51.0 / 255.0 * 2.0 - 1.0), Value::Float(0.2)), "0–255, as Pulsoid's avatars read it");
         assert!(avatar_values(None, false).iter().all(|(_, v)| *v == Value::Bool(false)));
     }
 }

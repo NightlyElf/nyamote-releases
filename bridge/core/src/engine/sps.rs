@@ -35,6 +35,9 @@ const CHAT_AGAIN: i64 = 20_000;
 const CHAT_AFTER: i64 = 30_000;
 /// VRChat's own limit. It counts like UTF-16, so most emoji are two.
 pub const CHAT_MAX: usize = 144;
+/// How long a change someone made is shown, and how many at once.
+const CHANGED_FOR: i64 = 10_000;
+const CHANGED_MOST: usize = 3;
 /// Zones a panel lists.
 const PANEL_ZONES: usize = 8;
 
@@ -96,6 +99,8 @@ pub(super) struct Sps {
     pub cocks_of: String,
     pub cocks_at: i64,
     pub live: SpsLive,
+    /// What people watching changed lately, newest first, and since when it shows.
+    changed: Vec<(String, i64)>,
     shown_at: i64,
     sent: Option<SpsStats>,
     sent_at: i64,
@@ -197,6 +202,15 @@ impl Engine {
         View::of(&self.sps.book, now, &picked)
     }
 
+    /// Another PC's stats in place of these. The session going on here is over.
+    pub(super) fn sps_swap(&mut self, book: Book) {
+        self.sps.book = book;
+        self.sps.tracker.clear();
+        self.taken.clear();
+        self.sps.live.rev += 1;
+        (self.sps.shown_at, self.sps.sent_at) = (0, 0);
+    }
+
     /// Everything back to zero, the session going on too.
     pub fn sps_reset(&mut self) -> Vec<Action> {
         self.sps.book = Book::default();
@@ -291,6 +305,7 @@ impl Engine {
         self.size_watch(&mut out, now);
         self.caption_watch(&mut out, now);
         self.count_news(&mut out);
+        self.changed_tick(now);
         let body = due && self.body_changed();
         if due {
             self.body_keep(&mut out, now);
@@ -513,7 +528,39 @@ impl Engine {
         if !self.integ.settings.chatbox.enabled {
             return None;
         }
-        self.caption_line().or_else(|| self.preg_line(now)).or_else(|| if sps { self.sps_line(now) } else { None }).or_else(|| self.vore_line(now))
+        self.caption_line().or_else(|| self.changed_line()).or_else(|| self.preg_line(now)).or_else(|| if sps { self.sps_line(now) } else { None }).or_else(|| self.vore_line(now))
+    }
+
+    /// Someone watching changed something: only the wearer's own label goes in the line, and none that reads as NSFW.
+    pub(super) fn on_changed(&mut self, what: &str) {
+        let what: String = what.split_whitespace().collect::<Vec<_>>().join(" ").chars().filter(|c| !c.is_control()).take(40).collect();
+        let c = &self.integ.settings.chatbox;
+        if what.is_empty() || !(c.enabled && c.changes) || self.safe_mode || !self.sharing || nyamote_protocol::prefabs::is_adult(&what) {
+            return;
+        }
+        let list = &mut self.sps.changed;
+        list.retain(|(w, _)| *w != what);
+        list.insert(0, (what, 0));
+        list.truncate(CHANGED_MOST);
+    }
+
+    /// Drop the changes that were shown long enough. The clock of a new one starts here.
+    fn changed_tick(&mut self, now: i64) {
+        let c = &self.integ.settings.chatbox;
+        if !(c.enabled && c.changes) || self.safe_mode || !self.sharing {
+            self.sps.changed.clear();
+        }
+        for (_, at) in &mut self.sps.changed {
+            if *at == 0 {
+                *at = now;
+            }
+        }
+        self.sps.changed.retain(|(_, at)| (0..CHANGED_FOR).contains(&(now - at)));
+    }
+
+    fn changed_line(&self) -> Option<String> {
+        let names: Vec<_> = self.sps.changed.iter().map(|(w, _)| w.as_str()).collect();
+        (!names.is_empty()).then(|| chat_line(&format!("Someone changed: {}", names.join(", ")), &[]))
     }
 
     /// The line with the stats, if there should be one.
@@ -627,6 +674,28 @@ mod tests {
 
     fn chats(out: &[Action]) -> Vec<String> {
         out.iter().filter_map(|a| if let Action::Osc(OscOut::Chatbox(t)) = a { Some(t.clone()) } else { None }).collect()
+    }
+
+    #[test]
+    fn what_people_change_shows_for_a_while_without_who() {
+        let mut r = Rig::new(|_| {});
+        let changed = |r: &mut Rig, what: &str| {
+            r.e.on_server(ServerMsg::Changed { what: what.into() }, Instant::now());
+        };
+        changed(&mut r, "Hat");
+        assert!(chats(&r.ticks(200)).is_empty(), "off until the wearer wants it");
+        let mut s = r.e.integrations().clone();
+        s.chatbox.changes = true;
+        r.e.set_integrations(s);
+        for what in ["Glasses", "Hat", "Tail\nwag", "Cock size", "Hat", "Ears"] {
+            changed(&mut r, what);
+        }
+        assert_eq!(chats(&r.ticks(1)), ["Someone changed: Ears, Hat, Tail wag"], "the newest three, nothing NSFW");
+        assert_eq!(chats(&r.ticks(400)), [""], "gone after ten seconds");
+        changed(&mut r, "Hat");
+        r.e.set_safe_mode(true);
+        changed(&mut r, "Ears");
+        assert!(chats(&r.ticks(400)).iter().all(String::is_empty), "nothing in Safety mode");
     }
 
     #[test]

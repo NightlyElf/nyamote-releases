@@ -498,6 +498,12 @@ button.danger.solid { background: var(--danger); border-color: var(--danger); co
 #preg-title { font-size: 17px; margin-right: auto; }
 #preg-facts .stat-line span:last-child { text-align: right; overflow-wrap: anywhere; min-width: 0; }
 #preg-facts .stat-line span:first-child { flex: none; }
+.cycle-bar { position: relative; display: flex; height: 10px; margin: 4px 0 6px; }
+.cycle-bar span:first-child { border-radius: 999px 0 0 999px; }
+.cycle-bar span:nth-last-child(2) { border-radius: 0 999px 999px 0; }
+.cycle-bar i { position: absolute; top: -3px; width: 4px; height: 16px; margin-left: -2px; border-radius: 2px; background: var(--text); box-shadow: 0 0 0 2px var(--s1); }
+.cycle-names { display: flex; margin-bottom: 8px; font-size: 11px; color: var(--dim); }
+.cycle-names span { display: flex; justify-content: center; white-space: nowrap; }
 .preg-steps { display: flex; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 12px; color: var(--dim); }
 .preg-steps li { flex: 1; padding-top: 6px; border-top: 4px solid var(--s3); }
 .preg-steps li.done { border-color: #ffb3cb; }
@@ -772,3 +778,17 @@ main > .view { animation: ic-rise .24s backwards; }
 .num .small { white-space: nowrap; }
 .who { max-width: 130px; }
 .hint.warn { color: var(--warn); }
+
+/* Ctrl K (find.js). */
+.find-open { display: flex; align-items: center; justify-content: space-between; width: 100%; background: var(--bg); color: var(--dim); font-size: 13px; }
+.find-open[hidden] { display: none; }
+.find-open kbd { font: inherit; font-size: 11px; }
+.find-scrim { align-items: flex-start; padding-top: 9vh; }
+.ask.find { width: min(560px, 100%); padding: 12px; gap: 8px; }
+.find input { width: 100%; }
+.find-list { display: flex; flex-direction: column; gap: 2px; max-height: min(56vh, 440px); overflow-y: auto; }
+.find-row { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; border: 0; background: transparent; text-align: left; font-weight: 400; }
+.find-row > :first-child { flex: 1; min-width: 0; }
+.find-row .hint { max-width: 50%; }
+.find-row:hover, .find-row.on { background: var(--s3, var(--s2)); }
+.row.found { background: color-mix(in srgb, var(--accent) 22%, transparent); }

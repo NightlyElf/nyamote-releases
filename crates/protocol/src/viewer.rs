@@ -87,7 +87,12 @@ pub enum ViewOut {
     /// "Ask": waiting for the wearer.
     Waiting,
     Denied,
-    Kicked { blocked: bool },
+    Kicked {
+        blocked: bool,
+        /// When a block ends (unix seconds). Without it: when the wearer unblocks them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<i64>,
+    },
     /// The browser key to keep and send as `k` next time, when the one sent was missing or not
     /// signed by this server. Added later; older clients ignore it.
     Key { key: String },
@@ -300,7 +305,7 @@ pub struct OfferItem {
     pub kind: String,
     pub id: String,
     pub name: String,
-    /// In CUM.
+    /// In Nyans.
     pub price: i64,
 }
 

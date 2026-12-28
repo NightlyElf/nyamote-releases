@@ -163,13 +163,15 @@ function firstSeen(map, keys) {
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
+// How long a block can last: minutes, or '' until the wearer unblocks them on the dashboard.
+const BLOCK_TIMES = [['', 'Until I unblock them'], ['5', '5 minutes'], ['60', '1 hour'], ['1440', '1 day'], ['10080', '1 week'], ['43200', '30 days']];
+
 function kickButtons(v, block) {
   return [
     el('button', { class: 'small', onclick: () => invoke('kick', { viewer: v.id, block: false }) }, 'Kick'),
     block && el('button', { class: 'small danger', onclick: async () => {
-      if (await ask(`${pregBook.who(v.name)} can't join your panels again until you unblock them on the dashboard.`, { title: `Block ${pregBook.who(v.name)}?`, ok: 'Block', danger: true })) {
-        invoke('kick', { viewer: v.id, block: true });
-      }
+      const time = await ask('They are removed and can\'t open this panel for this long.', { title: `Block ${pregBook.who(v.name)}?`, ok: 'Block', danger: true, choices: BLOCK_TIMES });
+      if (time !== false) invoke('kick', { viewer: v.id, block: true, minutes: Number(time) || null });
     } }, 'Block'),
   ];
 }
@@ -181,6 +183,7 @@ function render() {
   $('main-view').hidden = !paired;
   $('tabs').hidden = !paired;
   $('share').hidden = !paired;
+  $('find').hidden = !paired;
   $('side-user-name').hidden = !paired || !s.user;
   $('side-user-name').textContent = pregBook.who(s.user || '-');
 
@@ -278,6 +281,7 @@ function render() {
   fill($('asks'), [...[came, mine, parent, hears, sizes, words, caps].filter(Boolean), ...met, ...kinkCards.held(), ...vorePage.asks(), ...s.asks.map((a) => el('div', { class: 'card join' },
     el('span', { class: 'grow' }, el('b', {}, pregBook.who(a.name)), ` wants to join ${a.panel}`),
     el('button', { class: 'small primary', onclick: () => invoke('answer_ask', { viewer: a.viewer, admit: true }) }, 'Let in'),
+    el('button', { class: 'small', title: 'Next time they come in without asking', onclick: () => invoke('answer_ask', { viewer: a.viewer, admit: true, always: true }) }, 'Always'),
     el('button', { class: 'small', onclick: () => invoke('answer_ask', { viewer: a.viewer, admit: false }) }, 'No')))],
   [s.asks, s.integrations?.vore?.asks, s.integrations?.vore?.waits, s.integrations?.meet?.near, s.integrations?.meet?.asks, s.integrations?.patterns?.by, crowd, s.integrations?.kink?.bonds]);
 
@@ -323,6 +327,7 @@ function render() {
   $('stream-mode').value = integ?.stream ?? 'off';
   $('set-device').textContent = s.device || '-';
   $('set-server').textContent = host(s.server_url);
+  renderSync(s.sync);
 
   renderRecord();
   onStatusInteg();
@@ -372,8 +377,9 @@ function renderSafety(locks) {
 // --- questions ------------------------------------------------------------
 
 /** Asks in the window instead of the browser's confirm(). Resolves true or false. With
- *  `cancel: false` it is a notice with one button, in place of alert(). */
-function ask(text, { title = 'Are you sure?', ok = 'OK', danger = false, cancel = true } = {}) {
+ *  `cancel: false` it is a notice with one button, in place of alert(). With `choices`
+ *  ([value, label]) it resolves to the picked value; the first is picked to start with. */
+function ask(text, { title = 'Are you sure?', ok = 'OK', danger = false, cancel = true, choices = null } = {}) {
   document.querySelector('.ask-scrim')?.dispatchEvent(new Event('cancel'));
   return new Promise((resolve) => {
     let scrim;
@@ -385,11 +391,13 @@ function ask(text, { title = 'Are you sure?', ok = 'OK', danger = false, cancel 
     const onKey = (e) => {
       if (e.key === 'Escape') { e.preventDefault(); done(false); }
     };
-    const okBtn = el('button', { class: danger ? 'danger solid' : 'primary', onclick: () => done(true) }, ok);
+    const pick = choices && el('select', { 'aria-label': title }, ...choices.map(([v, l]) => el('option', { value: v }, l)));
+    const okBtn = el('button', { class: danger ? 'danger solid' : 'primary', onclick: () => done(pick ? pick.value : true) }, ok);
     scrim = el('div', { class: 'ask-scrim', onclick: (e) => { if (e.target === scrim) done(false); } },
       el('div', { class: 'card ask', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
         el('h2', {}, title),
         text && el('p', {}, text),
+        pick,
         el('div', { class: 'acts' },
           cancel && el('button', { onclick: () => done(false) }, 'Cancel'),
           okBtn)));
@@ -402,6 +410,7 @@ function ask(text, { title = 'Are you sure?', ok = 'OK', danger = false, cancel 
 
 // --- actions --------------------------------------------------------------
 
+$('find').addEventListener('click', () => finder.open());
 $('share').addEventListener('click', () => invoke('set_sharing', { on: !status.sharing }));
 $('safe').addEventListener('change', (e) => invoke('set_safe_mode', { on: e.target.checked }));
 /** Fetch and install the new version. What was running stays running until the download is checked. */
@@ -462,6 +471,27 @@ $('start-steamvr').addEventListener('change', (e) => {
     renderInteg();
   });
 });
+/** The copy of the stats on the website. */
+function renderSync(s) {
+  const time = (ms) => new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  $('sync-on').checked = !!s?.on;
+  $('sync-ask').hidden = !s?.ask;
+  if (s?.ask) $('sync-from').textContent = `The website has a copy from ${s.ask[0]}, ${time(s.ask[1])}`;
+  const text = !s ? '' : s.error ? s.error : !s.on || s.ask ? '' : s.busy ? 'Syncing…' : s.at ? `Last synced ${time(s.at)}` : 'Waiting for the server';
+  $('sync-row').hidden = !text;
+  $('sync-state').textContent = text;
+  $('sync-state').className = s?.error ? 'warn' : 'dim';
+}
+$('sync-on').addEventListener('change', async (e) => {
+  const on = e.target.checked;
+  // The box follows what the bridge says.
+  e.target.checked = !on;
+  if (on && !(await ask('Your account keeps your SPS stats, pregnancy, vore, kinks and Body page, also the names in them. You can delete the copy on the website.', { title: 'Sync to the website?', ok: 'Turn on' }))) return;
+  invoke('set_sync', { on });
+});
+for (const [id, website] of [['sync-pc', false], ['sync-site', true]]) {
+  $(id).addEventListener('click', () => invoke('pick_sync', { website }));
+}
 $('start-in-tray').addEventListener('change', async (e) => {
   try { e.target.checked = await invoke('set_start_in_tray', { on: e.target.checked }); }
   catch (err) { e.target.checked = !e.target.checked; ask(String(err), { title: 'Could not change start in tray', cancel: false }); }
@@ -635,6 +665,22 @@ function pulsoidRows(hr) {
     el('div', { class: 'row' },
       el('span', { class: 'hint' }, 'Make one at pulsoid.net/ui/keys with the data:heart_rate:read scope. Needs Pulsoid BRO or its trial. Stays on this PC.'),
       el('button', { class: 'small', onclick: () => invoke('open_pulsoid_keys').catch(showIntegError) }, 'Get token')),
+  ];
+}
+
+/** The HypeRate device ID and API key. The key is saved sealed on this PC, never shown again. */
+function hyperateRows(hr) {
+  const key = el('input', { type: 'password', placeholder: 'API key', autocomplete: 'off', 'aria-label': 'HypeRate API key' });
+  return [
+    textRow('Device ID', hr.hyperate_id, (n, v) => { n.heart_rate.hyperate_id = v; }, { placeholder: 'Shown in the HypeRate app' }),
+    el('div', { class: 'row field' },
+      el('span', { class: 'dim' }, hr.hyperate_key != null ? 'Key saved' : 'No key'),
+      el('span', { class: 'num' }, key,
+        el('button', { class: 'small', onclick: () => key.value.trim() && integCall('set_hyperate_key', { key: key.value.trim() }) }, 'Save'),
+        hr.hyperate_key != null && el('button', { class: 'small danger', onclick: () => integCall('set_hyperate_key', { key: '' }) }, 'Forget'))),
+    el('div', { class: 'row' },
+      el('span', { class: 'hint' }, 'HypeRate gives out keys on request. Stays on this PC.'),
+      el('button', { class: 'small', onclick: () => invoke('open_hyperate_keys').catch(showIntegError) }, 'Get key')),
   ];
 }
 
@@ -929,6 +975,32 @@ function vestCards(i, live) {
     v.kind === 'bhaptics' && el('p', { class: 'hint foot-note' }, 'Touches in VRChat come from bHaptics Player itself.'))];
 }
 
+/** The preset for the night belongs to the avatar worn now. */
+function sleepLook(s, look) {
+  const av = avId();
+  if (!av) { s.look = look; return; }
+  s.looks = { ...s.looks };
+  if (look) s.looks[av] = look; else { delete s.looks[av]; s.look = null; }
+}
+
+/** The page for the wrist: any overlay app can pin its window to a hand. */
+function wristCard(x) {
+  const copy = async (e) => {
+    const b = e.currentTarget;
+    try { await navigator.clipboard.writeText(await invoke('wrist_address', { fresh: false })); b.textContent = 'Copied'; } catch { b.textContent = 'Could not copy'; }
+    setTimeout(() => { b.textContent = 'Copy address'; }, 1500);
+  };
+  return card(
+    toggle('Wrist page', 'A small page with sharing, presets and join requests.', x.wrist, (n, v) => { n.xsoverlay.wrist = v; }),
+    x.wrist && status?.wrist === false && el('div', { class: 'row warn' }, 'Another program uses its port. Close it, then switch this off and on.'),
+    x.wrist && el('div', { class: 'row field' }, el('span', { class: 'hint' }, 'Open it, then pin that window to your wrist in XSOverlay.'),
+      el('span', { class: 'num' },
+        el('button', { class: 'small', onclick: () => invoke('open_wrist').catch(showIntegError) }, 'Open'),
+        el('button', { class: 'small', onclick: copy }, 'Copy address'))),
+    x.wrist && el('div', { class: 'row' }, el('span', { class: 'hint' }, 'Works on this PC only. Someone knows the address?'),
+      el('button', { class: 'small', onclick: () => invoke('wrist_address', { fresh: true }).catch(showIntegError) }, 'New address')));
+}
+
 const INTEGS = [
   { id: 'music', name: 'Media Detection', group: 'info',
     on: (i) => i.music.enabled,
@@ -945,14 +1017,17 @@ const INTEGS = [
     state: (i, live) => {
       if (!i.heart_rate.enabled) return ['off', 'Off'];
       if (i.heart_rate.source === 'pulsoid' && i.heart_rate.pulsoid_token == null) return ['warn', 'No Pulsoid token'];
+      if (i.heart_rate.source === 'hyperate' && i.heart_rate.hyperate_key == null) return ['warn', 'No HypeRate key'];
+      if (i.heart_rate.source === 'hyperate' && !i.heart_rate.hyperate_id) return ['warn', 'No device ID'];
       return live.heart_rate ? ['ok', `${live.heart_rate} bpm`] : ['warn', 'Not connected'];
     },
     cards: (i) => [card(
-      toggle('Heart Rate', 'From a Bluetooth strap or watch, or Pulsoid', i.heart_rate.enabled, (n, v) => { n.heart_rate.enabled = v; }),
+      toggle('Heart Rate', 'From a Bluetooth strap or watch, Pulsoid or HypeRate', i.heart_rate.enabled, (n, v) => { n.heart_rate.enabled = v; }),
       i.heart_rate.enabled && selectRow('Source', i.heart_rate.source ?? 'bluetooth',
-        [['bluetooth', 'Bluetooth'], ['pulsoid', 'Pulsoid']], (n, v) => { n.heart_rate.source = v; }),
+        [['bluetooth', 'Bluetooth'], ['pulsoid', 'Pulsoid'], ['hyperate', 'HypeRate']], (n, v) => { n.heart_rate.source = v; }),
       ...(i.heart_rate.enabled && i.heart_rate.source === 'pulsoid' ? pulsoidRows(i.heart_rate) : []),
-      i.heart_rate.enabled && i.heart_rate.source !== 'pulsoid' && textRow('Device name', i.heart_rate.device, (n, v) => { n.heart_rate.device = v; }, { placeholder: 'First one found' }),
+      ...(i.heart_rate.enabled && i.heart_rate.source === 'hyperate' ? hyperateRows(i.heart_rate) : []),
+      i.heart_rate.enabled && (i.heart_rate.source ?? 'bluetooth') === 'bluetooth' && textRow('Device name', i.heart_rate.device, (n, v) => { n.heart_rate.device = v; }, { placeholder: 'First one found' }),
       i.heart_rate.enabled && toggle('Send to avatar', 'Writes the common heart rate parameters',
         i.heart_rate.avatar_params, (n, v) => { n.heart_rate.avatar_params = v; }),
       ...(i.heart_rate.enabled ? hrParamRows(i.heart_rate.custom ?? []) : []),
@@ -965,6 +1040,7 @@ const INTEGS = [
         toggle('XSOverlay', 'Shows notifications in XSOverlay. Warnings always show.', i.xsoverlay.enabled, (n, v) => { n.xsoverlay.enabled = v; }),
         i.xsoverlay.enabled && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'See if it works'),
           el('button', { class: 'small', onclick: () => invoke('test_overlay').catch(showIntegError) }, 'Test'))),
+      wristCard(i.xsoverlay),
       i.xsoverlay.enabled && card(
         ...XS_TOPICS.filter((t) => t.when(i)).map((t) => toggle(t.name, t.hint, i.xsoverlay.topics?.[t.id] ?? !t.quiet,
           (n, v) => { n.xsoverlay.topics = { ...n.xsoverlay.topics, [t.id]: v }; })),
@@ -978,14 +1054,15 @@ const INTEGS = [
       i.sleep.enabled && toggle('Show on panels', 'Viewers see your Awake or Asleep status', i.sleep.show_on_panel, (n, v) => { n.sleep.show_on_panel = v; }),
       i.sleep.enabled && selectRow('When asleep', i.sleep.on_sleep,
         [['stop', 'Stop sharing'], ['look', 'Use a preset'], ['nothing', 'Do nothing']], (n, v) => { n.sleep.on_sleep = v; }),
-      i.sleep.enabled && i.sleep.on_sleep === 'look' && selectRow('Preset', String(i.sleep.look ?? ''),
+      i.sleep.enabled && i.sleep.on_sleep === 'look' && selectRow('Preset', String(i.sleep.looks?.[avId()] ?? i.sleep.look ?? ''),
         [['', 'Pick a preset'], ...(status?.looks ?? []).map((l) => [String(l.id), `${l.name} (${l.panel})`])],
-        (n, v) => { n.sleep.look = v ? Number(v) : null; }),
+        (n, v) => { sleepLook(n.sleep, v ? Number(v) : null); }),
+      i.sleep.enabled && i.sleep.on_sleep === 'look' && el('p', { class: 'hint foot-note' }, 'Each avatar keeps its own.'),
       i.sleep.enabled && i.sleep.on_sleep === 'stop' && toggle('Resume on wake', 'You share again when you wake up.', i.sleep.resume_on_wake, (n, v) => { n.sleep.resume_on_wake = v; }),
       i.sleep.enabled && liveRow('Oyasumi\'s Status', 'live-asleep'))] },
   { id: 'leash', name: 'OSCLeash', group: 'avatar',
     on: (i) => i.leash.enabled,
-    state: (i, live) => !i.leash.enabled ? ['off', 'Off'] : ['ok', live.apps?.oscleash ? 'The OSCLeash app walks you' : live.leashed ? 'Pulling' : 'Ready'],
+    state: (i, live) => !i.leash.enabled ? ['off', 'Off'] : ['ok', live.apps?.oscleash ? (live.leashed ? 'Pulled by OSCLeash' : 'The OSCLeash app walks you') : live.leashed ? 'Pulling' : 'Ready'],
     cards: (i) => [card(
       toggle('OSCLeash', 'No OSCLeash app needed. If it runs, it walks you instead :3',
         i.leash.enabled, (n, v) => { n.leash.enabled = v; }),
@@ -1018,7 +1095,7 @@ const INTEGS = [
     state: (i) => {
       if (!i.chatbox.enabled) return ['off', 'Off'];
       const { sps, vore, pregnancy: { enabled, plan } } = i.adult, preg = enabled && plan.run;
-      const n = [i.speech.enabled && i.chatbox.captions, sps.enabled && sps.chatbox, vore.enabled && vore.chatbox, preg && plan.chat_events, preg && plan.chat_week].filter(Boolean).length;
+      const n = [i.speech.enabled && i.chatbox.captions, i.chatbox.changes, sps.enabled && sps.chatbox, vore.enabled && vore.chatbox, preg && plan.chat_events, preg && plan.chat_week].filter(Boolean).length;
       return n ? ['ok', plural(n, 'line on', 'lines on')] : ['warn', 'Not used yet'];
     },
     cards: chatboxCards },
@@ -1815,7 +1892,8 @@ function pregnancyCards(i, live) {
     c.enabled && liveRow('Run by', 'live-preg-by'),
     c.enabled && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Pictures and numbers'), el('button', { class: 'small', onclick: () => showTab('preg') }, 'Open Pregnancy')),
     c.enabled && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Does everything work?'), el('button', { class: 'small', onclick: () => { showTab('preg'); pregBook.open('check'); } }, 'Check setup')),
-    c.enabled && toggle('Use Nyamote', 'No other app needed. If Pregnancy OSC runs, it takes over.', plan.run, set('run')))];
+    c.enabled && toggle('Use Nyamote', 'No other app needed. If Pregnancy OSC runs, it takes over.', plan.run, set('run')),
+    c.enabled && toggle('Follow Pregnancy OSC', 'While it runs, its journal, births and kicks count here too.', plan.with_app, set('with_app')))];
   if (!c.enabled) return cards;
 
   const now = [];
@@ -1848,7 +1926,10 @@ function pregnancyCards(i, live) {
   cards.push(sireCard(plan, set));
   cards.push(card(cumRow(i, 'Pregnancy'), el('div', { class: 'row' }, el('span', { class: 'hint' }, 'Phrases and what it heard are in Speech recognition.'),
     el('button', { class: 'small', onclick: () => goTo('speech') }, 'Open'))));
-  if (!plan.run) return cards;
+  if (!plan.run) {
+    if (v.companion && plan.with_app) cards.push(...feelCards(i, live, plan, set), chatboxLink('Kicks, labor, birth and the week.'));
+    return cards;
+  }
 
   const known = LENGTHS.some(([m]) => m === plan.length_min);
   cards.push(card(el('div', { class: 'row head' }, 'Pregnancy'),
@@ -1979,7 +2060,7 @@ function feelCards(i, live, plan, set, tryIt) {
   // A real shock from the belly needs one clear yes.
   const sure = async (next) => {
     const now = any(s) && s.how === 'shock' && s.shockers.length, then = any(next) && next.how === 'shock' && next.shockers.length;
-    return now || !then || ask('Real shocks, at any moment. Safety mode stops it.', { title: 'Let your belly shock you?', ok: 'Turn on', danger: true });
+    return now && (s.app || !next.app) || !then || ask('Real shocks, at any moment. Safety mode stops it.', { title: 'Let your belly shock you?', ok: 'Turn on', danger: true });
   };
   const change = async (f) => {
     const next = structuredClone(s);
@@ -2018,12 +2099,13 @@ function feelCards(i, live, plan, set, tryIt) {
       !LINUX && numberRow(['VR controllers', 'The same, in your hands.'], plan.feel_vr, 0, 100, set('feel_vr'), '%'),
       numberRow(['OscGoesBrrr', 'The same, for toys it runs.'], plan.feel_ogb, 0, 100, set('feel_ogb'), '%'),
       plan.feel_ogb > 0 && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'OscGoesBrrr'), el('span', {}, live.ogb ? 'Found' : 'Not running')),
-      el('p', { class: 'hint foot-note' }, `0 is off. Toys never go above their max.${plan.feel_ogb > 0 ? ' In OscGoesBrrr, add a VRC Avatar Parameter link named Nyamote/Belly.' : ''}`)),
+      el('p', { class: 'hint foot-note' }, `0 is off. Toys never go above their max.${plan.feel_ogb > 0 ? ' In OscGoesBrrr, add a VRC Avatar Parameter link named Nyamote/Belly.' : ''}${live.preg?.companion ? ' If Pregnancy OSC moves your toys too, turn it off in one of them.' : ''}`)),
     card(el('div', { class: 'row head' }, 'Shockers'),
       list.length === 0 ? el('div', { class: 'row' }, el('span', { class: 'hint' }, 'Set up OpenShock or PiShock first.'), el('button', { class: 'small', onclick: () => goTo('openshock') }, 'Open OpenShock')) : null,
       list.length > 0 && flip('Kicks', 'Weaker for little kicks. At most every 20 seconds.', 'kicks'),
       list.length > 0 && flip('Contractions', 'Stronger as labor goes on.', 'contractions'),
       list.length > 0 && flip('Birth', 'Once, at full strength.', 'birth'),
+      list.length > 0 && any(s) && flip('From Pregnancy OSC too', 'Leave off if that app moves your shockers itself.', 'app'),
       ...(list.length > 0 && any(s) ? [
         el('div', { class: 'row' }, el('span', { class: 'dim' }, 'What it does'), how),
         numberRow(['Kick strength', 'For the biggest kicks.'], s.strength, 1, 100, sset('strength', true), '%'),
@@ -2099,6 +2181,7 @@ function chatboxCards(i) {
       liveRow('Status', 'live-caption'),
       liveRow('Shows now', 'live-caption-text'),
       el('p', { class: 'hint foot-note' }, 'Words missing? Check the Chatbox Language Filter in VRChat\'s safety settings.')] : [])));
+  cards.push(card(toggle('Changes', 'Shows which controls people just changed, never who.', c.changes, (n, v) => { n.chatbox.changes = v; })));
   cards.push(card(toggle('SPS stats', 'Shows during a session.', s.chatbox, (n, v) => { n.adult.sps.chatbox = v; }),
     s.chatbox && textRow('Text', s.chat_text, (n, v) => { n.adult.sps.chat_text = v || SPS_LINE; }, { maxlength: '144', 'aria-label': 'SPS stats text' }),
     s.chatbox && el('p', { class: 'hint foot-note' }, 'Use {thrusts}, {time}, {pace}, {depth}, {today} or {total}.'),
@@ -2529,7 +2612,7 @@ function renderLive() {
   set('live-track', live.track ? [live.track.title, live.track.artist].filter(Boolean).join(' - ') : 'Nothing');
   set('live-bpm', live.heart_rate ? `${live.heart_rate} bpm` : 'Not connected');
   set('live-asleep', !live.oyasumi ? 'OyasumiVR not running' : live.asleep ? 'Asleep' : 'Awake');
-  set('live-leash', live.apps?.oscleash ? 'OSCLeash app is running, it walks you' : live.leashed ? 'Pulling' : 'Slack');
+  set('live-leash', `${live.leashed ? 'Pulling' : 'Slack'}${live.apps?.oscleash ? ', the OSCLeash app walks you' : ''}`);
   set('live-shock-button', live.apps?.shock_button ? 'Running' : 'Not running');
   if (integ) set('live-vest', vestText(integ.vest, live));
   set('live-arousal', arousalText(live.arousal));

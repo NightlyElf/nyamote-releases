@@ -10,6 +10,7 @@ use nyamote_protocol::rules::PREG_HIDE;
 use serde::Serialize;
 
 use super::preg::tell;
+use super::pregapp::APP;
 use super::{Action, Engine, PregCmd, UiEvent, Vrc};
 use crate::depth::{Zone, ZoneKind};
 use crate::diary::{self, Award, KickHour, Nature, Note, NoteKind, Scan};
@@ -394,7 +395,7 @@ impl Engine {
     }
 
     /// Just found out: fill in the other parent when it can only be one, else ask the wearer.
-    fn find_parent(&mut self, out: &mut Vec<Action>) {
+    pub(super) fn find_parent(&mut self, out: &mut Vec<Action>) {
         let key = self.slot_key();
         let book = &mut self.preg.book;
         let Some(p) = book.slots.get(&key).and_then(|s| s.now.as_ref()).filter(|p| p.partner.is_none() && !p.people.is_empty()) else { return };
@@ -436,7 +437,7 @@ impl Engine {
         self.notice(out, NoticeLevel::Info, TITLE.into(), body.into());
     }
 
-    fn preg_say(&mut self, line: &str) {
+    pub(super) fn preg_say(&mut self, line: &str) {
         if self.plan().chat_events {
             let line = if self.robot_words() { super::robot::body(line) } else { line.to_owned() };
             self.preg.more.say = Some((line, self.preg.now + SAY_FOR));
@@ -446,7 +447,7 @@ impl Engine {
     /// The pregnancy's line in the chatbox now. It goes before the one with the SPS stats.
     pub(super) fn preg_line(&self, now: i64) -> Option<String> {
         let plan = self.plan();
-        if !(plan.chat_events || plan.chat_week) || !self.preg.running || self.safe_mode || self.preg.loading || self.hide_here() {
+        if !(plan.chat_events || plan.chat_week) || !(self.preg.running || self.follows()) || self.safe_mode || self.preg.loading || self.hide_here() {
             return None;
         }
         if self.avatar_value(PREG_HIDE).is_some_and(|v| v.as_f32() != 0.0) {
@@ -468,6 +469,10 @@ impl Engine {
             (n, _) => format!("{n} babies"),
         };
         let babies = if self.robot_words() { super::robot::body(&babies) } else { babies };
+        // Not before it is known how fast the app's time goes.
+        if !self.preg.running && !self.preg.app.paced && plan.chat_text.contains("{left}") {
+            return None;
+        }
         let left = p.due().filter(|d| *d > now).map_or_else(|| "no time".into(), |d| span(d - now));
         let line = super::sps::chat_line(&plan.chat_text, &[("week", (week.floor() as u32).to_string()), ("babies", babies), ("left", left)]);
         (!line.trim().is_empty()).then_some(line)
@@ -486,7 +491,7 @@ impl Engine {
     }
 
     /// `share` of the wearer's strength, on every shocker they picked, under that shocker's own limits.
-    fn own_shock(&mut self, out: &mut Vec<Action>, share: f64, birth: bool) {
+    pub(super) fn own_shock(&mut self, out: &mut Vec<Action>, share: f64, birth: bool) {
         let now = self.preg.now;
         if self.body_quiet() || self.preg.loading || self.status.vrchat == Vrc::NotFound {
             return;
@@ -511,7 +516,8 @@ impl Engine {
     /// A kick (1–3) or a contraction (4) just began.
     pub(super) fn preg_fresh(&mut self, out: &mut Vec<Action>, movement: u8) {
         let shock = &self.plan().shock;
-        let (kicks, contractions) = (shock.kicks, shock.contractions);
+        let mine = self.running();
+        let (kicks, contractions) = (shock.kicks && (mine || shock.app), shock.contractions && (mine || shock.app));
         match movement {
             1..=3 => {
                 if kicks {
@@ -523,7 +529,7 @@ impl Engine {
                 }
             }
             4 if contractions => {
-                let labor = self.slot().map_or(1, |s| s.labor(&self.preg.moves)).clamp(1, 3);
+                let labor = if mine { self.slot().map_or(1, |s| s.labor(&self.preg.moves)) } else { self.app_labor() }.clamp(1, 3);
                 self.own_shock(out, f64::from(labor) / 3.0, false);
             }
             _ => {}
@@ -630,7 +636,14 @@ impl Engine {
     /// What needs neither VRChat nor the avatar. `false`: not one of those.
     pub(super) fn book_command(&mut self, cmd: &PregCmd, out: &mut Vec<Action>) -> bool {
         let now = self.preg.now;
-        let key = self.slot_key();
+        // A past one can also be from another app, or from before it ran.
+        let born = match cmd {
+            PregCmd::Note { born, .. } | PregCmd::Erase { born, .. } | PregCmd::Partner { born, .. } | PregCmd::Forget { born, .. } => *born,
+            PregCmd::DropPast { born } => Some(*born),
+            _ => None,
+        };
+        let has = |k: &String| born.is_some_and(|b| self.preg.book.slots.get(k).is_some_and(|s| s.past.iter().any(|p| p.born == b)));
+        let key = [self.own_key(), APP.to_owned()].into_iter().find(has).unwrap_or_else(|| self.slot_key());
         let mut said = Vec::new();
         if let PregCmd::OtherDrop { id } = cmd {
             self.carry_drop(out, *id);
@@ -797,7 +810,7 @@ impl Engine {
                     shared: book.carries.iter().filter(|c| c.since == p.since && !c.state.over()).map(|c| c.name.clone()).collect(),
                 }
             }),
-            past: slot.map(|s| s.past.iter().rev().cloned().collect()).unwrap_or_default(),
+            past: self.all_past().into_iter().rev().cloned().collect(),
             others: book
                 .others
                 .iter()
@@ -839,11 +852,11 @@ impl Engine {
                 .map(|k| KidView {
                     stages: k.stages(),
                     firsts: k.firsts(),
-                    ideas: slot.and_then(|s| s.past.iter().find(|p| k.mine && k.name.is_none() && p.born == k.from)).map(|p| p.names.clone()).unwrap_or_default(),
+                    ideas: Some(self.all_past()).and_then(|s| s.into_iter().find(|p| k.mine && k.name.is_none() && p.born == k.from)).map(|p| p.names.clone()).unwrap_or_default(),
                     kid: k.clone(),
                 })
                 .collect(),
-            nests: slot.map(|s| s.clutches.iter().map(|c| Nest { laid: c.laid, hatch: c.hatch, kin: c.kin.of(c.eggs, self.worn()) }).collect()).unwrap_or_default(),
+            nests: self.slots_here().flat_map(|s| &s.clutches).map(|c| Nest { laid: c.laid, hatch: c.hatch, kin: c.kin.of(c.eggs, self.worn()) }).collect(),
             persons: book.people(),
         }
     }

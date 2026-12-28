@@ -46,7 +46,7 @@ pub struct Paired {
 /// `POST /api/bridge/pair`.
 pub async fn pair(server: &str, code: &str, device_name: &str) -> Result<Paired> {
     let code = clean_code(code).ok_or_else(|| anyhow!("The code has six letters and numbers."))?;
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(15)).build()?;
+    let client = crate::dns::client().timeout(Duration::from_secs(15)).build()?;
     let res = client
         .post(format!("{}/api/bridge/pair", server.trim_end_matches('/')))
         .json(&serde_json::json!({ "code": code, "name": device_name }))

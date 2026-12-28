@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use nyamote_bridge::engine::Link;
 use nyamote_bridge::integrations::{self, steamvr, IntegrationSettings};
 use nyamote_bridge::runtime::Ports;
+use nyamote_bridge::sync::{Pick, SyncCmd};
 use nyamote_bridge::{pair, reports, start, Command, Handle, Options, Settings, Status, UiEvent};
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -94,6 +95,11 @@ fn set_integrations(state: State<'_, App>, mut integrations: IntegrationSettings
     integrations.adult.chaster.token = old.adult.chaster.token.clone();
     integrations.adult.emlalock.apikey = old.adult.emlalock.apikey.clone();
     integrations.heart_rate.pulsoid_token = old.heart_rate.pulsoid_token.clone();
+    integrations.heart_rate.hyperate_key = old.heart_rate.hyperate_key.clone();
+    integrations.xsoverlay.wrist_key = old.xsoverlay.wrist_key.clone();
+    if integrations.xsoverlay.wrist && integrations.xsoverlay.wrist_key.is_none() {
+        integrations.xsoverlay.wrist_key = Some(nyamote_bridge::wrist::new_key());
+    }
     let old_ps = &old.adult.pishock.shockers;
     integrations.adult.pishock.shockers.retain(|id, _| old_ps.contains_key(id));
     for (id, p) in integrations.adult.pishock.shockers.iter_mut() {
@@ -130,6 +136,44 @@ fn set_pulsoid_token(state: State<'_, App>, token: String) -> CmdResult<Integrat
     let mut i = s.integrations.clone();
     i.heart_rate.pulsoid_token = (!token.is_empty()).then_some(token);
     apply_integrations(&state, &mut s, i)
+}
+
+/// Store (or with an empty string, forget) the HypeRate API key. It never goes back to the window.
+#[tauri::command]
+fn set_hyperate_key(state: State<'_, App>, key: String) -> CmdResult<IntegrationSettings> {
+    let key = key.trim().to_string();
+    if key.len() > 300 || key.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("That does not look like a HypeRate API key.".into());
+    }
+    let mut s = state.settings.lock().unwrap();
+    let mut i = s.integrations.clone();
+    i.heart_rate.hyperate_key = (!key.is_empty()).then_some(key);
+    apply_integrations(&state, &mut s, i)
+}
+
+/// The address of the page for the wrist, to copy. `fresh` makes a new one, and the old one stops working.
+#[tauri::command]
+fn wrist_address(state: State<'_, App>, fresh: bool) -> CmdResult<String> {
+    let mut s = state.settings.lock().unwrap();
+    if fresh {
+        let mut i = s.integrations.clone();
+        i.xsoverlay.wrist_key = Some(nyamote_bridge::wrist::new_key());
+        apply_integrations(&state, &mut s, i)?;
+    }
+    let key = s.integrations.xsoverlay.wrist_key.as_deref().filter(|_| s.integrations.xsoverlay.wrist);
+    key.map(nyamote_bridge::wrist::address).ok_or_else(|| "Turn on the wrist page first.".into())
+}
+
+/// Open the page for the wrist in the browser.
+#[tauri::command]
+fn open_wrist(state: State<'_, App>) -> CmdResult<()> {
+    open_link(&wrist_address(state, false)?)
+}
+
+/// Open HypeRate's page about API keys in the browser.
+#[tauri::command]
+fn open_hyperate_keys() -> CmdResult<()> {
+    open_link(integrations::hyperate::KEY_PAGE)
 }
 
 /// Open Pulsoid's token page in the browser. The address is fixed; the window cannot pass one.
@@ -377,8 +421,8 @@ fn set_quit_on_close(state: State<'_, App>, on: bool) -> CmdResult<bool> {
 }
 
 #[tauri::command]
-fn answer_ask(state: State<'_, App>, viewer: u64, admit: bool) {
-    state.bridge.send(Command::AnswerAsk { viewer, admit });
+fn answer_ask(state: State<'_, App>, viewer: u64, admit: bool, always: Option<bool>) {
+    state.bridge.send(Command::AnswerAsk { viewer, admit, always: always.unwrap_or(false) });
 }
 
 #[tauri::command]
@@ -387,8 +431,8 @@ fn use_look(state: State<'_, App>, look: i64) {
 }
 
 #[tauri::command]
-fn kick(state: State<'_, App>, viewer: u64, block: bool) {
-    state.bridge.send(Command::Kick { viewer, block });
+fn kick(state: State<'_, App>, viewer: u64, block: bool, minutes: Option<u32>) {
+    state.bridge.send(Command::Kick { viewer, block, minutes });
 }
 
 #[tauri::command]
@@ -527,6 +571,18 @@ fn vest_test(state: State<'_, App>) {
 #[tauri::command]
 async fn sps_stats(state: State<'_, App>) -> CmdResult<nyamote_bridge::spstats::View> {
     state.bridge.sps_view().await.ok_or_else(|| "The bridge is closing.".to_owned())
+}
+
+/// The copy of the stats on the website, on or off.
+#[tauri::command]
+fn set_sync(state: State<'_, App>, on: bool) {
+    state.bridge.send(Command::Sync(SyncCmd::Set(on)));
+}
+
+/// Both have stats and never met: the wearer picks which ones stay.
+#[tauri::command]
+fn pick_sync(state: State<'_, App>, website: bool) {
+    state.bridge.send(Command::Sync(SyncCmd::Pick(if website { Pick::Site } else { Pick::Pc })));
 }
 
 /// The avatars worn before, for the Body page. Nothing is asked of the server.
@@ -738,6 +794,7 @@ pub fn run(context: tauri::Context, extra: Extra) {
                 bodies_file: Some(data_dir.join("bodies.json")),
                 last_file: Some(data_dir.join("last-avatar.json")),
                 voice_file: Some(data_dir.join("voice.json")),
+                sync_file: Some(data_dir.join("sync.json")),
                 speech_dir: Some(data_dir.join("speech")),
                 ..Options::default()
             };
@@ -894,6 +951,8 @@ pub fn run(context: tauri::Context, extra: Extra) {
             set_autostart,
             set_start_in_tray,
             set_quit_on_close,
+            set_sync,
+            pick_sync,
             set_safety,
             console,
             clear_console,
@@ -906,6 +965,10 @@ pub fn run(context: tauri::Context, extra: Extra) {
             open_chaster_locks,
             set_pulsoid_token,
             open_pulsoid_keys,
+            set_hyperate_key,
+            wrist_address,
+            open_wrist,
+            open_hyperate_keys,
             open_update,
             install_update,
             add_pishock_shocker,

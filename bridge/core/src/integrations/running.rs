@@ -10,7 +10,7 @@ use super::locks::{self, LockCmd, LockService};
 use super::openshock::ShockCmd;
 use super::toys::ToyCmd;
 use super::vest::{self, VestCmd, VestKind, VestLink};
-use super::{apps, coyote, heart_rate, lovense, music, openshock, oyasumi, pishock, procs, pulsoid, toys, xsoverlay, Event, HrSource, IntegrationSettings, ToySource, XsOverlaySettings};
+use super::{apps, coyote, heart_rate, hyperate, lovense, music, openshock, oyasumi, pishock, procs, pulsoid, toys, xsoverlay, Event, HrSource, IntegrationSettings, ToySource, XsOverlaySettings};
 use crate::engine::UiEvent;
 use crate::speech::caption::CaptionListener;
 use crate::speech::size::{SizeListener, Want as SizeWant};
@@ -40,7 +40,7 @@ pub struct Running {
     apps: Option<Task<()>>,
     sleep: Option<Task<()>>,
     music: Option<Task<(bool, bool)>>,
-    heart: Option<Task<(HrSource, String)>>,
+    heart: Option<Task<(HrSource, String, String)>>,
     shock: Option<Feed<ShockCmd, (String, String)>>,
     pishock: Option<Feed<ShockCmd, (pishock::Account, std::collections::BTreeMap<String, String>)>>,
     intiface: Option<Feed<ToyCmd, String>>,
@@ -120,14 +120,20 @@ impl Running {
         let heart_was_on = self.heart.is_some();
         let hr = &s.heart_rate;
         let want = hr.enabled.then(|| match hr.source {
-            HrSource::Bluetooth => (HrSource::Bluetooth, hr.device.clone()),
-            HrSource::Pulsoid => (HrSource::Pulsoid, hr.pulsoid_token.clone().unwrap_or_default()),
+            HrSource::Bluetooth => (HrSource::Bluetooth, hr.device.clone(), String::new()),
+            HrSource::Pulsoid => (HrSource::Pulsoid, hr.pulsoid_token.clone().unwrap_or_default(), String::new()),
+            HrSource::Hyperate => (HrSource::Hyperate, hr.hyperate_key.clone().unwrap_or_default(), hyperate::device_id(&hr.hyperate_id).unwrap_or_default()),
         });
-        // Pulsoid with no token: nothing to connect to.
-        let want = want.filter(|(src, key)| *src == HrSource::Bluetooth || !key.is_empty());
-        sync(&mut self.heart, want, |(source, key)| match source {
+        // No token, key or device ID: nothing to connect to.
+        let want = want.filter(|(src, key, id)| match src {
+            HrSource::Bluetooth => true,
+            HrSource::Pulsoid => !key.is_empty(),
+            HrSource::Hyperate => !key.is_empty() && !id.is_empty(),
+        });
+        sync(&mut self.heart, want, |(source, key, id)| match source {
             HrSource::Bluetooth => tokio::spawn(heart_rate::watch(key, ev.clone())),
             HrSource::Pulsoid => tokio::spawn(pulsoid::watch(key, ev.clone())),
+            HrSource::Hyperate => tokio::spawn(hyperate::watch(key, id, ev.clone())),
         });
         if heart_was_on && self.heart.is_none() {
             let _ = self.events.send(Event::HeartRate(None));

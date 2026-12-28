@@ -511,7 +511,8 @@ impl Engine {
                     self.notice(&mut out, NoticeLevel::Info, "Sharing stopped".into(), "You fell asleep.".into());
                 }
                 SleepAction::Look => {
-                    if let Some(look) = s.look {
+                    let own = self.avatar.as_ref().and_then(|a| s.looks.get(&a.id).copied());
+                    if let Some(look) = own.or(s.look) {
                         self.server(&mut out, BridgeMsg::UseLook { look });
                     }
                 }
@@ -1177,6 +1178,13 @@ mod tests {
         let out = sleep(&mut e, Some(true));
         assert_eq!(out, [Action::Server(BridgeMsg::UseLook { look: 9 })]);
         assert!(e.status().sharing);
+
+        // An avatar with its own preset for the night.
+        let mut s = e.integrations().clone();
+        s.sleep.looks = [(super::super::tests::AV.to_string(), 12), ("avtr_other".to_string(), 13)].into();
+        e.set_integrations(s);
+        sleep(&mut e, Some(false));
+        assert_eq!(sleep(&mut e, Some(true)), [Action::Server(BridgeMsg::UseLook { look: 12 })]);
     }
 
     #[test]

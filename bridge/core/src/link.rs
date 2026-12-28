@@ -112,7 +112,7 @@ async fn session(
     let mut req = url.into_client_request().map_err(|e| Failure::Other(e.to_string()))?;
     let auth = HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| Failure::Rejected)?;
     req.headers_mut().insert("Authorization", auth);
-    let connect = tokio::time::timeout(Duration::from_secs(15), tokio_tungstenite::connect_async(req));
+    let connect = tokio::time::timeout(Duration::from_secs(15), crate::dns::connect(req));
     let (ws, _) = match connect.await {
         Err(_) => return Err(Failure::Other("timed out".into())),
         Ok(Err(WsError::Http(res))) if res.status() == StatusCode::UNAUTHORIZED => return Err(Failure::Rejected),

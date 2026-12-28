@@ -25,6 +25,7 @@ use crate::speech::size::Way;
 use crate::speech::{Lang, Pack, SpeechEvent};
 use crate::link::{self, LinkEvent};
 use crate::oscquery_host;
+use crate::sync::{self, Sync, SyncCmd};
 use crate::vrclog;
 use crate::vrchat::{self, Found, OscIn};
 
@@ -73,6 +74,8 @@ pub struct Options {
     pub last_file: Option<PathBuf>,
     /// Where what the wearer taught the speech recogniser is kept, as text.
     pub voice_file: Option<PathBuf>,
+    /// What is known about the copy of the stats on the website.
+    pub sync_file: Option<PathBuf>,
     /// Where speech recognition keeps its language packs; `None` turns it off.
     pub speech_dir: Option<PathBuf>,
     /// The wearer's integrations (all off by default).
@@ -103,6 +106,7 @@ impl Default for Options {
             bodies_file: None,
             last_file: None,
             voice_file: None,
+            sync_file: None,
             speech_dir: None,
             integrations: IntegrationSettings::default(),
         }
@@ -116,8 +120,9 @@ pub enum Command {
     SetSafeMode(bool),
     /// Turn safety trigger `n` (from 1) on or off.
     SetSafety { n: u8, on: bool },
-    AnswerAsk { viewer: ViewerId, admit: bool },
-    Kick { viewer: ViewerId, block: bool },
+    /// `always` lets them in without asking from now on.
+    AnswerAsk { viewer: ViewerId, admit: bool, always: bool },
+    Kick { viewer: ViewerId, block: bool, minutes: Option<u32> },
     /// Apply one of the wearer's looks.
     UseLook(i64),
     /// Use this server and token from now on; `None` disconnects (unpaired).
@@ -156,6 +161,8 @@ pub enum Command {
     VoreBook(oneshot::Sender<crate::engine::VoreBook>),
     /// The wearer runs or changes their pregnancy.
     Pregnancy(crate::engine::PregCmd),
+    /// The copy of the stats on the website.
+    Sync(crate::sync::SyncCmd),
     /// Send a notification to XSOverlay, to see that it works.
     TestOverlay,
     /// The journal, the names and the rest of the pregnancy book, for the window.
@@ -224,28 +231,28 @@ impl Handle {
         rx.await.unwrap_or_default()
     }
 
-    /// The SPS stats, for the Stats page. They never leave this PC as a whole.
+    /// The SPS stats, for the Stats page. Only a copy the wearer asks for leaves this PC ("Sync to the website").
     pub async fn sps_view(&self) -> Option<crate::spstats::View> {
         let (tx, rx) = oneshot::channel();
         self.send(Command::SpsView(tx));
         rx.await.ok()
     }
 
-    /// The avatars worn before, for the Body page. They never leave this PC.
+    /// The avatars worn before, for the Body page.
     pub async fn bodies(&self) -> Option<Vec<crate::engine::SeenBody>> {
         let (tx, rx) = oneshot::channel();
         self.send(Command::Bodies(tx));
         rx.await.ok()
     }
 
-    /// The history and totals for the Vore page. They never leave this PC.
+    /// The history and totals for the Vore page.
     pub async fn vore_book(&self) -> Option<crate::engine::VoreBook> {
         let (tx, rx) = oneshot::channel();
         self.send(Command::VoreBook(tx));
         rx.await.ok()
     }
 
-    /// The pregnancy's journal, for the Pregnancy page. It never leaves this PC.
+    /// The pregnancy's journal, for the Pregnancy page.
     pub async fn preg_book(&self) -> Option<crate::engine::PregBook> {
         let (tx, rx) = oneshot::channel();
         self.send(Command::PregBook(tx));
@@ -263,7 +270,7 @@ impl Handle {
     pub async fn shutdown(&self) {
         let (tx, rx) = oneshot::channel();
         self.send(Command::Shutdown(tx));
-        let _ = tokio::time::timeout(Duration::from_secs(2), rx).await;
+        let _ = tokio::time::timeout(Duration::from_secs(4), rx).await;
     }
 }
 
@@ -332,7 +339,14 @@ pub async fn start(opts: Options) -> Result<Handle> {
     let (integ_tx, integ_rx) = mpsc::unbounded_channel();
     let console = Arc::new(Console::default());
 
+    let synced = [&opts.sps_file, &opts.vore_file, &opts.pregnancy_file, &opts.kink_file, &opts.close_file, &opts.bodies_file];
+    let synced = sync::FILES.into_iter().zip(synced).filter_map(|(k, f)| Some((k, f.clone()?))).collect();
+
     let mut rt = Runtime {
+        cmd: cmd_tx.downgrade(),
+        wrist: None,
+        sync: Sync::new(synced, opts.sync_file.clone()),
+        account: None,
         console: console.clone(),
         engine,
         sock: Arc::new(sock),
@@ -384,6 +398,7 @@ struct LinkTask {
 }
 
 enum Internal {
+    Synced { turn: u64, outcome: sync::Outcome },
     Fetched { gen: u64, fetched: Fetched },
     Ogb(Option<u16>),
 }
@@ -397,6 +412,13 @@ struct Fetched {
 }
 
 struct Runtime {
+    /// For the page on the wrist, which steers the bridge like the window does.
+    cmd: mpsc::WeakUnboundedSender<Command>,
+    /// The secret it is served under, and the page while it is up.
+    wrist: Option<(crate::wrist::Key, Option<JoinHandle<()>>)>,
+    sync: Sync,
+    /// The server and this PC's token.
+    account: Option<(String, String)>,
     engine: Engine,
     console: Arc<Console>,
     sock: Arc<UdpSocket>,
@@ -489,6 +511,12 @@ impl Runtime {
                             self.fetched(fetched);
                         }
                     }
+                    Internal::Synced { turn, outcome } => {
+                        if turn == self.sync.turn {
+                            self.synced(outcome);
+                        }
+                        self.publish();
+                    }
                     Internal::Ogb(port) => {
                         tracing::info!("OscGoesBrrr: {port:?}");
                         self.ogb_port = port;
@@ -541,6 +569,7 @@ impl Runtime {
                 }
                 _ = probe.tick() => {
                     let actions = self.engine.on_clock((unix_ms() / 1000) as i64);
+                    self.look_at_copy();
                     self.apply(actions);
                     if *self.engine.vrchat() == Vrc::NotFound && self.query.is_some() && !self.fetching {
                         self.start_fetch(None);
@@ -553,7 +582,9 @@ impl Runtime {
 
     fn publish(&mut self) {
         self.unpublished = false;
-        let status = self.engine.status();
+        let mut status = self.engine.status();
+        status.sync = self.sync.view.clone();
+        status.wrist = self.wrist.as_ref().map(|(_, page)| page.is_some());
         self.status_tx.send_if_modified(|s| {
             if *s == status {
                 false
@@ -569,8 +600,54 @@ impl Runtime {
         self.publish();
     }
 
+    /// The copy on the website: look whether it is time.
+    fn look_at_copy(&mut self) {
+        let Some((server, token)) = self.account.clone().filter(|_| self.engine.link() == Link::Connected) else { return };
+        let now = unix_ms() as i64;
+        let Some(pick) = self.sync.begin(now) else { return };
+        let (paths, state, turn, tx) = (self.sync.paths.clone(), self.sync.state.clone(), self.sync.turn, self.internal_tx.clone());
+        tokio::spawn(async move {
+            let outcome = copy_once(&server, &token, paths, state, pick, now, Duration::from_secs(60)).await;
+            let _ = tx.send(Internal::Synced { turn, outcome });
+        });
+    }
+
+    fn synced(&mut self, outcome: sync::Outcome) {
+        use sync::Outcome::*;
+        let now = unix_ms() as i64;
+        match outcome {
+            Same { account, rev, hash } => self.sync.same(account, rev, hash, now),
+            Empty => self.sync.nothing_yet(),
+            Ask(copy) => self.sync.ask(copy),
+            Gone => self.sync.gone(),
+            TooNew => self.sync.failed("Update Nyamote on this PC to sync.".into()),
+            Failed(e) => self.sync.failed(e),
+            Fetched { account, rev, files } => {
+                if let Err(e) = sync::replace(&self.sync.paths, &files) {
+                    tracing::warn!("taking over the stats from the website: {e:#}");
+                    return self.sync.failed("Couldn't save the stats from the website.".into());
+                }
+                // Read again as at a start, so everything is checked the same way.
+                let of = |key: &str| self.sync.paths.iter().find(|(k, _)| *k == key).map(|(_, p)| p.clone()).unwrap_or_default();
+                self.engine.take_books(crate::engine::Books {
+                    sps: crate::spstats::Book::load(&of("sps")),
+                    vore: crate::vore::Book::load(&of("vore")),
+                    pregnancy: crate::pregnancy::Book::load(&of("pregnancy")),
+                    kinks: crate::kink::Book::load(&of("kinks")),
+                    close: crate::close::Book::load(&of("close")),
+                    bodies: crate::seen::Book::load(&of("bodies")),
+                });
+                let hash = sync::read(&self.sync.paths).hash;
+                self.sync.same(account, rev, hash, now);
+            }
+        }
+    }
+
     fn perform(&mut self, actions: Vec<Action>) {
         for a in actions {
+            if matches!(a, Action::SaveSps(_) | Action::SaveVore(_) | Action::SaveKink(_) | Action::SaveClose(_) | Action::SaveBodies(_) | Action::SavePregnancy(_)) {
+                self.sync.saved(unix_ms() as i64, *self.engine.vrchat() != Vrc::NotFound, false);
+            }
             match a {
                 Action::Server(msg) => {
                     if let Some(tx) = &self.link_tx {
@@ -676,12 +753,13 @@ impl Runtime {
     }
 
     fn command(&mut self, cmd: Command) {
+        let meant = matches!(cmd, Command::ForgetBody(_) | Command::ResetSps | Command::Vore(_) | Command::Kink(_) | Command::Pregnancy(_));
         let actions = match cmd {
             Command::SetSharing(on) => self.engine.set_sharing(on, StopReason::Wearer),
             Command::SetSafeMode(on) => self.engine.set_safe_mode(on),
             Command::SetSafety { n, on } => self.engine.set_safety(n, on),
-            Command::AnswerAsk { viewer, admit } => self.engine.answer_ask(viewer, admit),
-            Command::Kick { viewer, block } => self.engine.kick(viewer, block),
+            Command::AnswerAsk { viewer, admit, always } => self.engine.answer_ask(viewer, admit, always),
+            Command::Kick { viewer, block, minutes } => self.engine.kick(viewer, block, minutes),
             Command::UseLook(look) => self.engine.use_look(look),
             Command::Connect { server_url, token } => {
                 self.connect(server_url, token);
@@ -739,6 +817,15 @@ impl Runtime {
                 Vec::new()
             }
             Command::Pregnancy(cmd) => self.engine.preg_command(cmd),
+            Command::Sync(cmd) => {
+                match cmd {
+                    SyncCmd::Set(on) => self.sync.set(on),
+                    SyncCmd::Pick(p) => self.sync.pick(p),
+                    SyncCmd::Now => self.sync.look(),
+                }
+                self.look_at_copy();
+                Vec::new()
+            }
             Command::TestOverlay => {
                 self.running.ui(&UiEvent::Vr { quiet: false, title: "Nyamote".into(), body: "Notifications work.".into() }, false);
                 Vec::new()
@@ -760,11 +847,30 @@ impl Runtime {
             Command::Shutdown(_) => unreachable!("handled in run"),
         };
         self.apply(actions);
+        if meant {
+            self.sync.saved(unix_ms() as i64, false, true);
+        }
     }
 
     /// The engine first (it zeroes toys of sources going away), then the tasks.
+    fn set_wrist(&mut self, key: Option<String>) {
+        if let (Some((now, _)), Some(key)) = (&self.wrist, &key) {
+            now.lock().unwrap().clone_from(key);
+            return;
+        }
+        if let Some((_, Some(page))) = self.wrist.take() {
+            page.abort();
+        }
+        self.wrist = key.map(|key| {
+            let key = Arc::new(std::sync::Mutex::new(key));
+            let page = crate::wrist::serve(crate::wrist::PORT, key.clone(), self.cmd.clone(), self.status_tx.subscribe());
+            (key, page.map_err(|e| tracing::warn!("wrist page: {e}")).ok().map(|(_, task)| task))
+        });
+    }
+
     fn set_integrations(&mut self, s: IntegrationSettings) {
         let wanted = self.engine.wants_people();
+        self.set_wrist(s.xsoverlay.wrist_key.clone().filter(|_| s.xsoverlay.wrist));
         let actions = self.engine.set_integrations(s.clone());
         self.apply(actions);
         self.engine.forget_company();
@@ -784,6 +890,8 @@ impl Runtime {
             old.task.abort();
         }
         self.link_tx = None;
+        self.sync.stop();
+        self.account = server_url.clone().zip(token.clone());
         let (link, actions) = match (server_url.clone(), token) {
             (Some(url), Some(token)) => {
                 let (tx, rx) = mpsc::unbounded_channel();
@@ -822,10 +930,14 @@ impl Runtime {
             LinkEvent::Connected(tx) => {
                 self.link_tx = Some(tx);
                 self.console.note("Connected", self.engine.status().server_url.as_deref().unwrap_or_default());
+                self.sync.look();
                 self.engine.on_connected()
             }
             LinkEvent::Msg(msg) => {
                 self.console.received(&msg);
+                if matches!(msg, nyamote_protocol::bridge::ServerMsg::Welcome { .. }) {
+                    self.look_at_copy();
+                }
                 self.engine.on_server(msg, Instant::now())
             }
             LinkEvent::Disconnected { error } => {
@@ -984,9 +1096,20 @@ impl Runtime {
         self.apply(actions);
         // Dropping the device feeds lets them stop every toy before the process ends.
         self.running.update(&IntegrationSettings::default());
+        self.sync.save();
+        let last = self.sync.unsent();
         if self.link_tx.take().is_some() {
             // Give the link a moment to write the last message.
-            tokio::time::sleep(Duration::from_millis(300)).await;
+            let link = tokio::time::sleep(Duration::from_millis(300));
+            let copy = async {
+                let (server, token) = self.account.clone().filter(|_| last)?;
+                let now = unix_ms() as i64;
+                Some(copy_once(&server, &token, self.sync.paths.clone(), self.sync.state.clone(), None, now, Duration::from_millis(2500)).await)
+            };
+            // Anything but a copy that got there waits for the next start.
+            if let (_, Some(sync::Outcome::Same { account, rev, hash })) = tokio::join!(link, copy) {
+                self.sync.same(account, rev, hash, unix_ms() as i64);
+            }
         }
         if let Some(l) = self.link.take() {
             l.task.abort();
@@ -994,6 +1117,18 @@ impl Runtime {
         if let Some(d) = self.mdns.take() {
             let _ = d.shutdown();
         }
+    }
+}
+
+/// Look at both sides once.
+async fn copy_once(server: &str, token: &str, paths: Vec<(&'static str, PathBuf)>, state: sync::State, pick: Option<sync::Pick>, now: i64, most: Duration) -> sync::Outcome {
+    let client = match sync::Client::new(server, token, most) {
+        Ok(c) => c,
+        Err(e) => return sync::Outcome::Failed(e.to_string()),
+    };
+    match tokio::task::spawn_blocking(move || sync::read(&paths)).await {
+        Ok(pc) => client.run(&state, pc, pick, now).await,
+        Err(_) => sync::Outcome::Failed("Couldn't read the stats here.".into()),
     }
 }
 

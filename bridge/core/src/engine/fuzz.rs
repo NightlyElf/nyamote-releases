@@ -37,7 +37,7 @@ const NAMES: &[&str] = &[
     "VF12_Churn", "GetVored", "ZArousal", "Zlockarousal", "ZisStimulated", "ZisStimulatedDick", "SoftCap", "ZLockErection", "ShaftErection", "THROB", "DickState", "Chonker", "OGB/Pen/Shaft/TouchOthers", "Cock_Cum", "Cock_Throb", "Condom_Toggle", "Condom_Cum", "Condom_Fill", "Condom_Fill_Toggle", "Emission", "Emission_Hue", "VF31_Cock_Stream", "VF31_Cock_Shoot", "TWEmergencyStop", "Pregnancy/Stage", "Pregnancy/Active",
     "Pregnancy/AppActive", "Pregnancy/AppHeartbeat", "Pregnancy/BellyExtra", "Pregnancy/BabyCount", "Pregnancy/Labor", "Pregnancy/Fertile",
     "Pregnancy/FertileLevel", "Pregnancy/FetalMovement", "Pregnancy/HideBelly", "Pregnancy/Visibility", "Pregnancy/Waiting",
-    "Pregnancy/PenetrationDepth", "Pregnancy/Control/Start", "Pregnancy/Control/Stop", "Pregnancy/Control/Pause", "PregSys_Pregnancy_Stage",
+    "Pregnancy/PenetrationDepth", "IsPregnant", "Gestation", "ChildCount", "Pregnancy/Control/Start", "Pregnancy/Control/Stop", "Pregnancy/Control/Pause", "PregSys_Pregnancy_Stage",
     "OGB/Pen/Shaft/PenOthers", "OGB/Pen/Shaft/PenSelf", "OGB/Orf/Pussy/PenOthers", "OGB/Orf/Pussy/PenOthersNewTip",
     "OGB/Orf/Pussy/PenOthersNewRoot", "OGB/Orf/A/PenOthers", "OGB/Orf/Mouth/PenOthers", "OGB/Pen/HorseCock/PenOthers",
     "TPS_Internal/Orf/Old/Depth_In", "VRCOSC/Heartrate/Value", "Leash_IsGrabbed", "Leash_Stretch", "Leash_Angle", "_ShockButton_Pressed", "a b/c\n",
@@ -304,6 +304,7 @@ impl Fuzz {
                 };
                 ServerMsg::WombPlay { who, name: self.person(), act }
             }
+            24 if self.r.gen() => ServerMsg::Changed { what: self.name() },
             20 => ServerMsg::VoreAsk { who, name: self.person(), kind },
             21 => ServerMsg::VoreStruggle { who, name: self.person() },
             22 => ServerMsg::Cycle { start: self.r.gen(), length: *[0, -1, 1, 86_400, i64::MAX].choose(&mut self.r).unwrap(), fertile: self.r.gen() },
@@ -339,7 +340,7 @@ impl Fuzz {
             },
             3 => Event::Toys { source: ToySource::Lovense, toys: vec![Toy { id: "lv:x".into(), name: "Lush".into(), functions: vec!["Vibrate".into()] }] },
             4 => Event::ShockersFound(vec![("sh1".into(), "Collar".into())]),
-            10 if self.r.gen() => Event::Apps(crate::integrations::apps::OtherApps { shock_button: self.r.gen_bool(0.8), streaming: self.r.gen(), pregnancy: self.r.gen_bool(0.2), oscleash: self.r.gen_bool(0.2) }),
+            10 if self.r.gen() => Event::Apps(crate::integrations::apps::OtherApps { shock_button: self.r.gen_bool(0.8), streaming: self.r.gen(), pregnancy: self.r.gen_bool(0.4), oscleash: self.r.gen_bool(0.2) }),
             5 => Event::Estim(self.r.gen::<bool>().then(|| EstimLive { battery: Some(self.r.gen()), ..Default::default() })),
             6 => Event::Vest(*[VestLink::Ready, VestLink::Ready, VestLink::NoApp].choose(&mut self.r).unwrap()),
             7 => Event::Locks { service: LockService::Chaster, locks: vec![lock()] },

@@ -357,8 +357,8 @@ pub fn describe_out(msg: &BridgeMsg) -> Option<Entry> {
             Some(t) => entry(Stats, format!("Media: {}", t.title), t.artist.as_deref().map(|a| format!("by {a}")).unwrap_or_default()),
             None => entry(Stats, "Media: nothing", ""),
         },
-        BridgeMsg::AskReply { viewer, admit } => entry(Viewers, if *admit { "Let a viewer in" } else { "Turned a viewer away" }, format!("viewer {viewer}")),
-        BridgeMsg::Kick { viewer, block } => entry(Viewers, if *block { "Blocked a viewer" } else { "Kicked a viewer" }, format!("viewer {viewer}")),
+        BridgeMsg::AskReply { viewer, admit, .. } => entry(Viewers, if *admit { "Let a viewer in" } else { "Turned a viewer away" }, format!("viewer {viewer}")),
+        BridgeMsg::Kick { viewer, block, .. } => entry(Viewers, if *block { "Blocked a viewer" } else { "Kicked a viewer" }, format!("viewer {viewer}")),
         BridgeMsg::UseLook { look } => entry(Avatar, "Use a preset", format!("preset {look}")),
         BridgeMsg::EstimStatus { status } => match status {
             Some(e) => {
@@ -457,6 +457,7 @@ pub fn describe_in(msg: &ServerMsg) -> Option<Entry> {
         ServerMsg::CarryEnd { .. } => entry(Stats, "Shared pregnancy", "over"),
         // Said again and again while partners are close.
         ServerMsg::TogetherCode { .. } => return None,
+        ServerMsg::Changed { what } => entry(Viewers, "Someone changed", what.as_str()),
         ServerMsg::Together { names } => entry(Viewers, "Linked partners", names.len().to_string()),
         ServerMsg::Unsuppress { names } => entry(Values, format!("Send {} again", many(names.len(), "parameter", "parameters")), list(names.iter().map(String::as_str))),
         ServerMsg::Suspended { .. } => entry(Connection, "Account suspended", ""),

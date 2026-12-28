@@ -2618,7 +2618,7 @@ dependencies = [
 
 [[package]]
 name = "nyamote-bridge"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "anyhow",
  "nyamote-bridge-core",
@@ -2645,6 +2645,7 @@ dependencies = [
  "base64 0.22.1",
  "btleplug",
  "chrono",
+ "flate2",
  "futures-util",
  "if-addrs",
  "image",

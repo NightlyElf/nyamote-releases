@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Nyamote on your wrist</title>
+<style>
+  :root { color-scheme: dark; --bg: #17111f; --card: #241a30; --line: #3b2c4d; --text: #f3ecfa; --dim: #b7a6c9; --accent: #a970ff; --good: #5fd39a; --bad: #ff7d93; }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 600 22px/1.3 system-ui, sans-serif; padding: 16px; display: grid; gap: 14px; }
+  button { font: inherit; color: inherit; background: var(--card); border: 2px solid var(--line); border-radius: 16px; min-height: 72px; padding: 10px 16px; cursor: pointer; overflow-wrap: anywhere; }
+  button:hover, button:focus-visible { border-color: var(--accent); outline: none; }
+  button:active { background: var(--line); }
+  button:disabled { opacity: .5; }
+  #share { min-height: 104px; font-size: 28px; display: grid; gap: 2px; }
+  #share small, h2, #note { color: var(--dim); font-size: 17px; font-weight: 500; }
+  #share.on { border-color: var(--good); }
+  section { display: grid; gap: 10px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+  .ask { background: var(--card); border: 2px solid var(--accent); border-radius: 16px; padding: 14px; display: grid; gap: 10px; overflow-wrap: anywhere; }
+  .ask div { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .yes { border-color: var(--good); } .no { border-color: var(--bad); }
+  [hidden] { display: none !important; }
+</style>
+<button id="share" disabled><span></span><small></small></button>
+<section id="asks" aria-live="polite"></section>
+<section id="presets" hidden><h2>Presets</h2><div class="grid"></div></section>
+<p id="note" role="status"></p>
+<script>
+  const $ = (q) => document.querySelector(q);
+  const el = (tag, cls, text, click) => { const e = document.createElement(tag); if (cls) e.className = cls; e.textContent = text; if (click) e.onclick = click; return e; };
+  let now = null, drawn = {};
+  async function act(what) {
+    try { await fetch('do', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: what }); } catch { /* the next look says it */ }
+    setTimeout(look, 150);
+  }
+  // Only what changed is drawn again, so a button never goes away under a finger.
+  function fresh(k, v) { const s = JSON.stringify(v), n = drawn[k] !== s; drawn[k] = s; return n; }
+  function draw(s) {
+    now = s;
+    const b = $('#share');
+    b.disabled = false;
+    b.className = s.sharing ? 'on' : '';
+    b.children[0].textContent = s.sharing ? 'Sharing' : 'Not sharing';
+    b.children[1].textContent = s.sharing ? `${s.watching} watching. Press to stop.` : 'Press to start.';
+    // The number goes in as it came: too long for a number in this page.
+    if (fresh('asks', s.asks)) $('#asks').replaceChildren(...s.asks.map((a) => {
+      const box = el('div', 'ask', ''), row = el('div', '', '');
+      const say = (yes) => () => act(`{"do":"answer","viewer":${a.viewer},"yes":${yes}}`);
+      row.append(el('button', 'yes', 'Let in', say(true)), el('button', 'no', 'No', say(false)));
+      box.append(el('span', '', `${a.name} wants to join ${a.panel}`), row);
+      return box;
+    }));
+    if (fresh('looks', s.looks)) $('#presets .grid').replaceChildren(...s.looks.map((l) => el('button', '', l.name, () => act(JSON.stringify({ do: 'look', id: l.id })))));
+    $('#presets').hidden = !s.looks.length;
+    $('#note').textContent = !s.online ? 'Not connected to the server.' : !s.vrchat ? 'VRChat isn\'t running.' : s.safe ? 'Safety mode is on.' : '';
+  }
+  async function look() {
+    try {
+      const r = await fetch('state');
+      if (!r.ok) throw 0;
+      draw(await r.json());
+    } catch {
+      $('#share').disabled = true;
+      $('#note').textContent = 'Nyamote isn\'t running, or this address is old.';
+    }
+  }
+  $('#share').onclick = () => now && act(JSON.stringify({ do: 'share', on: !now.sharing }));
+  look();
+  setInterval(look, 1000);
+</script>
+</html>

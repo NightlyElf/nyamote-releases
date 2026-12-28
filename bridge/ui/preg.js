@@ -234,6 +234,29 @@ const pregPage = (() => {
       count > 0 && (count !== shown || spots.length > 0 && count > spots.length) && !o.sample && el('span', { class: 'preg-n' }, `×${count}`));
   }
 
+  // --- the cycle ------------------------------------------------------------
+  /** The same as web/src/lib/cycle.ts: from, to, color, and a short name for the bar. */
+  const PHASES = [['Menstruation', 0, 5 / 28, '#c0263f', 'Period'], ['Follicular phase', 5 / 28, 13 / 28, '#e889a6', 'Follicular'], ['Ovulation', 13 / 28, 15 / 28, '#f2c14e', 'Ovul.'], ['Luteal phase', 15 / 28, 1, '#a77bd6', 'Luteal']];
+  /** Where in the wearer's cycle `now` is; null when it is off. */
+  function cycleAt(cycle, now) {
+    if (!cycle) return null;
+    const [start, length] = cycle, t = (((now - start) % length) + length) % length / length;
+    const i = Math.max(0, PHASES.findIndex(([, , to]) => t < to)), [name, from, to] = PHASES[i];
+    const [n, unit] = length % 86400 === 0 ? [length / 86400, 'Day'] : length % 3600 === 0 ? [length / 3600, 'Hour'] : [0, ''];
+    return { t, phase: i, name, phaseT: (t - from) / (to - from), left: (to - t) * length, next: PHASES[(i + 1) % PHASES.length][0],
+      when: n ? `${unit} ${Math.floor(t * n) + 1} of ${n}` : `${Math.round(t * 100)}%`, fertile: t >= 10 / 28 && t < 16 / 28 };
+  }
+  /** The womb in this phase, the same as in web/src/lib/components/CycleArt.svelte. There is only an anime style of it. */
+  function cycleArt({ phase, t }) {
+    const [name, alt, over, shown, mask] = [['period-heavy', 'The womb during a period', 'period-light', t, 'period-heavy'], ['empty', 'The womb after a period', null, 0, 'empty'],
+      ['ovulation', 'An egg cell, ready', null, 0, 'ovulation'], ['empty', 'The womb with a thick, soft lining', 'luteal', Math.min(1, 0.4 + t * 2), 'empty']][phase];
+    return el('div', { class: 'preg-art' }, el('img', { src: `womb/anime/${name}.webp`, alt, width: '800', height: '600' }),
+      over && el('img', { class: 'layer', src: `womb/anime/${over}.webp`, alt: '', style: `opacity: ${shown}` }),
+      color() && el('div', { class: 'tint', style: `background: ${color()}; mask-image: url(womb/anime/tint/${mask}.webp)` }));
+  }
+  const cycleBar = (c) => [el('div', { class: 'cycle-bar', role: 'img', 'aria-label': `${c.name}, ${c.when}` }, ...PHASES.map(([, from, to, color]) => el('span', { style: `width: ${(to - from) * 100}%; background: ${color}` })), el('i', { style: `left: ${c.t * 100}%` })),
+    el('div', { class: 'cycle-names', 'aria-hidden': 'true' }, ...PHASES.map(([, from, to, , short]) => el('span', { style: `width: ${(to - from) * 100}%` }, short)))];
+
   // --- words ----------------------------------------------------------------
   /** From this week: about as big as what, how long (cm) and how heavy (g). The same list as web/src/lib/pregnancy.ts. */
   const SIZES = [
@@ -324,8 +347,10 @@ const pregPage = (() => {
     const view = !p ? 'empty' : labor === 4 ? 'born' : p.pregnant ? 'pregnant' : p.waiting ? 'waiting' : p.clutch ? 'nest' : 'empty';
 
     const last = v.past?.[0]?.babies ?? 1;
-    const scene = view === 'pregnant' ? 'growing' : view;
-    const o = view === 'pregnant' ? { week: Math.floor(week), count: p.children, eggs: !!p.eggs, kin: p.kin, movement: p.paused ? 0 : p.movement ?? 0 }
+    // The cycle shows while there is nothing else to show.
+    const c = view === 'empty' ? cycleAt(v.cycle, now) : null;
+    const scene = c ? 'cycle' : view === 'pregnant' ? 'growing' : view;
+    const o = c ? { phase: c.phase, t: Math.round(c.phaseT * 50) / 50 } : view === 'pregnant' ? { week: Math.floor(week), count: p.children, eggs: !!p.eggs, kin: p.kin, movement: p.paused ? 0 : p.movement ?? 0 }
       : view === 'born' ? { count: last, eggs: !!p.eggs, kin: p.kin } : view === 'nest' ? { count: p.clutch, kin: p.kin } : {};
     const cutaway = !!integ.adult.pregnancy.cutaway;
     $('preg-anime').checked = !cutaway;
@@ -333,23 +358,26 @@ const pregPage = (() => {
     $('preg-color-reset').hidden = !color();
     const key = JSON.stringify([scene, o, cutaway, color()]);
     // Drawn again only when it looks different, so its movement goes on.
-    if (key !== artKey) { artKey = key; $('preg-art').replaceChildren(art(scene, o)); }
+    if (key !== artKey) { artKey = key; $('preg-art').replaceChildren(c ? cycleArt(o) : art(scene, o)); }
 
-    $('preg-title').textContent = say(!p ? 'No pregnancy' : {
+    $('preg-title').textContent = c ? c.name : say(!p ? 'No pregnancy' : {
       born: p.eggs ? 'The eggs are laid' : 'Born', waiting: 'Waiting to find out', nest: p.clutch === 1 ? 'An egg keeping warm' : `${p.clutch} eggs keeping warm`, empty: 'Not pregnant',
       pregnant: labor ? steps(p.eggs).find(([n]) => n === labor)?.[1] ?? 'In labor' : week >= 41 ? `Week ${Math.floor(week)}` : `Week ${Math.floor(week)} of 40`,
     }[view]);
-    $('preg-pct').textContent = view === 'pregnant' ? `${p.progress}%` : '';
-    $('preg-pills').replaceChildren(...[p?.movement && view === 'pregnant' && MOVES[p.movement], p?.paused && 'Paused'].filter(Boolean).map((t) => el('span', { class: 'status' }, say(t))));
+    $('preg-pct').textContent = view === 'pregnant' ? `${p.progress}%` : c?.when ?? '';
+    $('preg-pills').replaceChildren(...[p?.movement && view === 'pregnant' && MOVES[p.movement], p?.paused && 'Paused', c?.fertile && p?.fertile == null && 'Fertile'].filter(Boolean).map((t) => el('span', { class: 'status' }, say(t))));
     $('preg-bar').hidden = view !== 'pregnant' || labor > 0;
     if (p) { $('preg-bar').value = p.progress; }
+    $('preg-cycle').hidden = !c;
+    $('preg-cycle').replaceChildren(...(c ? cycleBar(c) : []));
     $('preg-steps').hidden = view !== 'pregnant' || !labor;
     if (labor) $('preg-steps').replaceChildren(...steps(p.eggs).map(([n, t]) => el('li', { class: n < labor ? 'done' : n === labor ? 'on' : '' }, say(t))));
     $('preg-sub').textContent = view === 'pregnant' && !labor ? `${say(third(week))} · ${toGo(week)}`
-      : live.pregnancy ? '' : v.kept ? '' : `${unworn('Not on this avatar')}.`;
+      : live.pregnancy || v.kept || c ? '' : `${unworn('Not on this avatar')}.`;
     $('preg-away').hidden = !!live.pregnancy || !v.kept;
 
     const lines = p ? facts(p, v, view, now) : [];
+    if (c) lines.unshift([c.next, `In ${long(c.left)}`]);
     lines.push(['Run by', pregBy(live)]);
     $('preg-facts').replaceChildren(...lines.map(([k, x]) => el('div', { class: 'stat-line' }, el('span', { class: 'dim' }, k), el('span', {}, x))));
 

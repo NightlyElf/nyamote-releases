@@ -12,6 +12,7 @@ use rand::Rng;
 use serde::{Deserialize, Serialize};
 
 use super::check::{trial, TRIAL_MS};
+use super::pregapp::{App, APP};
 use super::pregmore::{day_time, Hole, More};
 use super::robot;
 use super::{Action, Engine, OscOut, UiEvent, Vrc};
@@ -26,7 +27,7 @@ use crate::vrclog::Instance;
 /// The app's sign of life counts for this long.
 const BEAT_TIMEOUT: i64 = 5000;
 /// VRChat reports an avatar's saved values while it loads; the wearer changed nothing then.
-const LOAD_GRACE: i64 = 5000;
+pub(super) const LOAD_GRACE: i64 = 5000;
 /// A switch must stay this long before it follows the wearer: VRChat reports the next avatar's values a
 /// moment before it says the avatar changed.
 const SETTLE: i64 = 2000;
@@ -165,23 +166,25 @@ pub struct PregView {
     pub others: usize,
     /// The hours the wearer picked are now.
     pub fertile_hour: bool,
+    /// The wearer's cycle, set on the website: when day 1 began and its length, in seconds. `None`: off.
+    pub cycle: Option<(i64, i64)>,
     /// Goes up when the journal, the names or anything else in the book changed.
     pub rev: u32,
 }
 
 /// Someone finished inside: what is known about it so far. More can come a little later, from their avatar.
 #[derive(Debug)]
-struct Just {
-    at: i64,
-    ml: f64,
-    people: Vec<String>,
+pub(super) struct Just {
+    pub(super) at: i64,
+    pub(super) ml: f64,
+    pub(super) people: Vec<String>,
     /// Their avatar said how much, and who it was.
-    told: bool,
-    named: bool,
+    pub(super) told: bool,
+    pub(super) named: bool,
     /// The try it became: the pregnancy, when its wait began, and which one of its tries.
-    put: Option<(String, i64, Option<usize>)>,
+    pub(super) put: Option<(String, i64, Option<usize>)>,
     /// Others that finished while the wearer was asked: one answer is about all of them.
-    more: Vec<(Vec<String>, f64)>,
+    pub(super) more: Vec<(Vec<String>, f64)>,
 }
 
 #[derive(Debug, Default)]
@@ -189,13 +192,15 @@ pub(super) struct Preg {
     pub book: Book,
     pub(super) more: More,
     pub(super) moves: Moves,
-    finish: Finish,
+    /// What the app that runs it says.
+    pub(super) app: App,
+    pub(super) finish: Finish,
     /// The wearer's own plug in someone else.
     rev: u32,
     /// Asked the wearer whether someone finished inside, then.
     asked: Option<i64>,
     /// The last time it looked like that, or was told.
-    just: Option<Just>,
+    pub(super) just: Option<Just>,
     /// The belly test began then.
     trial: Option<i64>,
     /// Someone was last in a socket that counts.
@@ -204,13 +209,13 @@ pub(super) struct Preg {
     beat: bool,
     beat_at: i64,
     /// Beats that were not ours.
-    foreign: Vec<i64>,
+    pub(super) foreign: Vec<i64>,
     pub(super) running: bool,
     /// What we last wrote on this avatar.
     sent: BTreeMap<&'static str, Value>,
     stage_at: i64,
     pub(super) loading: bool,
-    loaded_at: i64,
+    pub(super) loaded_at: i64,
     loaded: Option<String>,
     resent: usize,
     pub(super) instance: Option<Instance>,
@@ -241,6 +246,14 @@ impl Engine {
         self.preg.dirty |= self.preg.book.raise(worn);
     }
 
+    /// Another PC's in place of this one.
+    pub(super) fn preg_swap(&mut self, book: Book) {
+        self.preg.moves = Moves::default();
+        (self.preg.asked, self.preg.just, self.preg.trial) = (None, None, None);
+        self.preg.rev = self.preg.rev.wrapping_add(1);
+        self.set_pregnancy_book(book);
+    }
+
     pub(super) fn plan(&self) -> &Plan {
         &self.integ.settings.adult.pregnancy.plan
     }
@@ -260,7 +273,13 @@ impl Engine {
     }
 
     /// The shared pregnancy (empty), a group's, or this avatar's own. With VRChat closed: as it was last.
+    /// While another app runs it: that one's.
     pub(super) fn slot_key(&self) -> String {
+        if self.follows() { APP.to_owned() } else { self.own_key() }
+    }
+
+    /// Where Nyamote's own is, whoever runs it now.
+    pub(super) fn own_key(&self) -> String {
         self.slot_key_of(self.avatar.as_ref().map_or(&self.preg.book.worn, |a| &a.id))
     }
 
@@ -311,6 +330,7 @@ impl Engine {
         p.changed.clear();
         p.sent.clear();
         p.foreign.clear();
+        p.app = App::default();
         p.pressing.clear();
         (p.start_held, p.stop_held) = (None, None);
         p.finish = Finish::default();
@@ -412,6 +432,9 @@ impl Engine {
         }
         if name == PREG_MOVEMENT && !self.preg.running && (1.0..=3.0).contains(&value.as_f32()) {
             self.preg.kicks += 1;
+        }
+        if name == PREG_MOVEMENT && before != Some(value) {
+            self.app_moves(value.as_f32().round().clamp(0.0, 255.0) as u8);
         }
         if !self.running() {
             return;
@@ -628,6 +651,8 @@ impl Engine {
             if std::mem::replace(&mut self.preg.running, false) {
                 self.preg_release(&mut out);
             }
+            self.app_tick(&mut out);
+            self.preg_save(&mut out);
             // Also when the avatar went away in the middle of a kick, and nothing runs any more.
             self.preg_feel(&mut out);
             self.push_apps(&mut out);
@@ -643,6 +668,7 @@ impl Engine {
             self.preg_follow(&mut out);
         }
         self.preg_settle(now);
+        self.app_tick(&mut out);
 
         // Held menu buttons.
         let held = |t: Option<i64>| t.is_some_and(|t| now - t >= HOLD);
@@ -829,7 +855,7 @@ impl Engine {
     /// Kicks and contractions on the wearer's own toys, over whatever a viewer set, under the wearer's cap.
     fn preg_feel(&mut self, out: &mut Vec<Action>) {
         let share = f64::from(self.plan().feel.min(100)) / 100.0;
-        let live = self.preg.running && !self.body_quiet();
+        let live = (self.preg.running || self.follows()) && !self.body_quiet();
         let raw = if live { self.preg.moves.feel(self.preg.now) } else { 0.0 };
         self.preg_feel_more(out, raw);
         let level = raw * share;
@@ -859,7 +885,7 @@ impl Engine {
 
     /// The avatar's zones are read for a pregnancy.
     pub(super) fn preg_wants_zones(&self) -> bool {
-        self.preg_tries() || self.sires()
+        self.preg_tries() || self.follows_tries() || self.sires()
     }
 
     /// Someone finishing in the wearer counts.
@@ -883,7 +909,8 @@ impl Engine {
             return;
         }
         self.sire_watch(out, now);
-        if !self.preg_tries() || !self.running() {
+        let follows = self.follows_tries();
+        if !follows && (!self.preg_tries() || !self.running()) {
             return;
         }
         let own = self.avatar_value(PREG_DEPTH).map(|v| v.as_f32()).filter(|v| v.is_finite()).unwrap_or(0.0);
@@ -891,10 +918,15 @@ impl Engine {
         if depth > IN {
             self.preg.touched = Some(now);
         }
-        self.preg_stir(depth, now);
+        if !follows {
+            self.preg_stir(depth, now);
+        }
         let plan = self.plan().clone();
         if !self.preg.finish.step(depth, &plan, now) {
             return;
+        }
+        if follows {
+            return self.app_noticed(out, now);
         }
         match plan.came {
             Came::Auto => {
@@ -973,6 +1005,9 @@ impl Engine {
     /// The avatar of whoever is inside says that they finished, with this much.
     pub(super) fn preg_told(&mut self, out: &mut Vec<Action>, ml: f64, who: String) {
         let now = self.in_now();
+        if self.follows_tries() && !self.preg.loading {
+            return self.app_told(out, ml, who);
+        }
         if !self.preg_decides() {
             return;
         }
@@ -1014,14 +1049,14 @@ impl Engine {
     }
 
     /// What became of the last one, when their avatar told it.
-    fn carry_just(&mut self, now: i64) {
+    pub(super) fn carry_just(&mut self, now: i64) {
         if let Some(put) = self.preg.just.as_ref().filter(|j| j.told).map(|j| j.put.clone()) {
             self.carry_put(put, now);
         }
     }
 
     /// The time the zones were last looked at, which is more often than the pregnancy.
-    fn in_now(&self) -> i64 {
+    pub(super) fn in_now(&self) -> i64 {
         self.preg.now.max(self.near_now())
     }
 
@@ -1032,7 +1067,7 @@ impl Engine {
     }
 
     /// Keep what is known about it. `who` is empty when their avatar didn't say.
-    fn preg_noticed(&mut self, ml: Option<f64>, who: String, now: i64) {
+    pub(super) fn preg_noticed(&mut self, ml: Option<f64>, who: String, now: i64) {
         let named = !who.is_empty();
         let people = if named { vec![who] } else { self.near_in_me() };
         self.preg.just = Some(Just { at: now, ml: ml.unwrap_or_else(|| self.some_inside()), people, told: ml.is_some(), named, put: None, more: Vec::new() });
@@ -1225,7 +1260,7 @@ impl Engine {
             return PregView::default();
         }
         let slot = self.slot();
-        let past = slot.map(|s| s.past.as_slice()).unwrap_or_default();
+        let past = self.all_past();
         let born = |eggs| past.iter().filter(|p| p.eggs == eggs).map(|p| u32::from(p.babies)).sum();
         let going = slot.is_some_and(|s| s.now.is_some() || s.wait.is_some() || !s.clutches.is_empty());
         PregView {
@@ -1242,7 +1277,7 @@ impl Engine {
             kept: (going && self.plan().run && self.stage_param().is_none() && !self.companion()).then(|| Pregnancy { movement: 0, ..self.slot_status() }),
             times: slot.and_then(|s| s.wait.as_ref()).map_or(0, |w| w.times),
             ml: slot.and_then(|s| s.wait.as_ref()).map_or(0.0, |w| w.ml),
-            past: past.iter().rev().take(20).map(Past::brief).collect(),
+            past: past.iter().rev().take(20).map(|p| p.brief()).collect(),
             births: past.len(),
             babies: born(false),
             eggs: born(true),
@@ -1255,6 +1290,7 @@ impl Engine {
             guessed: slot.and_then(|s| s.now.as_ref()).is_some_and(|p| p.guessed),
             others: self.preg.book.others.iter().filter(|o| o.pregnant()).count(),
             fertile_hour: self.fertile_by_hour(self.plan()) == Some(3),
+            cycle: (self.cycle.1 > 0).then_some((self.cycle.0, self.cycle.1)),
             rev: self.preg.rev,
         }
     }

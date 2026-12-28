@@ -84,9 +84,21 @@ pub enum BridgeMsg {
     Pregnancy { status: Option<Pregnancy> },
     NowPlaying { track: Option<Track> },
     /// The wearer answered an "ask" request (from the bridge window or XSOverlay).
-    AskReply { viewer: ViewerId, admit: bool },
-    /// The wearer removed a viewer; `block` keeps them out for good.
-    Kick { viewer: ViewerId, block: bool },
+    AskReply {
+        viewer: ViewerId,
+        admit: bool,
+        /// Let in for good: next time they come in without asking. Older servers let them in once.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        always: bool,
+    },
+    /// The wearer removed a viewer; `block` keeps them out.
+    Kick {
+        viewer: ViewerId,
+        block: bool,
+        /// How long the block lasts. Without it: until the wearer unblocks them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        minutes: Option<u32>,
+    },
     /// The wearer picked a look from the bridge or the wrist.
     UseLook { look: i64 },
     /// Safety mode in the bridge: while on, toys, shockers and the Shock Button are stopped.
@@ -773,6 +785,8 @@ pub enum ServerMsg {
     /// seconds, 0 = off. With `fertile` the bridge sets the VPS `Pregnancy/Fertile` parameter from it.
     /// Sent after `config` and whenever it changes. Older bridges ignore it.
     Cycle { start: i64, length: i64, fertile: bool },
+    /// Someone watching changed this control or used this preset, by the wearer's own label. Never who. Older bridges ignore it.
+    Changed { what: String },
     /// The number the avatar shows for the next [`LINK_SECS`]. Older bridges ignore these four.
     LinkCode { kind: LinkKind, code: u16 },
     /// Someone heard it and wants in.

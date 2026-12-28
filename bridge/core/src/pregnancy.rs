@@ -64,6 +64,8 @@ pub struct Plan {
     pub sps: bool,
     /// Any socket counts, not only vaginal ones.
     pub any_socket: bool,
+    /// While another app runs it: the journal, the nursery and what the wearer feels go along.
+    pub with_app: bool,
     /// What to do when it looks like someone finished inside, and how to tell.
     pub came: Came,
     pub guess: Guess,
@@ -162,6 +164,8 @@ pub struct ShockFeel {
     pub kicks: bool,
     pub contractions: bool,
     pub birth: bool,
+    /// Also from another app's pregnancy. Apart, since such an app can drive shockers itself.
+    pub app: bool,
     pub how: nyamote_protocol::bridge::ShockAction,
     /// 1–100 for the strongest; never above the shocker's own limit.
     pub strength: u8,
@@ -172,7 +176,7 @@ pub struct ShockFeel {
 
 impl Default for ShockFeel {
     fn default() -> Self {
-        Self { kicks: false, contractions: false, birth: false, how: nyamote_protocol::bridge::ShockAction::Vibrate, strength: 20, ms: 500, shockers: BTreeSet::new() }
+        Self { kicks: false, contractions: false, birth: false, app: false, how: nyamote_protocol::bridge::ShockAction::Vibrate, strength: 20, ms: 500, shockers: BTreeSet::new() }
     }
 }
 
@@ -185,6 +189,7 @@ impl Default for Plan {
             chance: Chance::Cycle,
             sps: true,
             any_socket: false,
+            with_app: true,
             came: Came::default(),
             guess: Guess::default(),
             came_param: String::new(),
@@ -933,6 +938,17 @@ impl Moves {
         true
     }
 
+    /// The movement is over once its time is.
+    pub fn rest(&mut self, now: i64) {
+        if self.movement != 0 && now >= self.until {
+            self.movement = 0;
+        }
+    }
+
+    pub fn still(&mut self) {
+        (self.movement, self.fresh) = (0, None);
+    }
+
     pub fn play(&mut self, movement: u8, now: i64) {
         self.patted = false;
         self.movement = movement;
@@ -1038,6 +1054,17 @@ impl Slot {
         let babies = if hit { Self::roll_babies(plan, rng) } else { 0 };
         self.wait = Some(Wait { since: now, until: now + plan.wait_ms(), babies, times: 1, ml: 0.0, tries: vec![people], hit: hit.then_some(0), kinds: BTreeMap::new() });
         Some(Happened::Waiting)
+    }
+
+    /// Someone finished inside while another app decides what comes of it: only who and how much.
+    pub fn app_try(&mut self, plan: &Plan, mut people: Vec<String>, ml: f64, now: i64) {
+        people.truncate(MAX_PEOPLE);
+        let w = self.wait.get_or_insert_with(|| Wait { since: now, until: now + plan.wait_ms(), babies: 0, times: 0, ml: 0.0, tries: Vec::new(), hit: None, kinds: BTreeMap::new() });
+        w.times = w.times.saturating_add(1);
+        w.ml += ml;
+        if w.tries.len() < MAX_TRIES {
+            w.tries.push(people);
+        }
     }
 
     /// End the wait: the result now, or none at all (`protected`).
@@ -1167,9 +1194,7 @@ impl Slot {
         if moves.birth.is_some_and(|(at, _)| n.ms - at > BIRTH_MS + 2000) {
             moves.birth = None;
         }
-        if moves.movement != 0 && n.ms >= moves.until {
-            moves.movement = 0;
-        }
+        moves.rest(n.ms);
         if self.wait.as_ref().is_some_and(|w| w.until <= n.ms) {
             out.extend(self.reveal(plan, false, n.ms, rng));
         }

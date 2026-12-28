@@ -80,9 +80,12 @@ impl Engine {
 
     /// Send the walk the leash asks for, if it changed.
     pub(super) fn drive_leash(&mut self) -> Vec<Action> {
-        let free = self.integ.settings.leash.enabled && !self.status.integrations.apps.oscleash && self.sharing && !self.safe_mode;
-        let want = if free { pull(&self.integ.settings.leash, &self.leash) } else { Walk::default() };
-        let pulled = want != Walk::default();
+        let theirs = self.status.integrations.apps.oscleash;
+        let on = self.integ.settings.leash.enabled;
+        let asked = if on { pull(&self.integ.settings.leash, &self.leash) } else { Walk::default() };
+        let want = if !theirs && self.sharing && !self.safe_mode { asked } else { Walk::default() };
+        // OSCLeash walks them by its own rules; that they are pulled still shows.
+        let pulled = if theirs { asked } else { want } != Walk::default();
         let news = !std::mem::replace(&mut self.status.integrations.leashed, pulled) && pulled;
         let was = std::mem::replace(&mut self.leash.sent, want);
         let mut out = Vec::new();
@@ -94,7 +97,7 @@ impl Engine {
             out.push(Action::Osc(OscOut::Button { name: "Run", down: want.run }));
         }
         if news {
-            self.vr(&mut out, Topic::Leash, 30, "Your leash is pulled", "Nyamote walks you.");
+            self.vr(&mut out, Topic::Leash, 30, "Your leash is pulled", if theirs { "OSCLeash walks you." } else { "Nyamote walks you." });
         }
         out
     }
@@ -208,8 +211,10 @@ mod tests {
         grab(&mut e, 1.0, 0.0, 1.0);
         let app = |on| Event::Apps(OtherApps { oscleash: on, ..Default::default() });
         assert_eq!(inputs(&e.on_integration(app(true), Instant::now())), [("Vertical", 0.0), ("Horizontal", 0.0)]);
-        assert!(!e.status().integrations.leashed);
+        assert!(e.status().integrations.leashed, "the pull still shows");
         assert!(grab(&mut e, 1.0, 0.0, 1.0).is_empty(), "OSCLeash walks the wearer, not Nyamote");
+        assert!(inputs(&e.on_param("Leash_IsGrabbed", Value::Bool(false))).is_empty() && !e.status().integrations.leashed);
+        assert!(grab(&mut e, 1.0, 0.0, 1.0).is_empty() && e.status().integrations.leashed);
         // OSCLeash closes: the leash picks the pull up where it is.
         assert_eq!(inputs(&e.on_integration(app(false), Instant::now())), [("Vertical", 0.8), ("Horizontal", 0.0)]);
     }

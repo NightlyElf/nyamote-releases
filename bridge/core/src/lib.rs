@@ -6,6 +6,7 @@
 pub mod close;
 pub mod console;
 pub mod depth;
+pub mod dns;
 pub mod diary;
 pub mod family;
 pub mod engine;
@@ -29,8 +30,10 @@ pub mod speech;
 pub mod shape;
 pub mod species;
 pub mod spstats;
+pub mod sync;
 pub mod vrchat;
 pub mod vrclog;
+pub mod wrist;
 
 pub use engine::{Status, UiEvent};
 pub use nyamote_protocol::prefabs::CounterKind;

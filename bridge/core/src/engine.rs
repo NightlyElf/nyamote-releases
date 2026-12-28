@@ -19,6 +19,7 @@ use serde::Serialize;
 use crate::integrations::xsoverlay::Topic;
 
 mod apps;
+mod books;
 mod body;
 mod cocks;
 mod counters;
@@ -28,6 +29,7 @@ mod leash;
 mod tune;
 mod check;
 mod preg;
+mod pregapp;
 mod pregmore;
 mod record;
 mod sps;
@@ -54,6 +56,7 @@ mod vore;
 #[cfg(test)]
 mod fuzz;
 
+pub use books::Books;
 pub use record::{RecordPhase, RecordView};
 pub use counters::CounterLive;
 pub use height::HeightLive;
@@ -240,6 +243,10 @@ pub struct Status {
     pub blocked: Vec<BlockedParam>,
     /// The avatar worn last, while none is. Only for the window.
     pub last_avatar: Option<LastView>,
+    /// The copy of the stats on the website. The running bridge fills it in.
+    pub sync: crate::sync::View,
+    /// Whether the page for the wrist is up; `Some(false)` when another program uses its port. The running bridge fills it in.
+    pub wrist: Option<bool>,
 }
 
 /// A parameter of the worn avatar that the bridge does not share, and why.
@@ -985,6 +992,7 @@ impl Engine {
             ServerMsg::LinkAsk { id, kind, name, friend } => self.on_link_ask(&mut out, id, kind, &name, friend),
             ServerMsg::LinkDone { kind, yes, name, panel, pass } => self.on_link_done(&mut out, kind, yes, &name, panel, pass),
             ServerMsg::PatternCode { code, name, on } => self.on_pattern_code(code, &name, &on),
+            ServerMsg::Changed { what } => self.on_changed(&what),
             ServerMsg::PatternPlays { by } => self.on_pattern_plays(&mut out, by),
             ServerMsg::Partners { names } => self.meet.live.partners = names.iter().map(|n| crate::vore::clean_name(n)).filter(|n| !n.is_empty()).take(50).collect(),
         }
@@ -1112,10 +1120,10 @@ impl Engine {
         out
     }
 
-    pub fn answer_ask(&mut self, viewer: ViewerId, admit: bool) -> Vec<Action> {
+    pub fn answer_ask(&mut self, viewer: ViewerId, admit: bool, always: bool) -> Vec<Action> {
         self.status.asks.retain(|a| a.viewer != viewer);
         let mut out = Vec::new();
-        self.server(&mut out, BridgeMsg::AskReply { viewer, admit });
+        self.server(&mut out, BridgeMsg::AskReply { viewer, admit, always });
         out
     }
 
@@ -1126,9 +1134,9 @@ impl Engine {
         out
     }
 
-    pub fn kick(&mut self, viewer: ViewerId, block: bool) -> Vec<Action> {
+    pub fn kick(&mut self, viewer: ViewerId, block: bool, minutes: Option<u32>) -> Vec<Action> {
         let mut out = Vec::new();
-        self.server(&mut out, BridgeMsg::Kick { viewer, block });
+        self.server(&mut out, BridgeMsg::Kick { viewer, block, minutes });
         out
     }
 
@@ -1456,14 +1464,14 @@ mod tests {
         let out = e.on_server(ServerMsg::Ask { viewer: 7, name: "Mia".into(), panel: "Main".into() }, Instant::now());
         assert!(matches!(&out[..], [Action::Ui(UiEvent::Ask { viewer: 7, .. })]));
         assert_eq!(e.status().asks.len(), 1);
-        assert_eq!(e.answer_ask(7, true), [Action::Server(BridgeMsg::AskReply { viewer: 7, admit: true })]);
+        assert_eq!(e.answer_ask(7, true, false), [Action::Server(BridgeMsg::AskReply { viewer: 7, admit: true, always: false })]);
         assert!(e.status().asks.is_empty());
         e.on_server(ServerMsg::Ask { viewer: 8, name: "Mo".into(), panel: "Main".into() }, Instant::now());
         assert!(e.on_server(ServerMsg::AskDone { viewer: 8 }, Instant::now()).is_empty());
         assert!(e.status().asks.is_empty(), "answered on the dashboard");
         e.on_server(ServerMsg::Viewers { list: vec![ViewerInfo { id: 7, name: "Mia".into(), panel: "Main".into() }] }, Instant::now());
         assert_eq!(e.status().viewers.len(), 1);
-        assert_eq!(e.kick(7, true), [Action::Server(BridgeMsg::Kick { viewer: 7, block: true })]);
+        assert_eq!(e.kick(7, true, Some(60)), [Action::Server(BridgeMsg::Kick { viewer: 7, block: true, minutes: Some(60) })]);
         e.on_server(ServerMsg::Notice { level: NoticeLevel::Info, title: "Hi".into(), body: "".into() }, Instant::now());
         assert_eq!(e.status().notices.len(), 1);
         assert_eq!(e.on_server(ServerMsg::Ping { n: 3 }, Instant::now()), [Action::Server(BridgeMsg::Pong { n: 3 })]);

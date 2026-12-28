@@ -94,7 +94,7 @@ CF:E6:95:5D:30:F9:F9:2F:91:C6:ED:43:A9:C4:80:E3:DA:56:15:01:82:97:6A:E9:A0:F7:07
 ## 🔍 What the bridge does, and doesn't do
 
 - **Only local OSC.** It talks to VRChat through OSC and OSCQuery on your PC. It never calls the VRChat web API and never asks for your VRChat login.
-- **Your keys stay with you.** Keys for PiShock, OpenShock, Pulsoid, Chaster and Emlalock are never sent to the Nyamote server. The bridge uses them to call those services directly.
+- **Your keys stay with you.** Keys for PiShock, OpenShock, Pulsoid, HypeRate, Chaster and Emlalock are never sent to the Nyamote server. The bridge uses them to call those services directly.
 - **Off by default.** Integrations do nothing until you turn them on.
 - **Updates only when you say so.** The bridge tells you about a new version, and installs it only when you press "Update now", after checking its signature.
 
@@ -104,6 +104,9 @@ CF:E6:95:5D:30:F9:F9:2F:91:C6:ED:43:A9:C4:80:E3:DA:56:15:01:82:97:6A:E9:A0:F7:07
 <br>
 
 - **Pairing:** the bridge connects to the Nyamote server you paired it with, using a device token. On Windows the token is sealed with Windows data protection (DPAPI) for your Windows user. Linux has no DPAPI, so there the settings file is readable only by your user (mode 0600).
+- **Finding the server:** if your network can't tell the bridge where the Nyamote server is, the bridge asks Cloudflare's public address lookup (1.1.1.1) for it. Cloudflare then sees your internet address and our server's name, nothing else.
+- **Sync to the website:** off until you turn it on. The bridge then keeps an encrypted copy of your history files on the Nyamote server, names in them included, so that they follow you to another PC. It is not end-to-end encrypted. The files named below as staying on your PC are part of that copy, except `last-avatar.json`, the lists of who was in your instance, your settings and your keys. You can delete the copy on the website.
+- **Wrist page:** a small page for overlay apps such as XSOverlay, served on your PC only, at a secret address. It can start and stop sharing, use presets and let people in, and nothing else.
 - **Avatar:** for each avatar you wear while connected, its id, its name and the names and types of its parameters go to the server, so that you can put them on a panel. Your VRChat user id, which the bridge finds on your PC, does too.
 - **VRChat's log:** the bridge reads it to notice VRChat's Safe Mode, whether you are in a public instance, your own name, and who joins and leaves your instance. The log, the instance and the list of names are never sent anywhere.
 - **Who was there:** when someone finishes inside, or a pregnancy starts, the names of the people in your instance are saved in a file on your PC, so you can pick the other parent. Picking one, or "I don't know", erases them. "Save who was there" is on by default with that integration, and you can turn it off. A parent you confirmed is sent only if you show it on your panels.
@@ -114,8 +117,8 @@ CF:E6:95:5D:30:F9:F9:2F:91:C6:ED:43:A9:C4:80:E3:DA:56:15:01:82:97:6A:E9:A0:F7:07
 - **Share pregnancies:** on by itself once you turn on "Finishing inside", and it only works when both of you have it on. The server then tells each of you the other's Nyamote name and passes on how the pregnancy goes, also when you are apart or end the friendship. It stores who the two of you are and the latest state until the other bridge has the end of it, and deletes it at once when one of you turns it off, blocks the other or deletes the account.
 - **Media Detection:** sends the playing track's title, artist and a small copy of its album art to your panels. It reads Windows' own media controls, or MPRIS on Linux.
 - **Locks:** each lock's name, its time left (if you show it) and your limits go to your panels. Unlocking is a button in the bridge window, sent straight to Chaster. The combination is shown once and never kept or sent anywhere else.
-- **Body page:** the last numbers of each avatar are kept in a file on your PC, `bodies.json`, so you can see them without wearing it. The avatar you wore last is kept in `last-avatar.json` with the names of its parameters, so you can set things up with VRChat closed. Neither file is ever sent.
-- **Pregnancy, SPS stats and vore:** the history stays in files on your PC. Only what you show on your panels, or share with a partner as above, is sent. Names you typed for vore never are.
+- **Body page:** the last numbers of each avatar are kept in a file on your PC, `bodies.json`, so you can see them without wearing it. The avatar you wore last is kept in `last-avatar.json` with the names of its parameters, so you can set things up with VRChat closed. `last-avatar.json` is never sent, and `bodies.json` only with "Sync to the website".
+- **Pregnancy, SPS stats and vore:** the history stays in files on your PC. Only what you show on your panels, or share with a partner as above, is sent. Names you typed for vore never are, except in your own copy with "Sync to the website".
 - **Kinks:** only the parts you turn on are sent to your panels, such as how swollen you are or what can be locked on your avatar. The server keeps them in memory only, except for lines in your activity list when someone locks something on you, takes it off, rewards or punishes you. Your numbers and settings stay in files on your PC. Who holds your collar, and the rules and tasks they write, are stored on the server.
 - **Kinks on real devices:** toys, a haptic vest, shockers, e-stim and time on a real lock join in only if you turn that on, and never above the limits you set for each.
 - **Shocks by themselves:** kicks and births can set off your own shockers, only if you turn that on and pick the shockers.

@@ -105,6 +105,7 @@ function showTab(name) {
   if (name === 'preg') pregPage.render();
   if (name === 'vore') vorePage.open();
   if (name === 'body') bodyPage.open();
+  if (name === 'stream') streamPage.open();
   consoleTab(name === 'help');
 }
 for (const b of document.querySelectorAll('#tabs button')) b.addEventListener('click', () => showTab(b.dataset.tab));
@@ -1002,6 +1003,10 @@ function wristCard(x) {
 }
 
 const INTEGS = [
+  { id: 'streaming', name: 'Streaming', group: 'info',
+    on: (i) => !!i.streaming?.enabled,
+    state: streamPage.state,
+    cards: streamPage.cards },
   { id: 'music', name: 'Media Detection', group: 'info',
     on: (i) => i.music.enabled,
     state: (i, live) => !i.music.enabled ? ['off', 'Off'] : ['ok', live.track ? [live.track.title, live.track.artist].filter(Boolean).join(' - ') : 'Nothing playing'],
@@ -1384,12 +1389,22 @@ function integShape(live) {
     integSel === 'kink' && kinkCards.shape(live)]);
 }
 
+/** An integration's icon: its app's own logo, or our drawing. */
+function integIcon(id) {
+  if (INTEG_LOGOS.includes(id)) return el('img', { class: 'il', src: `logos/${id}.png`, alt: '' });
+  if (!INTEG_ICONS[id]) return null;
+  const box = document.createElement('span');
+  box.innerHTML = `<svg class="ii" viewBox="0 0 24 24" aria-hidden="true">${INTEG_ICONS[id]}</svg>`;
+  return box.firstChild;
+}
+
 /** The list of tiles and the picked integration's settings. Rebuilt when the settings, the pick,
  *  the shockers and toys found, or the pregnancy's buttons change; status updates only touch the tiles' text. */
 function renderInteg() {
   if (!integ || later(renderInteg)) return;
   keepFocus($('tab-integrations'), drawInteg);
   vorePage.draw();
+  streamPage.draw(true);
   bodyPage.draw(true);
 }
 
@@ -1399,7 +1414,7 @@ function drawInteg() {
   tileEls.clear();
   const tile = (x) => {
     const b = el('button', { class: 'tile', onclick: () => { integSel = x.id; renderInteg(); } },
-      el('span', { class: 'top' }, el('b', {}, x.name)),
+      el('span', { class: 'top' }, integIcon(x.id), el('b', {}, x.name)),
       el('span', { class: 'st' }, el('span', { class: 'dot' }), el('span', {}, '')));
     tileEls.set(x.id, b);
     return b;
@@ -1446,6 +1461,7 @@ function renderTiles() {
 
 function onStatusInteg() {
   vorePage.draw();
+  streamPage.draw();
   bodyPage.draw();
   const live = status?.integrations ?? {};
   const key = integShape(live);
@@ -3234,6 +3250,7 @@ $('pair-again').addEventListener('click', () => {
 });
 
 vorePage.wire();
+streamPage.wire();
 bodyPage.wire();
 refresh().then(loadReports);
 

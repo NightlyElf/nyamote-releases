@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Nyamote widget</title>
+<style>
+  :root { --accent: #a970ff; --card: rgba(23, 17, 31, .82); --text: #fff; --dim: #d9cde6; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { background: transparent; }
+  body { color: var(--text); font: 600 24px/1.3 system-ui, sans-serif; padding: 10px; overflow: hidden; }
+  .card { background: var(--card); border-radius: 18px; padding: 14px 20px; display: grid; gap: 8px; overflow-wrap: anywhere; }
+  .small, h2 { color: var(--dim); font-size: 18px; font-weight: 600; }
+  .big { font-size: 32px; }
+  .row { display: flex; justify-content: space-between; gap: 20px; align-items: baseline; }
+  .row > :first-child { min-width: 0; }
+  .row > :last-child { flex: none; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .price, .row > .price { color: var(--accent); filter: brightness(1.35); }
+  .bar { height: 12px; border-radius: 6px; background: rgba(255, 255, 255, .16); overflow: hidden; }
+  .bar i { display: block; height: 100%; border-radius: 6px; background: var(--accent); transition: width .5s linear; }
+  .alert { justify-items: center; text-align: center; border: 3px solid var(--accent); animation: in .4s ease-out; }
+  .out { opacity: 0; transition: opacity .5s; }
+  .heart { display: inline-flex; gap: 12px; align-items: center; }
+  .heart svg { width: 34px; fill: var(--accent); animation: beat 1s infinite; }
+  .edge .bar { height: 26px; border-radius: 13px; }
+  .edge .bar i { border-radius: 13px; }
+  .denied { border: 3px solid var(--accent); }
+  .wheel { position: relative; width: 400px; height: 400px; margin: 26px auto 14px; }
+  .disc { position: absolute; inset: 0; border-radius: 50%; border: 6px solid var(--card); animation: spin 5s cubic-bezier(.12, .6, .1, 1) forwards; }
+  .disc span { position: absolute; left: 50%; top: 50%; width: 182px; margin-top: -13px; padding: 0 14px 0 48px; transform-origin: 0 50%; font-size: 18px; line-height: 26px; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 3px #000; }
+  .pin { position: absolute; left: 50%; top: -20px; margin-left: -16px; border: 16px solid transparent; border-top: 30px solid #fff; border-bottom: 0; filter: drop-shadow(0 2px 3px #000); }
+  .won { text-align: center; animation: in .4s 5s ease-out backwards; }
+  @keyframes spin { from { transform: rotate(0); } to { transform: rotate(var(--to)); } }
+  @keyframes in { from { opacity: 0; transform: translateY(16px) scale(.96); } }
+  @keyframes beat { 15% { transform: scale(1.18); } 35% { transform: none; } }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } .disc { transform: rotate(var(--to)); } }
+</style>
+<div id="w"></div>
+<script>
+  // Everything that comes in is put on the page as text, never as code.
+  const q = new URLSearchParams(location.search), show = q.get('show') || 'alert', nsfw = q.get('nsfw') === '1';
+  const w = document.querySelector('#w');
+  if (/^[0-9a-f]{6}$/i.test(q.get('colour') || '')) document.documentElement.style.setProperty('--accent', '#' + q.get('colour'));
+  const el = (tag, cls, ...inside) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...inside.map((x) => x instanceof Node ? x : String(x))); return e; };
+  const bar = (part) => { const i = el('i'); i.style.width = Math.max(0, Math.min(100, part * 100)) + '%'; return el('div', 'bar', i); };
+  const row = (a, b) => el('div', 'row', a instanceof Node ? a : el('span', '', a), el('span', '', b));
+  const units = { tokens: ['token', 'tokens'], bits: ['bit', 'bits'], sub: ['sub', 'subs'], raid: ['raider', 'raiders'] };
+  const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
+  const secs = (until) => Math.max(0, Math.ceil((until - Date.now()) / 1000));
+  const card = (...rows) => el('div', 'card', ...rows);
+  const twice = (name, n) => n > 1 ? `${name} ×${n}` : name;
+  function what(a) {
+    if (a.kind === 'hand') return 'Goal reached';
+    if (a.kind === 'follow') return 'New follow';
+    if (a.kind === 'reward') return 'Channel points';
+    if (a.kind === 'command') return 'Chat command';
+    if (a.kind === 'tip') return `Tip: ${a.amount} ${a.currency}`.trim();
+    const u = units[a.kind];
+    return u ? `${a.amount} ${u[a.amount === 1 ? 0 : 1]}` : '';
+  }
+  const draw = {
+    menu: (s) => s.menu.length && el('div', 'card', ...s.menu.slice(0, 20).map(([price, name]) => { const r = row(name, price); r.lastChild.className = 'price'; return r; })),
+    goal: (s) => s.goal && el('div', 'card', row(s.goal.title || 'Goal', `${s.goal.now} / ${s.goal.target}`), bar(s.goal.now / s.goal.target)),
+    now: (s) => {
+      if (s.paused) return card(el('div', 'big', 'Back soon'));
+      if (!s.now) return;
+      const left = Math.max(0, s.now.ends - Date.now());
+      return el('div', 'card', row(twice(s.now.name, s.now.times), `${Math.ceil(left / 1000)} s`), bar(left / Math.max(1, s.now.ends - s.now.started)));
+    },
+    queue: (s) => s.queue.length && el('div', 'card', el('h2', '', 'Next'), ...s.queue.slice(0, 5).map(([n, times]) => el('div', '', twice(n, times))), ...(s.queue.length > 5 ? [el('div', 'small', `+${s.queue.length - 5}`)] : [])),
+    vote: (s) => {
+      if (!s.vote.length) return;
+      const all = s.vote.reduce((n, o) => n + o.votes, 0);
+      return el('div', 'card', row(el('h2', '', 'Vote in chat'), s.now ? `${Math.max(0, Math.ceil((s.now.ends - Date.now()) / 1000))} s` : ''),
+        ...s.vote.flatMap((o, n) => [row(`${n + 1}  ${o.name}`, o.votes), bar(all ? o.votes / all : 0)]));
+    },
+    wheel: (s) => {
+      if (!s.wheel) return;
+      const { names, win } = s.wheel, part = 360 / names.length, shades = names.length % 2 ? [62, 40, 51] : [62, 40];
+      const disc = el('div', 'disc', ...names.map((n, i) => { const e = el('span', '', n); e.style.transform = `rotate(${(i + .5) * part - 90}deg)`; return e; }));
+      // An odd number needs a third shade, only where the last slice meets the first.
+      const shade = (i) => names.length % 2 && i === names.length - 1 ? shades[2] : shades[i % 2];
+      disc.style.background = `conic-gradient(${names.map((_, i) => `color-mix(in srgb, var(--accent) ${shade(i)}%, #17111f) ${i * part}deg ${(i + 1) * part}deg`).join(',')})`;
+      disc.style.setProperty('--to', `${1800 - (win + .5) * part}deg`);
+      return el('div', '', el('div', 'wheel', disc, el('div', 'pin')), el('div', 'card won big', names[win]));
+    },
+    top: (s) => {
+      const of = q.get('of') || s.top[0]?.kind, list = s.top.filter((g) => g.kind === of);
+      return list.length && card(el('h2', '', 'Top supporters'), ...list.map((g, i) => row(`${i + 1}  ${g.who}`, sum(g))));
+    },
+    latest: (s) => s.latest && card(el('h2', '', 'Latest'), row(s.latest.who, sum(s.latest))),
+    edge: (s) => {
+      if (!s.edge || !(s.running || s.edge.level || s.edge.denied)) return;
+      const c = s.edge.denied ? card(row('Denied', `${secs(s.edge.denied)} s`), bar(s.edge.level / 100)) : card(row('Edge', `${s.edge.level}%`), bar(s.edge.level / 100));
+      c.className += s.edge.denied ? ' edge denied' : ' edge';
+      return c;
+    },
+    counts: (s) => s.counted && card(row('Thrusts', s.counted.thrusts.toLocaleString('en')), row('Finished', s.counted.came), row('Filled', s.counted.inside), row('Full', `${s.counted.full}%`), bar(s.counted.full / 100)),
+    belly: (s) => s.belly && card(row(s.belly.week == null ? 'Pregnant' : `Week ${s.belly.week}`, many(s.belly.babies, 'baby', 'babies')), bar(s.belly.progress / 100)),
+    prey: (s) => s.prey != null && card(row('Inside', s.prey)),
+    heart: (s) => {
+      if (!s.heart) return;
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      p.setAttribute('d', 'M12 21C5 15 2 12 2 8a5 5 0 0 1 10-2 5 5 0 0 1 10 2c0 4-3 7-10 13z');
+      svg.append(p);
+      svg.style.animationDuration = 60 / Math.max(30, Math.min(220, s.heart)) + 's';
+      return el('div', 'card heart', svg, el('span', 'big', s.heart));
+    },
+    music: (s) => s.music && el('div', 'card', el('div', '', s.music.title), el('div', 'small', s.music.artist)),
+  };
+  const sum = (g) => g.kind === 'tip' ? `${g.amount} ${g.currency}`.trim() : units[g.kind] ? `${g.amount} ${units[g.kind][g.amount === 1 ? 0 : 1]}` : g.amount;
+  let volume = .5;
+  // Alerts come one after the other. What was there before the page opened is old.
+  let last = null, busy = false;
+  const line = [];
+  function next() {
+    const a = line.shift();
+    if (!a) { busy = false; return; }
+    busy = true;
+    const c = el('div', 'card alert', el('div', 'big', a.who || what(a)), ...(a.who ? [el('div', 'price', what(a))] : []), ...(a.action ? [el('div', '', a.action)] : []));
+    w.replaceChildren(c);
+    if (/^[0-9a-f]{32}$/.test(a.sound || '')) { const n = new Audio('sound/' + a.sound); n.volume = volume; n.play().catch(() => {}); }
+    setTimeout(() => c.classList.add('out'), 5000);
+    setTimeout(() => { c.remove(); next(); }, 5600);
+  }
+  function alerts(list) {
+    const top = list.reduce((m, a) => Math.max(m, a.n), 0);
+    // A smaller number than before: the bridge was started again.
+    if (last === null || top < last) { last = top; return; }
+    line.push(...list.filter((a) => a.n > last));
+    line.splice(0, Math.max(0, line.length - 10));
+    last = top;
+    if (!busy) next();
+  }
+  let drawn = '';
+  function put(s) {
+    volume = Math.max(0, Math.min(1, (s.volume ?? 50) / 100));
+    if (show === 'alert') return alerts(s.alerts);
+    const e = draw[show] && draw[show](s);
+    const html = e ? e.outerHTML : '';
+    // Only what changed is drawn again, so the heart keeps its beat.
+    if (html !== drawn) { drawn = html; w.replaceChildren(...(e ? [e] : [])); }
+  }
+  async function look() {
+    try {
+      const r = await fetch('state' + (nsfw ? '?nsfw=1' : ''));
+      if (!r.ok) throw 0;
+      put(await r.json());
+    } catch { if (show !== 'alert') { drawn = ''; w.replaceChildren(); } }
+    setTimeout(look, 500);
+  }
+  look();
+</script>
+</html>

@@ -17,9 +17,12 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
 use crate::console::Console;
-use crate::engine::{Action, Engine, Link, OscOut, PickParam, Status, UiEvent, Vrc};
+use crate::engine::{Action, Engine, Link, OscOut, PickParam, Status, StreamSide, UiEvent, Vrc};
+use crate::overlay::Keys;
+use crate::stream::StreamSettings;
 use crate::integrations::openshock::ShockCmd;
 use crate::integrations::running::Running;
+use crate::integrations::stream::{Accounts, Hosts, Streams};
 use crate::integrations::{Event, IntegrationSettings};
 use crate::speech::size::Way;
 use crate::speech::{Lang, Pack, SpeechEvent};
@@ -76,6 +79,12 @@ pub struct Options {
     pub voice_file: Option<PathBuf>,
     /// What is known about the copy of the stats on the website.
     pub sync_file: Option<PathBuf>,
+    /// Where the stream's sign-ins are kept, sealed.
+    pub stream_file: Option<PathBuf>,
+    /// Where what the last streams came to is kept.
+    pub streams_file: Option<PathBuf>,
+    /// Where the sounds for alerts are.
+    pub sounds_dir: Option<PathBuf>,
     /// Where speech recognition keeps its language packs; `None` turns it off.
     pub speech_dir: Option<PathBuf>,
     /// The wearer's integrations (all off by default).
@@ -107,6 +116,9 @@ impl Default for Options {
             last_file: None,
             voice_file: None,
             sync_file: None,
+            stream_file: None,
+            streams_file: None,
+            sounds_dir: None,
             speech_dir: None,
             integrations: IntegrationSettings::default(),
         }
@@ -174,6 +186,15 @@ pub enum Command {
     Teach(crate::engine::TeachCmd),
     /// The wearer pressed Bigger or Smaller.
     Size(Way),
+    /// The wearer starts, stops or tries the stream's actions.
+    Stream(crate::engine::stream::StreamCmd),
+    /// Sign in to `twitch` or `joystick`, or forget the sign-in.
+    StreamConnect(String),
+    StreamDisconnect(String),
+    /// Streamer.bot's password.
+    BotPassword(Option<String>),
+    /// The addresses of the widgets and for other tools; `true` makes new ones.
+    StreamAddresses(bool, oneshot::Sender<StreamAddresses>),
     /// Read the locks of a service again, after the wearer opened one.
     ReadLocks(crate::integrations::locks::LockService),
     /// The wearer changed the Integrations page.
@@ -187,6 +208,12 @@ const OGB_PARAM: &str = "Nyamote/Belly";
 
 fn unix_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct StreamAddresses {
+    pub widgets: String,
+    pub inbox: String,
 }
 
 /// The ports in use, for the window's settings page.
@@ -235,6 +262,13 @@ impl Handle {
     pub async fn sps_view(&self) -> Option<crate::spstats::View> {
         let (tx, rx) = oneshot::channel();
         self.send(Command::SpsView(tx));
+        rx.await.ok()
+    }
+
+    /// The secret addresses of the widgets, to copy.
+    pub async fn stream_addresses(&self, fresh: bool) -> Option<StreamAddresses> {
+        let (tx, rx) = oneshot::channel();
+        self.send(Command::StreamAddresses(fresh, tx));
         rx.await.ok()
     }
 
@@ -329,6 +363,12 @@ pub async fn start(opts: Options) -> Result<Handle> {
     if let Some(f) = &opts.last_file {
         engine.set_last(crate::seen::LastAvatar::load(f));
     }
+    if let Some(d) = &opts.sounds_dir {
+        crate::overlay::tidy_sounds(d, &opts.integrations.streaming.sounds);
+    }
+    if let Some(f) = &opts.streams_file {
+        engine.set_past_streams(crate::stream::PastBook::load(f));
+    }
     if let Some(f) = &opts.voice_file {
         engine.set_voice_book(crate::speech::teach::Book::load(f));
     }
@@ -363,6 +403,9 @@ pub async fn start(opts: Options) -> Result<Handle> {
         status_tx,
         events_tx: events_tx.clone(),
         mdns,
+        streams: Streams::new(integ_tx.clone(), Hosts::default(), Accounts::load(opts.stream_file.clone())),
+        stream_events: integ_tx.clone(),
+        overlay: None,
         running: Running::new(integ_tx, opts.speech_dir.clone()),
         shock_button_port: None,
         vrc_log: None,
@@ -377,6 +420,8 @@ pub async fn start(opts: Options) -> Result<Handle> {
         bodies_file: opts.bodies_file.clone(),
         last_file: opts.last_file.clone(),
         voice_file: opts.voice_file.clone(),
+        streams_file: opts.streams_file.clone(),
+        sounds_dir: opts.sounds_dir.clone(),
         unpublished: false,
     };
     rt.set_integrations(opts.integrations);
@@ -437,6 +482,10 @@ struct Runtime {
     status_tx: watch::Sender<Status>,
     events_tx: broadcast::Sender<UiEvent>,
     mdns: Option<mdns_sd::ServiceDaemon>,
+    streams: Streams,
+    stream_events: mpsc::UnboundedSender<Event>,
+    /// The widgets' secrets, and the pages while they are up.
+    overlay: Option<(Arc<std::sync::Mutex<Keys>>, Option<JoinHandle<()>>)>,
     running: Running,
     /// The VRC Shock Button app's OSC port on this PC, from mDNS.
     shock_button_port: Option<u16>,
@@ -454,6 +503,8 @@ struct Runtime {
     bodies_file: Option<PathBuf>,
     last_file: Option<PathBuf>,
     voice_file: Option<PathBuf>,
+    streams_file: Option<PathBuf>,
+    sounds_dir: Option<PathBuf>,
     /// Values came in that the window doesn't have yet.
     unpublished: bool,
 }
@@ -585,6 +636,14 @@ impl Runtime {
         let mut status = self.engine.status();
         status.sync = self.sync.view.clone();
         status.wrist = self.wrist.as_ref().map(|(_, page)| page.is_some());
+        let ([twitch, joystick], book) = (self.streams.offered(), self.streams.accounts.get());
+        status.stream = StreamSide {
+            widgets: self.overlay.as_ref().map(|(_, page)| page.is_some()),
+            twitch,
+            joystick,
+            signed_in: [("twitch", book.twitch.is_some()), ("joystick", book.joystick.is_some())].into_iter().filter(|s| s.1).map(|s| s.0).collect(),
+            password: book.bot_password.is_some(),
+        };
         self.status_tx.send_if_modified(|s| {
             if *s == status {
                 false
@@ -685,6 +744,13 @@ impl Runtime {
                 Action::SizeVoice(want) => self.running.size(want),
                 Action::Caption(want) => self.running.caption(want),
                 Action::Teach(want) => self.running.teach(want),
+                Action::SaveStreams(book) => {
+                    if let Some(f) = &self.streams_file {
+                        if let Err(e) = book.save(f) {
+                            tracing::warn!("saving the past streams: {e:#}");
+                        }
+                    }
+                }
                 Action::SaveVoice(book) => {
                     if let Some(f) = &self.voice_file {
                         if let Err(e) = book.save(f) {
@@ -836,6 +902,31 @@ impl Runtime {
             }
             Command::Teach(cmd) => self.engine.teach_command(cmd),
             Command::Size(way) => self.engine.size_pressed(way),
+            Command::Stream(cmd) => self.engine.stream_command(cmd),
+            Command::StreamConnect(service) => {
+                if self.engine.stream_settings().enabled {
+                    self.streams.connect(&service);
+                }
+                Vec::new()
+            }
+            Command::StreamDisconnect(service) => {
+                self.streams.disconnect(&service);
+                Vec::new()
+            }
+            Command::BotPassword(pw) => {
+                self.streams.accounts.change(|b| b.bot_password = pw.filter(|p| !p.is_empty()));
+                self.streams.update(&self.engine.stream_settings());
+                Vec::new()
+            }
+            Command::StreamAddresses(fresh, tx) => {
+                if fresh {
+                    self.streams.accounts.change(|b| (b.widgets, b.inbox) = (None, None));
+                }
+                let (widgets, inbox) = self.stream_keys();
+                self.set_overlay(&self.engine.stream_settings());
+                let _ = tx.send(StreamAddresses { widgets: crate::overlay::widgets_address(&widgets), inbox: crate::overlay::inbox_address(&inbox) });
+                Vec::new()
+            }
             Command::ReadLocks(service) => {
                 self.running.lock(crate::integrations::locks::LockCmd { service, id: String::new(), seconds: 0 });
                 Vec::new()
@@ -868,10 +959,41 @@ impl Runtime {
         });
     }
 
+    /// The two secrets, made when there are none.
+    fn stream_keys(&self) -> (String, String) {
+        let b = self.streams.accounts.get();
+        if let (Some(w), Some(i)) = (b.widgets, b.inbox) {
+            return (w, i);
+        }
+        let (w, i) = (crate::wrist::new_key(), crate::wrist::new_key());
+        self.streams.accounts.change(|b| (b.widgets, b.inbox) = (Some(w.clone()), Some(i.clone())));
+        (w, i)
+    }
+
+    fn set_overlay(&mut self, s: &StreamSettings) {
+        if !s.enabled {
+            if let Some((_, Some(page))) = self.overlay.take() {
+                page.abort();
+            }
+            return;
+        }
+        let (widgets, inbox) = self.stream_keys();
+        let keys = Keys { widgets, inbox: if s.address { inbox } else { String::new() } };
+        if let Some((now, Some(_))) = &self.overlay {
+            *now.lock().unwrap() = keys;
+            return;
+        }
+        let keys = Arc::new(std::sync::Mutex::new(keys));
+        let page = crate::overlay::serve(crate::overlay::PORT, keys.clone(), self.stream_events.clone(), self.status_tx.subscribe(), self.sounds_dir.clone());
+        self.overlay = Some((keys, page.map_err(|e| tracing::warn!("widgets: {e}")).ok().map(|(_, task)| task)));
+    }
+
     fn set_integrations(&mut self, s: IntegrationSettings) {
         let wanted = self.engine.wants_people();
         self.set_wrist(s.xsoverlay.wrist_key.clone().filter(|_| s.xsoverlay.wrist));
         let actions = self.engine.set_integrations(s.clone());
+        self.set_overlay(&s.streaming);
+        self.streams.update(&s.streaming);
         self.apply(actions);
         self.engine.forget_company();
         // Names were not kept until now, so look who is there already.

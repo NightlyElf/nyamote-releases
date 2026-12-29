@@ -282,6 +282,8 @@ pub enum WordDoes {
     Free,
     Set,
     Buzz,
+    /// The stream has a break, or goes on.
+    Break,
 }
 
 impl WordCfg {

@@ -42,6 +42,8 @@ pub struct LiveIntegrations {
     pub meet: super::meet::MeetLive,
     pub patterns: super::pattern::PatternLive,
     pub together: super::together::TogetherLive,
+    /// What the stream does, for the Streaming page and the widgets.
+    pub show: super::stream::StreamLive,
     pub close: super::CloseLive,
     pub body: super::BodyLive,
     /// The numbers its texts tell.
@@ -109,6 +111,7 @@ impl Engine {
         self.integ.settings = settings;
         self.integ.settings.adult.pregnancy.plan.nums = self.tune().into();
         self.set_streaming();
+        self.stream_set(&mut out);
         self.fertile_sent = None;
         // Before a lower maximum changes its levels, or it would no longer know them as its own.
         self.kink_still(&mut out);
@@ -364,6 +367,8 @@ impl Engine {
                 }
             }
             Event::Speech(ev) => self.on_speech(ev, &mut out),
+            Event::Stream(ev) => self.on_stream_event(ev, &mut out),
+            Event::StreamLink { service, state } => self.on_stream_link(service, state),
             Event::Problem { title, body } => self.notice(&mut out, NoticeLevel::Warn, title, body),
         }
         out
@@ -567,7 +572,7 @@ impl Engine {
 
     /// A viewer moved a toy slider (0..1). Capped by the wearer's maximum for that source.
     pub(super) fn on_toy_level(&mut self, toy: String, function: u8, level: f32) -> Vec<Action> {
-        if !self.devices_allowed() || !level.is_finite() {
+        if !self.devices_allowed() || !level.is_finite() || (level > 0.0 && self.denied()) {
             return Vec::new();
         }
         let Some(known) = self.status.integrations.toys.iter().find(|t| t.id == toy) else { return Vec::new() };
@@ -595,8 +600,12 @@ impl Engine {
         out
     }
 
-    /// Devices obey viewers only while sharing, with the panel lock, Safety mode and every safety trigger off.
+    /// Devices obey viewers only while sharing, with the panel lock, Safety mode and every safety trigger off, and not in a break.
     pub(super) fn devices_allowed(&self) -> bool {
+        self.devices_free() && !self.on_break()
+    }
+
+    pub(super) fn devices_free(&self) -> bool {
         self.connected && self.sharing && !self.panel_lock && !self.safe_mode && self.safety == 0
     }
 
@@ -612,6 +621,7 @@ impl Engine {
         self.vest_quiet(&mut out);
         self.vore_quiet(&mut out);
         self.kink_quiet(&mut out);
+        self.stream_quiet(&mut out);
         out
     }
 }

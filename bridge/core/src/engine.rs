@@ -49,6 +49,8 @@ mod robot;
 mod caption;
 mod nearby;
 mod pattern;
+pub mod stream;
+pub use stream::StreamSide;
 pub mod meet;
 mod voice;
 mod teach;
@@ -135,6 +137,8 @@ pub enum Action {
     SaveClose(Box<crate::close::Book>),
     /// Write what each avatar looked like.
     SaveBodies(Box<crate::seen::Book>),
+    /// Write what the last streams came to.
+    SaveStreams(Box<crate::stream::PastBook>),
     /// Write which avatar was worn last.
     SaveLast(Box<crate::seen::LastAvatar>),
 }
@@ -247,6 +251,8 @@ pub struct Status {
     pub sync: crate::sync::View,
     /// Whether the page for the wrist is up; `Some(false)` when another program uses its port. The running bridge fills it in.
     pub wrist: Option<bool>,
+    /// The connections of the Streaming page. The running bridge fills it in; never the addresses, which a stream could show.
+    pub stream: StreamSide,
 }
 
 /// A parameter of the worn avatar that the bridge does not share, and why.
@@ -369,6 +375,7 @@ pub struct Engine {
     meet: meet::Meet,
     patterns: pattern::Patterns,
     together: together::Together,
+    show: stream::Show,
     close: close::Closely,
     carry: carry::Carrying,
     cum: cum::Cum,
@@ -418,6 +425,7 @@ impl Engine {
             meet: Default::default(),
             patterns: Default::default(),
             together: Default::default(),
+            show: Default::default(),
             close: Default::default(),
             carry: Default::default(),
             cum: cum::Cum::default(),
@@ -452,6 +460,7 @@ impl Engine {
         s.integrations.meet = self.meet.live.clone();
         s.integrations.patterns = self.patterns.live.clone();
         s.integrations.together = self.together.live.clone();
+        s.integrations.show = self.show.live.clone();
         s.integrations.close = self.close.live.clone();
         s.integrations.height = self.height_view();
         s.safety = (1..=self.safety_count())
@@ -775,6 +784,8 @@ impl Engine {
     pub fn on_avatar_unloaded(&mut self) -> Vec<Action> {
         self.preg_leaving();
         self.avatar = None;
+        let mut gone = Vec::new();
+        self.stream_quiet(&mut gone);
         self.list_avatar();
         self.size.forget();
         self.pending.clear();
@@ -782,6 +793,7 @@ impl Engine {
         self.refresh_counters();
         self.refresh_last();
         let mut out = self.drop_leash();
+        out.extend(gone);
         self.server(&mut out, BridgeMsg::AvatarUnload);
         self.push_apps(&mut out);
         out
@@ -809,11 +821,15 @@ impl Engine {
         // Keep the id at once so later parameter messages are not lost; the description follows.
         if self.avatar.as_ref().map(|a| &a.id) != Some(&id) {
             self.avatar = Some(Avatar { id: id.clone(), name: None, params: BTreeMap::new(), values: BTreeMap::new() });
+            // After the change: what it held belongs to the old avatar, and waits for it.
+            let mut gone = Vec::new();
+            self.stream_quiet(&mut gone);
             self.list_avatar();
             self.panel_lock = false;
             self.size.forget();
             self.refresh_counters();
             let mut out = self.drop_leash();
+            out.extend(gone);
             self.recording_avatar_changed(&mut out, &id);
             self.push_apps(&mut out);
             out.push(Action::FetchAvatar { id: Some(id) });
@@ -845,8 +861,12 @@ impl Engine {
                 out.extend(self.stop_toys());
             }
         }
+        if name == nyamote_protocol::rules::BREAK {
+            self.stream_pause(&mut out, Some(value.as_f32() != 0.0));
+        }
         out.extend(self.on_leash_param(name, value));
         self.kink_param(name, value);
+        self.stream_param(name, value);
         if self.robot_param(name, value) || self.react_param(name, value) {
             return out;
         }
@@ -963,6 +983,7 @@ impl Engine {
                 self.status.asks.retain(|a| a.viewer != viewer);
                 self.status.asks.push(AskInfo { viewer, name: name.clone(), panel: panel.clone() });
                 out.push(Action::Ui(UiEvent::Ask { viewer, name, panel }));
+                self.stream_asked(viewer, &mut out);
             }
             ServerMsg::Viewers { list } => {
                 self.status.asks.retain(|a| !list.iter().any(|v| v.id == a.viewer));
@@ -1018,7 +1039,7 @@ impl Engine {
             out.push(Action::Osc(OscOut::Param { name, value: Value::Bool(on) }));
             return;
         }
-        if !self.accepts_remote() || is_reserved(&name) || self.blocked(&name) || self.vore_holds(&name) || self.robot_holds(&name) || self.kink_holds(&name) {
+        if !self.accepts_remote() || is_reserved(&name) || self.blocked(&name) || self.vore_holds(&name) || self.robot_holds(&name) || self.kink_holds(&name) || self.stream_holds(&name) {
             tracing::debug!(%name, "set refused");
             return;
         }

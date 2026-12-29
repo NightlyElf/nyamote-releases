@@ -725,7 +725,7 @@ impl Engine {
     fn kink_feel(&mut self, out: &mut Vec<Action>, cfg: &KinkSettings, what: Felt, full: f64, near: bool) {
         // The same again plays to its end first, and a reward isn't cut short.
         let busy = self.kink.buzz.as_ref().is_some_and(|b| b.what.is_none_or(|w| w == what));
-        if near || !cfg.feel.on || busy || !self.devices_allowed() {
+        if near || !cfg.feel.on || busy || !self.devices_allowed() || self.denied() {
             return;
         }
         let tight = 0.4 + 0.6 * full.clamp(0.0, 1.0) as f32;
@@ -739,7 +739,7 @@ impl Engine {
     /// Every toy that is still buzzes for a moment, never above the wearer's maximum, and stops by itself.
     pub(super) fn kink_buzz(&mut self, out: &mut Vec<Action>, power: u8, secs: u8) {
         // The wearer's own words too: a toy only runs while everything that stops it can.
-        if !self.devices_allowed() {
+        if !self.devices_allowed() || self.denied() {
             return;
         }
         self.kink_run(out, power, None, |_| Some(1.0));
@@ -890,6 +890,7 @@ impl Engine {
                 }
             }
             WordDoes::Buzz => self.kink_buzz(out, word.power, word.secs),
+            WordDoes::Break => self.stream_pause(out, None),
         }
         self.kink_params(out);
     }

@@ -195,6 +195,45 @@ async fn bridge_end_to_end() {
     expect(&mut ws, |m| (m == BridgeMsg::Sharing { on: false, reason: Some(StopReason::AppClosing) }).then_some(())).await;
 }
 
+/// A stream action changes the avatar in the game, and it changes back.
+#[tokio::test]
+async fn a_stream_action_comes_and_goes() {
+    use nyamote_bridge::engine::stream::StreamCmd;
+    use nyamote_bridge::stream::{Does, StreamAction};
+    let (vrc, query, _tree) = fake_vrchat().await;
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut opts = Options {
+        server_url: Some(format!("http://{}", server.local_addr().unwrap())),
+        token: Some(TOKEN.into()),
+        vrchat_osc: vrc.local_addr().unwrap(),
+        advertise: false,
+        discover: false,
+        vrchat_query: Some(query),
+        osc_dir: None,
+        vrchat_log_dir: None,
+        ..Options::default()
+    };
+    opts.integrations.streaming.enabled = true;
+    opts.integrations.streaming.actions = vec![StreamAction { id: 1, does: Does::Control { param: "Hat".into(), value: 1.0, secs: 1 }, ..StreamAction::default() }];
+    let handle = start(opts).await.unwrap();
+    let mut status = handle.watch_status();
+    let mut ws = accept(&server).await.unwrap();
+    send(&mut ws, ServerMsg::Welcome { user: "wearer".into(), device: "Desk".into(), latest: None }).await;
+    send(&mut ws, ServerMsg::Config { blocklist: vec![], safety_names: vec![] }).await;
+    wait_status(&mut status, "ready", |s| s.link == Link::Connected && s.avatar_id.as_deref() == Some(AV1)).await;
+    handle.send(Command::SetSharing(true));
+    wait_status(&mut status, "sharing", |s| s.sharing).await;
+    handle.send(Command::Stream(StreamCmd::Run { id: 1 }));
+    for on in [true, false] {
+        let m = osc_from(&vrc).await;
+        assert_eq!((m.addr.as_str(), &m.args[..]), ("/avatar/parameters/Hat", &[OscType::Bool(on)][..]));
+    }
+    wait_status(&mut status, "done", |s| s.integrations.show.now.is_none()).await;
+    let at = handle.stream_addresses(false).await.unwrap();
+    let new = handle.stream_addresses(true).await.unwrap();
+    assert!(at.widgets != new.widgets && at.inbox != new.inbox && at.inbox != at.widgets);
+}
+
 #[tokio::test]
 async fn refused_token_stops_retrying() {
     let server = TcpListener::bind("127.0.0.1:0").await.unwrap();

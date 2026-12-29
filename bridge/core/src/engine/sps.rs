@@ -299,6 +299,7 @@ impl Engine {
             self.vore_save(&mut out);
         }
         let vore = self.close_tick(&mut out, now) || vore;
+        self.stream_tick(&mut out, now);
         self.vest_tick(&mut out, deepest);
         self.voice_watch(&mut out, &zones, &depths, now);
         self.teach_tick(&mut out, now);

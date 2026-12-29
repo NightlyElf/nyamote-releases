@@ -358,6 +358,7 @@ pub fn describe_out(msg: &BridgeMsg) -> Option<Entry> {
             None => entry(Stats, "Media: nothing", ""),
         },
         BridgeMsg::AskReply { viewer, admit, .. } => entry(Viewers, if *admit { "Let a viewer in" } else { "Turned a viewer away" }, format!("viewer {viewer}")),
+        BridgeMsg::AskCode { viewer, .. } => entry(Viewers, "Code for a supporter", format!("viewer {viewer}")),
         BridgeMsg::Kick { viewer, block, .. } => entry(Viewers, if *block { "Blocked a viewer" } else { "Kicked a viewer" }, format!("viewer {viewer}")),
         BridgeMsg::UseLook { look } => entry(Avatar, "Use a preset", format!("preset {look}")),
         BridgeMsg::EstimStatus { status } => match status {

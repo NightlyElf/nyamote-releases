@@ -4,6 +4,8 @@
 pub const PANEL_LOCK: &str = "Nyamote/PanelLock";
 /// Safety triggers are `Nyamote/Safety/1` … `Nyamote/Safety/N`.
 pub const SAFETY_PREFIX: &str = "Nyamote/Safety/";
+/// The wearer's own switch for a break in their stream. Viewers never see it.
+pub const BREAK: &str = "Nyamote/Break";
 /// Highest safety trigger number a wearer can use.
 pub const MAX_SAFETY_TRIGGERS: u8 = 32;
 /// VRChat's built-in that reports the eye height in metres. Read-only: the Height control reads it and
@@ -53,6 +55,7 @@ pub const DEFAULT_BLOCKLIST: &[&str] = &[
     "VF*_Sync*",
     // What avatars close together tell each other: it stays between them.
     "Nyamote/Near/*",
+    BREAK,
     // SPS (VRCFury) and legacy TPS contacts: sensors, and private. Nyamote's thrust counter reads them on
     // the bridge; they never go to the server.
     "OGB/*",

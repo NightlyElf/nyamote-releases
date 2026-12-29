@@ -91,6 +91,8 @@ pub enum BridgeMsg {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         always: bool,
     },
+    /// A code for someone who asks: a supporter of the wearer's stream can type it in their chat to let them in. Older servers ignore it.
+    AskCode { viewer: ViewerId, code: String },
     /// The wearer removed a viewer; `block` keeps them out.
     Kick {
         viewer: ViewerId,

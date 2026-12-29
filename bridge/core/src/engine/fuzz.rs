@@ -141,7 +141,8 @@ impl Fuzz {
                 *b |= f.r.gen_bool(0.7);
             }
         }
-        let s: IntegrationSettings = serde_json::from_value(j).unwrap();
+        let mut s: IntegrationSettings = serde_json::from_value(j).unwrap();
+        s.streaming = f.streaming();
         let mut d = f.avatar();
         d.id = Some("avtr_3e1f0c2a-7b31-4d6e-9a0b-1234567890ab".into());
         for name in ["_ShockButton_Pressed", "Pregnancy/Stage", "Pregnancy/Active", "OGB/Orf/Pussy/PenOthers", "OGB/Pen/Shaft/PenOthers"] {
@@ -172,7 +173,67 @@ impl Fuzz {
             out.extend(f.e.on_integration(ev, f.at));
         }
         out.extend(f.e.preg_command(PregCmd::Start { week: 32.0 }));
+        out.extend(f.e.stream_command(stream::StreamCmd::Start));
         f.check(&out);
+    }
+
+    /// Actions of every kind, right to the limits and over them.
+    fn streaming(&mut self) -> crate::stream::StreamSettings {
+        use crate::stream::{BodyDo, Does, Goal, GoalStep, Kind, Level, Platform, Shape, StreamAction, Supporters, ToyStep, When};
+        let actions = (0..16)
+            .map(|id| {
+                let does = match id % 13 {
+                    0 | 1 => Does::Control { param: self.name(), value: self.float(), secs: self.r.gen_range(0..30) },
+                    2 => Does::Toys { shape: *[Shape::Steady, Shape::Pulse, Shape::Wave, Shape::Climb].choose(&mut self.r).unwrap(), strength: self.r.gen(), secs: self.r.gen_range(0..30) },
+                    3 => Does::Vest { strength: self.r.gen(), secs: 3 },
+                    4 => Does::Estim { channel: self.r.gen_range(0..4), strength: self.r.gen(), secs: self.r.gen_range(0..30) },
+                    5 => Does::Shock { shocker: "sh1".into(), action: ShockAction::Shock, intensity: self.r.gen(), ms: self.r.gen() },
+                    6 => Does::Levels { steps: (0..3).map(|_| ToyStep { min: self.r.gen_range(0..5), shape: Shape::Wave, strength: self.r.gen(), secs: self.r.gen_range(0..30) }).collect() },
+                    7 | 8 => Does::Edge { strength: self.r.gen(), rise: self.r.gen(), deny_s: self.r.gen_range(0..20), secs: self.r.gen_range(0..60) },
+                    9 => Does::Deny { secs: self.r.gen_range(0..20) },
+                    10 => Does::Body { what: *[BodyDo::Kick, BodyDo::Kick, BodyDo::Belly, BodyDo::Milk].choose(&mut self.r).unwrap() },
+                    11 => Does::Wheel { actions: (1..16).collect() },
+                    _ => Does::Vote { looks: vec![1, 2, 3], secs: 0 },
+                };
+                let kind = *[Kind::Tip, Kind::Follow, Kind::Bits, Kind::Command, Kind::Hand].choose(&mut self.r).unwrap();
+                StreamAction { id, name: format!("a{id}"), when: When { kind, min: self.r.gen_range(0..3), text: "hi".into(), from: None }, does, cooldown_s: self.r.gen_range(0..5), combo: self.r.gen(), ..Default::default() }
+            })
+            .collect();
+        let level = *[Level::Avatar, Level::Devices, Level::Shockers, Level::Shockers].choose(&mut self.r).unwrap();
+        crate::stream::StreamSettings { enabled: true, level, names: self.r.gen(), nsfw: [Platform::Twitch].into(), actions, goal: Goal { on: true, kind: Kind::Tip, steps: (1..5).map(|n| GoalStep { target: n * 5, action: Some(n * 3), ..Default::default() }).collect() }, supporters: Supporters { on: true, minutes: 1 }, ..Default::default() }
+    }
+
+    fn stream(&mut self) -> Vec<Action> {
+        use crate::stream::{Kind, Platform, StreamEvent};
+        use stream::StreamCmd;
+        let kind = *[Kind::Tip, Kind::Follow, Kind::Bits, Kind::Command, Kind::Chat].choose(&mut self.r).unwrap();
+        let cmd = match self.r.gen_range(0..12) {
+            0 => StreamCmd::Start,
+            1 if self.r.gen() => StreamCmd::Stop,
+            2 => StreamCmd::Skip,
+            3 | 4 => StreamCmd::Run { id: self.r.gen_range(0..18) },
+            6 => StreamCmd::Break { on: self.r.gen() },
+            7 if self.r.gen() => StreamCmd::ResetGoal,
+            5 => StreamCmd::Test { kind, amount: self.r.gen(), text: "!hi".into() },
+            _ => {
+                let ev = StreamEvent {
+                    id: self.r.gen_range(0..400).to_string(),
+                    platform: *[Platform::Twitch, Platform::Twitch, Platform::Tips].choose(&mut self.r).unwrap(),
+                    relayed: self.r.gen(),
+                    kind,
+                    amount: self.r.gen_range(0..5),
+                    currency: String::new(),
+                    text: (*["!hi", "1", "3", "\u{202e}", "!join 0000", "!joiné"].choose(&mut self.r).unwrap()).into(),
+                    who: self.person(),
+                    sub: self.r.gen(),
+                    at: None,
+                };
+                self.log.push(format!("stream {ev:?}"));
+                return self.e.on_integration(Event::Stream(ev), self.at);
+            }
+        };
+        self.log.push(format!("stream {cmd:?}"));
+        self.e.stream_command(cmd)
     }
 
     fn close(&mut self) -> Close {
@@ -465,7 +526,8 @@ impl Fuzz {
         let was = self.log.len();
         let mut quiet = false;
         let out = match self.r.gen_range(0..100) {
-            0..=24 => {
+            0..=5 => self.stream(),
+            6..=24 => {
                 let (n, v) = (self.name(), self.value());
                 self.log.push(format!("param {n} {v:?}"));
                 self.e.on_param(&n, v)
@@ -664,6 +726,14 @@ impl Fuzz {
 
     fn check(&mut self, out: &[Action]) {
         let safe = self.e.safe_mode;
+        let show = &self.e.integrations().streaming;
+        if let Some(d) = self.e.show_does() {
+            assert!(show.enabled && d.level() <= show.level, "the stream does more than it may: {d:?}");
+            assert!(!self.e.on_break(), "it runs in a break: {d:?}");
+        }
+        if self.e.on_break() || self.e.denied() {
+            assert!(self.e.integ.toy_levels.is_empty() || out.is_empty(), "a toy runs while it must not");
+        }
         let sum = &self.e.sps.book.with_now().total;
         assert!(sum.taken.is_finite() && sum.taken >= 0.0 && sum.fullest <= sum.taken + 1.0, "taken {} of {}", sum.fullest, sum.taken);
         let s = self.e.integrations().clone();

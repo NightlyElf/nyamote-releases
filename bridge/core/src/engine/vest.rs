@@ -34,6 +34,10 @@ impl Engine {
 
     /// Nothing may be felt now, whatever it comes from: no shock, no toy, no vest.
     pub(super) fn body_quiet(&self) -> bool {
+        self.body_still() || self.on_break()
+    }
+
+    pub(super) fn body_still(&self) -> bool {
         self.safe_mode || self.panel_lock || self.safety != 0 || self.preg.more.vrc_safe || self.status.integrations.asleep
     }
 

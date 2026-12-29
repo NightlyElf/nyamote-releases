@@ -76,6 +76,8 @@ pub enum ViewerMsg {
     VoreStruggle,
     /// Use the Kinks widget. The wearer says what is open, and for whom.
     Kink { act: crate::kink::KinkAct },
+    /// On a panel where people take turns: get in line, or give the turn or the place in line away.
+    Turn { want: bool },
 }
 
 /// Server → viewer.
@@ -86,6 +88,8 @@ pub enum ViewOut {
     NeedAuth { password: bool, way: Way },
     /// "Ask": waiting for the wearer.
     Waiting,
+    /// While waiting: a supporter of the wearer's stream can type this code in its chat to let them in.
+    AskCode { code: String },
     Denied,
     Kicked {
         blocked: bool,
@@ -130,9 +134,21 @@ pub enum ViewOut {
     /// Only on panels with the Kinks widget; `None` when there is nothing to show. Older clients ignore it.
     Kinks { status: Option<crate::kink::KinkView> },
     NowPlaying { track: Option<Track> },
+    /// Taking turns, as this viewer sees it; `None` when everyone may use the panel. Older clients ignore it.
+    Turn { turn: Option<TurnView> },
     /// Sharing stopped or the bridge went offline.
     Online { online: bool },
     Error { code: ErrorCode, message: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnView {
+    /// 0: they have the controls. 1: they are next. `None`: not in line.
+    pub place: Option<u32>,
+    /// How many people wait.
+    pub waiting: u32,
+    /// Until the turn ends, or the longest they may have to wait; `None` while nobody waits.
+    pub seconds: Option<u32>,
 }
 
 /// The people inside as one viewer sees them.
@@ -190,6 +206,8 @@ pub enum ErrorCode {
     Maintenance,
     /// The account is suspended, or the address belongs to a suspended one.
     Suspended,
+    /// People take turns on this panel, and it is someone else's.
+    NotYourTurn,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

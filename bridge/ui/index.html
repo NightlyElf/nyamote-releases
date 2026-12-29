@@ -11,10 +11,12 @@
   <script src="pregbook.js" defer></script>
   <script src="vore.js" defer></script>
   <script src="kink.js" defer></script>
+  <script src="stream.js" defer></script>
   <script src="figures.js" defer></script>
   <script src="body.js" defer></script>
   <script src="clash.js" defer></script>
   <script src="icons.js" defer></script>
+  <script src="integ-icons.js" defer></script>
   <script src="find.js" defer></script>
   <script src="app.js" defer></script>
 </head>
@@ -44,6 +46,7 @@
       <button id="stats-tab" data-tab="stats" hidden>Stats</button>
       <button id="preg-tab" data-tab="preg" hidden>Pregnancy</button>
       <button id="vore-tab" data-tab="vore" hidden>Vore</button>
+      <button id="stream-tab" data-tab="stream" hidden>Streaming <span id="stream-dot" class="rec-dot" title="Running" hidden></span></button>
       <button data-tab="help">Help <span id="report-count" class="count" title="New replies" hidden></span></button>
       <button data-tab="settings">Settings <span id="update-dot" class="count" title="Update available" hidden>1</span></button>
     </nav>
@@ -332,6 +335,18 @@
           <span></span>
           <button id="vore-reset" class="small danger">Reset vore</button>
         </div>
+      </section>
+
+      <section id="tab-stream" class="view wide" hidden>
+        <header class="page-h">
+          <h1>Streaming</h1>
+          <p>Tips, follows and chat start things on your avatar.</p>
+        </header>
+        <div class="stats-top">
+          <div id="stream-views" class="stats-tabs" role="group" aria-label="Part of the page"></div>
+        </div>
+        <p id="stream-error" class="error" hidden></p>
+        <div id="stream-view" class="stack-page"></div>
       </section>
 
       <section id="tab-preg" class="view wide" hidden>

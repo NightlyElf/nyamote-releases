@@ -91,7 +91,7 @@ impl Engine {
     pub(super) fn set_streaming(&mut self) {
         self.status.integrations.streaming = match self.integ.settings.stream {
             StreamMode::Off => false,
-            StreamMode::Auto => self.status.integrations.apps.streaming,
+            StreamMode::Auto => self.status.integrations.apps.streaming || self.show.live.running,
             StreamMode::On => true,
         };
     }

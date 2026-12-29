@@ -111,9 +111,77 @@ fn set_integrations(state: State<'_, App>, mut integrations: IntegrationSettings
         steamvr::set_registered(integrations.steamvr.enabled, &exe, &state.data_dir, &vrpath)
             .map_err(|e| format!("SteamVR: {e:#}"))?;
     }
+    // Each action gets its number here, so the window knows it.
+    integrations.streaming.clean();
     apply_integrations(&state, &mut s, integrations)
 }
 
+/// The Streaming page: start, stop, try something.
+#[tauri::command]
+fn stream(state: State<'_, App>, cmd: nyamote_bridge::engine::stream::StreamCmd) {
+    state.bridge.send(Command::Stream(cmd));
+}
+
+/// Sign in to `twitch` or `joystick`, or forget the sign-in.
+#[tauri::command]
+fn stream_connect(state: State<'_, App>, service: String, on: bool) {
+    state.bridge.send(if on { Command::StreamConnect(service) } else { Command::StreamDisconnect(service) });
+}
+
+/// Open the page where the wearer allows it. The address is the bridge's, never the window's.
+#[tauri::command]
+fn stream_sign_in(state: State<'_, App>, service: String) -> CmdResult<()> {
+    use nyamote_bridge::engine::stream::LinkState;
+    let status = state.bridge.status();
+    let link = status.integrations.show.links.iter().find(|l| l.service == service).map(|l| &l.state);
+    let Some(LinkState::Code { url, .. } | LinkState::Browser { url }) = link else { return Err("Press Connect first.".into()) };
+    if !url.starts_with("https://www.twitch.tv/") && !url.starts_with("https://joystick.tv/") {
+        return Err("This is not their page.".into());
+    }
+    open_link(url)
+}
+
+/// Streamer.bot's password. It never goes back to the window.
+#[tauri::command]
+fn set_bot_password(state: State<'_, App>, password: String) -> CmdResult<()> {
+    if password.len() > 200 || password.chars().any(char::is_control) {
+        return Err("That does not look like a password.".into());
+    }
+    state.bridge.send(Command::BotPassword(Some(password)));
+    Ok(())
+}
+
+/// The secret addresses of the widgets and for other tools, to copy. `fresh` makes new ones, and the old ones stop working.
+#[tauri::command]
+async fn stream_addresses(state: State<'_, App>, fresh: bool) -> CmdResult<nyamote_bridge::runtime::StreamAddresses> {
+    state.bridge.stream_addresses(fresh).await.ok_or_else(|| "The bridge is closing.".into())
+}
+
+/// Keep a sound for the alerts. `data` is the file in base64; only MP3, OGG and WAV are taken.
+#[tauri::command]
+fn add_sound(state: State<'_, App>, name: String, data: String) -> CmdResult<IntegrationSettings> {
+    let mut s = state.settings.lock().unwrap();
+    let mut i = s.integrations.clone();
+    if i.streaming.sounds.len() >= nyamote_bridge::stream::MAX_SOUNDS {
+        return Err("Remove a sound first.".into());
+    }
+    let id = nyamote_bridge::overlay::keep_sound(&state.data_dir.join("sounds"), &data)?;
+    if !i.streaming.sounds.iter().any(|x| x.id == id) {
+        i.streaming.sounds.push(nyamote_bridge::stream::Sound { id, name });
+        i.streaming.clean();
+    }
+    apply_integrations(&state, &mut s, i)
+}
+
+/// Look at a widget in the browser.
+#[tauri::command]
+async fn open_widget(state: State<'_, App>, query: String) -> CmdResult<()> {
+    if !query.chars().all(|c| c.is_ascii_alphanumeric() || c == '=' || c == '&') {
+        return Err("No such widget.".into());
+    }
+    let at = state.bridge.stream_addresses(false).await.ok_or("The bridge is closing.")?;
+    open_link(&format!("{}?{query}", at.widgets))
+}
 
 /// Store (or with an empty string, forget) the OpenShock API token. It never goes back to the window.
 #[tauri::command]
@@ -794,6 +862,9 @@ pub fn run(context: tauri::Context, extra: Extra) {
                 bodies_file: Some(data_dir.join("bodies.json")),
                 last_file: Some(data_dir.join("last-avatar.json")),
                 voice_file: Some(data_dir.join("voice.json")),
+                stream_file: Some(data_dir.join("stream.json")),
+                streams_file: Some(data_dir.join("past-streams.json")),
+                sounds_dir: Some(data_dir.join("sounds")),
                 sync_file: Some(data_dir.join("sync.json")),
                 speech_dir: Some(data_dir.join("speech")),
                 ..Options::default()
@@ -957,6 +1028,13 @@ pub fn run(context: tauri::Context, extra: Extra) {
             console,
             clear_console,
             set_integrations,
+            stream,
+            stream_connect,
+            stream_sign_in,
+            set_bot_password,
+            stream_addresses,
+            add_sound,
+            open_widget,
             set_openshock_token,
             set_pishock_key,
             set_lock_key,

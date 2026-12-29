@@ -25,6 +25,7 @@ pub mod procs;
 pub mod hyperate;
 pub mod pulsoid;
 pub mod running;
+pub mod stream;
 pub mod steamvr;
 pub mod toys;
 pub mod vest;
@@ -51,6 +52,8 @@ pub struct IntegrationSettings {
     pub nearby: crate::nearby::NearbySettings,
     pub adult: AdultSettings,
     pub stream: StreamMode,
+    /// The Streaming page: what tips, follows and chat commands may start.
+    pub streaming: crate::stream::StreamSettings,
 }
 
 /// Hide people's names in the bridge window, for the ones who watch it on a stream.
@@ -849,6 +852,10 @@ pub enum Event {
     LockRefused { service: locks::LockService, seconds: i32 },
     /// Everything that listens.
     Speech(crate::speech::SpeechEvent),
+    /// A tip, a follow, a chat command and the like.
+    Stream(crate::stream::StreamEvent),
+    /// How the connection to a platform is; `None`: not wanted any more.
+    StreamLink { service: &'static str, state: Option<crate::engine::stream::LinkState> },
     /// Something the wearer should know (a device refused, a token is wrong).
     Problem { title: String, body: String },
 }

@@ -117,7 +117,7 @@ const kinkCards = (() => {
         h.when !== 'cycle' && btn(l.heat ? 'End it' : 'Start now', () => send({ do: 'heat', on: !l.heat }))));
   }
 
-  const DOES = [['stop', 'Safeword: stop everything'], ['free', 'Take off what is locked on'], ['set', 'Change my avatar'], ['buzz', 'Buzz my toys']];
+  const DOES = [['stop', 'Safeword: stop everything'], ['free', 'Take off what is locked on'], ['set', 'Change my avatar'], ['buzz', 'Buzz my toys'], ['break', 'Break in my stream']];
   function wordsCard(i, k, l) {
     const w = k.words;
     const at = (n) => (x) => x.adult.kink.words.list[n];

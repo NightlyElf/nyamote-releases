@@ -48,13 +48,16 @@ impl Page {
     /// Only someone who has the address, and only under the address itself: a website that points its own name at this PC
     /// gets nothing.
     fn open(&self, key: &str, headers: &HeaderMap) -> Result<(), StatusCode> {
-        let is = |h: header::HeaderName| headers.get(h).map(|v| v.to_str().unwrap_or("?"));
-        let host = format!("127.0.0.1:{}", self.port);
-        let mine = self.key.lock().unwrap();
-        let same = key.len() == mine.len() && key.bytes().zip(mine.bytes()).fold(0, |d, (a, b)| d | (a ^ b)) == 0;
-        let from = is(header::ORIGIN).is_none_or(|o| o == format!("http://{host}"));
-        if same && !key.is_empty() && from && is(header::HOST) == Some(&host) { Ok(()) } else { Err(StatusCode::NOT_FOUND) }
+        if let_in(&self.key.lock().unwrap(), key, self.port, headers) { Ok(()) } else { Err(StatusCode::NOT_FOUND) }
     }
+}
+
+pub(crate) fn let_in(mine: &str, key: &str, port: u16, headers: &HeaderMap) -> bool {
+    let is = |h: header::HeaderName| headers.get(h).map(|v| v.to_str().unwrap_or("?"));
+    let host = format!("127.0.0.1:{port}");
+    let same = key.len() == mine.len() && key.bytes().zip(mine.bytes()).fold(0, |d, (a, b)| d | (a ^ b)) == 0;
+    let from = is(header::ORIGIN).is_none_or(|o| o == format!("http://{host}"));
+    same && !key.is_empty() && from && is(header::HOST) == Some(&host)
 }
 
 #[derive(Debug, Deserialize)]
@@ -79,10 +82,10 @@ fn view(s: &Status) -> Json_ {
     })
 }
 
-fn safe(mut r: Response) -> Response {
+pub(crate) fn safe(mut r: Response) -> Response {
     let h = r.headers_mut();
     let set = [
-        (header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),
+        (header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; media-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),
         (header::REFERRER_POLICY, "no-referrer"),
         (header::CACHE_CONTROL, "no-store"),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),

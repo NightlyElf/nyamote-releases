@@ -1,6 +1,6 @@
 Open-source software in Nyamote
 
-The Nyamote bridge is built with these libraries and fonts. The Linux AppImage also carries system
+The Nyamote bridge is built with these libraries, fonts and logos. The Linux AppImage also carries system
 libraries from Ubuntu (GTK, WebKitGTK and others), mostly under the LGPL; their source is in Ubuntu’s archive.
 Thank you to everyone who made these. The full licence texts follow the list.
 Where a library offers a choice of licences, Nyamote uses it under any of them that fits.
@@ -155,6 +155,9 @@ cfg-if 1.0.5
 chacha20 0.10.2
     MIT OR Apache-2.0 · RustCrypto Developers
     https://github.com/RustCrypto/stream-ciphers
+Chaster (logo)
+    logo of its owner, shown to name the product
+    https://chaster.app
 chrono 0.4.46
     MIT OR Apache-2.0
     https://github.com/chronotope/chrono
@@ -239,6 +242,9 @@ derive_more 2.1.1
 derive_more-impl 2.1.1
     MIT · Jelte Fennema
     https://github.com/JelteF/derive_more
+DG-LAB (logo)
+    logo of its owner, shown to name the product
+    https://www.dungeon-lab.com
 digest 0.10.7
     MIT OR Apache-2.0 · RustCrypto Developers
     https://github.com/RustCrypto/traits
@@ -284,6 +290,9 @@ dyn-clone 1.0.20
 either 1.19.0
     MIT OR Apache-2.0
     https://github.com/rayon-rs/either
+Emlalock (logo)
+    logo of its owner, shown to name the product
+    https://www.emlalock.com
 endi 1.1.1
     MIT · Zeeshan Ali Khan
     https://github.com/zeenix/endi
@@ -320,6 +329,9 @@ fdeflate 0.3.7
 field-offset 0.3.6
     MIT OR Apache-2.0 · Diggory Blake
     https://github.com/Diggsey/rust-field-offset
+filetime 0.2.30
+    MIT/Apache-2.0 · Alex Crichton
+    https://github.com/alexcrichton/filetime
 flate2 1.1.11
     MIT OR Apache-2.0 · Alex Crichton, Josh Triplett
     https://github.com/rust-lang/flate2-rs
@@ -530,6 +542,9 @@ indexmap 2.15.0
 infer 0.22.0
     MIT · Bojan
     https://github.com/bojand/infer
+Intiface (logo)
+    logo of its owner, shown to name the product
+    https://intiface.com
 ipnet 2.12.3
     MIT OR Apache-2.0 · Kris Price
     https://github.com/krisprice/ipnet
@@ -545,6 +560,9 @@ javascriptcore-rs 2.1.0
 javascriptcore-rs-sys 2.1.0
     MIT · The Gtk-rs Project Developers
     https://github.com/tauri-apps/javascriptcore-rs
+Joystick.tv (logo)
+    logo of its owner, shown to name the product
+    https://joystick.tv
 json-patch 5.0.0
     MIT/Apache-2.0 · Ivan Dubrov
     https://github.com/idubrov/json-patch
@@ -554,6 +572,9 @@ jsonptr 0.8.2
 keyboard-types 0.8.3
     MIT OR Apache-2.0 · Pyfisch
     https://github.com/rust-windowing/keyboard-types
+Kick (logo)
+    logo of its owner, shown to name the product
+    https://kick.com
 lazy_static 1.5.1
     MIT OR Apache-2.0 · Marvin Löbel
     https://github.com/rust-lang-nursery/lazy-static.rs
@@ -584,6 +605,9 @@ lock_api 0.4.14
 log 0.4.35
     MIT OR Apache-2.0 · The Rust Project Developers
     https://github.com/rust-lang/log
+Lovense Remote (logo)
+    logo of its owner, shown to name the product
+    https://www.lovense.com
 lru-slab 0.1.3
     MIT OR Apache-2.0 OR Zlib · Benjamin Saunders
     https://github.com/Ralith/lru-slab
@@ -611,6 +635,9 @@ mime 0.3.18
 minimal-lexical 0.2.1
     MIT/Apache-2.0 · Alex Huszagh
     https://github.com/Alexhuszagh/minimal-lexical
+minisign-verify 0.3.2
+    MIT · Frank Denis
+    https://github.com/jedisct1/rust-minisign-verify
 miniz_oxide 0.8.9
     MIT OR Zlib OR Apache-2.0 · Frommi, oyvindln, Rich Geldreich richgel99@gmail.com
     https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide
@@ -650,12 +677,24 @@ num-traits 0.2.19
 once_cell 1.21.4
     MIT OR Apache-2.0 · Aleksey Kladov
     https://github.com/matklad/once_cell
+OpenShock (logo)
+    logo of its owner, shown to name the product
+    https://openshock.org
+openssl-probe 0.2.2
+    MIT OR Apache-2.0 · Alex Crichton
+    https://github.com/rustls/openssl-probe
 option-ext 0.2.0
     MPL-2.0 · Simon Ochsenreither
     https://github.com/soc/option-ext.git
 ordered-stream 0.2.0
     MIT OR Apache-2.0 · Daniel De Graaf, Zeeshan Ali Khan
     https://github.com/danieldg/ordered-stream
+OSCLeash (logo)
+    MIT; its rope is from game-icons.net, CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/) · ZenithVal
+    https://github.com/ZenithVal/OSCLeash
+OyasumiVR (logo)
+    MIT · Raphiiko
+    https://github.com/Raphiiko/OyasumiVR
 pango 0.22.9
     MIT · The gtk-rs Project Developers
     https://github.com/gtk-rs/gtk-rs-core
@@ -692,6 +731,9 @@ pin-project-lite 0.2.19
 piper 0.2.5
     MIT OR Apache-2.0 · Stjepan Glavina, John Nunley
     https://github.com/smol-rs/piper
+PiShock (logo)
+    logo of its owner, shown to name the product
+    https://pishock.com
 plist 1.10.5
     MIT · Ed Barnard
     https://github.com/ebarnard/rust-plist/
@@ -782,6 +824,9 @@ regex-syntax 0.8.12
 reqwest 0.12.28
     MIT OR Apache-2.0 · Sean McArthur
     https://github.com/seanmonstar/reqwest
+reqwest 0.13.5
+    MIT OR Apache-2.0 · Sean McArthur
+    https://github.com/seanmonstar/reqwest
 ring 0.17.14
     Apache-2.0 AND ISC
     https://github.com/briansmith/ring
@@ -797,9 +842,15 @@ rustix 1.1.6
 rustls 0.23.49
     Apache-2.0 OR ISC OR MIT
     https://github.com/rustls/rustls
+rustls-native-certs 0.8.5
+    Apache-2.0 OR ISC OR MIT
+    https://github.com/rustls/rustls-native-certs
 rustls-pki-types 1.16.0
     MIT OR Apache-2.0
     https://github.com/rustls/pki-types
+rustls-platform-verifier 0.7.1
+    MIT OR Apache-2.0
+    https://github.com/rustls/rustls-platform-verifier
 rustls-webpki 0.103.17
     ISC
     https://github.com/rustls/webpki
@@ -914,12 +965,24 @@ soup3-sys 0.9.0
 spin 0.9.9
     MIT · Mathijs van de Nes, John Ericson, Joshua Barretto
     https://github.com/mvdnes/spin-rs.git
+SPS (logo)
+    logo of its owner, shown to name the product
+    https://vrcfury.com
 stable_deref_trait 1.2.1
     MIT OR Apache-2.0 · Robert Grosse
     https://github.com/storyyeller/stable_deref_trait
 static_assertions 1.1.0
     MIT OR Apache-2.0 · Nikolai Vazquez
     https://github.com/nvzqz/static-assertions-rs
+StreamElements (logo)
+    logo of its owner, shown to name the product
+    https://streamelements.com
+Streamer.bot (logo)
+    logo of its owner, shown to name the product
+    https://streamer.bot
+Streamlabs (logo)
+    logo of its owner, shown to name the product
+    https://streamlabs.com
 string_cache 0.11.0
     MIT OR Apache-2.0 · The Servo Project Developers
     https://github.com/servo/string-cache
@@ -947,6 +1010,9 @@ synstructure 0.14.0
 tao 0.38.0
     Apache-2.0 · Tauri Programme within The Commons Conservancy, The winit contributors
     https://github.com/tauri-apps/tao
+tar 0.4.47
+    MIT OR Apache-2.0
+    https://github.com/composefs/tar-rs
 tauri 2.13.1
     Apache-2.0 OR MIT · Tauri Programme within The Commons Conservancy
     https://github.com/tauri-apps/tauri
@@ -962,6 +1028,9 @@ tauri-plugin-autostart 2.7.0
 tauri-plugin-single-instance 2.5.5
     Apache-2.0 OR MIT · Tauri Programme within The Commons Conservancy
     https://github.com/tauri-apps/plugins-workspace
+tauri-plugin-updater 2.14.1
+    Apache-2.0 OR MIT · Tauri Programme within The Commons Conservancy
+    https://github.com/tauri-apps/plugins-workspace
 tauri-runtime 2.13.1
     Apache-2.0 OR MIT · Tauri Programme within The Commons Conservancy
     https://github.com/tauri-apps/tauri
@@ -971,6 +1040,9 @@ tauri-runtime-wry 2.14.0
 tauri-utils 2.11.1
     Apache-2.0 OR MIT · Tauri Programme within The Commons Conservancy
     https://github.com/tauri-apps/tauri
+tempfile 3.27.0
+    MIT OR Apache-2.0 · Steven Allen, The Rust Project Developers, Ashley Mannix, Jason White
+    https://github.com/Stebalien/tempfile
 tendril 0.5.1
     MIT OR Apache-2.0 · Keegan McAllister, Simon Sapin, Chris Morgan
     https://github.com/servo/html5ever
@@ -1073,6 +1145,9 @@ tungstenite 0.26.2
 tungstenite 0.29.0
     MIT OR Apache-2.0 · Alexey Galakhov, Daniel Abramov
     https://github.com/snapview/tungstenite-rs
+Twitch (logo)
+    logo of its owner, shown to name the product
+    https://www.twitch.tv
 typed-path 0.13.0
     MIT OR Apache-2.0 · Chip Senkbeil
     https://github.com/chipsenkbeil/typed-path
@@ -1109,6 +1184,9 @@ utf8_iter 1.1.0
 uuid 1.29.3
     Apache-2.0 OR MIT
     https://github.com/uuid-rs/uuid
+VRC Shock Button (logo)
+    logo of its owner, shown to name the product
+    https://jinxxy.com/LiaWare/shock-button
 walkdir 2.5.1
     Unlicense/MIT · Andrew Gallant
     https://github.com/BurntSushi/walkdir
@@ -1244,15 +1322,24 @@ x11 2.21.0
 x11-dl 2.21.0
     MIT · daggerbot, Erle Pereira, AltF02
     https://github.com/AltF02/x11-rs.git
+xattr 1.7.0
+    MIT OR Apache-2.0 · Steven Allen
+    https://github.com/Stebalien/xattr
 xml 1.4.0
     MIT · Vladimir Matveev, Kornel (https://github.com/kornelski)
     https://github.com/kornelski/xml-rs
+XSOverlay (logo)
+    logo of its owner, shown to name the product
+    https://store.steampowered.com/app/1173510/XSOverlay/
 yoke 0.8.4
     Unicode-3.0 · Manish Goregaokar
     https://github.com/unicode-org/icu4x
 yoke-derive 0.8.4
     Unicode-3.0 · Manish Goregaokar
     https://github.com/unicode-org/icu4x
+YouTube (logo)
+    logo of its owner, shown to name the product
+    https://www.youtube.com
 zbus 5.19.0
     MIT · Zeeshan Ali Khan
     https://github.com/z-galaxy/zbus/
@@ -2247,7 +2334,7 @@ SOFTWARE.
 
 ==============================================================================
 
-Licence text for: async-channel 2.5.0, async-executor 1.14.1, async-io 2.6.0, async-lock 3.5.0, async-process 2.6.0, async-recursion 1.2.0, async-signal 0.2.15, async-task 4.8.0, atomic-waker 1.1.2, base64 0.22.1, base64 0.23.1, bitflags 2.13.2, blocking 1.7.0, bumpalo 3.20.4, camino 1.2.6, cfg-if 1.0.5, concurrent-queue 2.5.0, crossbeam-channel 0.5.17, crossbeam-utils 0.8.23, displaydoc 0.2.7, either 1.19.0, equivalent 1.0.3, errno 0.3.15, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, flate2 1.1.11, fnv 1.0.7, form_urlencoded 1.2.3, futures-lite 2.7.0, gif 0.14.2, glob 0.3.4, hashbrown 0.12.3, hashbrown 0.14.5, hashbrown 0.17.2, heck 0.5.0, html5ever 0.40.1, httparse 1.10.1, hyper-rustls 0.27.10, idna 1.1.0, idna_adapter 1.2.2, indexmap 1.9.3, indexmap 2.15.0, itertools 0.14.0, keyboard-types 0.8.3, lazy_static 1.5.1, libappindicator 0.10.0, linux-raw-sys 0.12.1, lock_api 0.4.14, log 0.4.35, markup5ever 0.40.0, mime 0.3.18, muda 0.22.2, num-integer 0.1.47, num-traits 0.2.19, once_cell 1.21.4, ordered-stream 0.2.0, parking 2.2.1, parking_lot 0.12.5, parking_lot_core 0.9.12, percent-encoding 2.3.2, piper 0.2.5, png 0.18.1, polling 3.12.0, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12, rustix 1.1.6, rustls 0.23.49, scopeguard 1.2.0, serde_with 3.25.0, serde_with_macros 3.25.0, servo_arc 0.5.0, signal-hook-registry 1.4.9, smallvec 1.16.6, socket2 0.6.7, stable_deref_trait 1.2.1, string_cache 0.11.0, syn 1.0.109, tendril 0.5.1, thread_local 1.1.10, tray-icon 0.27.0, tungstenite 0.26.2, tungstenite 0.29.0, unicode-segmentation 1.14.0, url 2.5.9, uuid 1.29.3, web_atoms 0.3.0, weezl 0.1.12, window-vibrancy 0.8.1, wry 0.58.2
+Licence text for: async-channel 2.5.0, async-executor 1.14.1, async-io 2.6.0, async-lock 3.5.0, async-process 2.6.0, async-recursion 1.2.0, async-signal 0.2.15, async-task 4.8.0, atomic-waker 1.1.2, base64 0.22.1, base64 0.23.1, bitflags 2.13.2, blocking 1.7.0, bumpalo 3.20.4, camino 1.2.6, cfg-if 1.0.5, concurrent-queue 2.5.0, crossbeam-channel 0.5.17, crossbeam-utils 0.8.23, displaydoc 0.2.7, either 1.19.0, equivalent 1.0.3, errno 0.3.15, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, filetime 0.2.30, flate2 1.1.11, fnv 1.0.7, form_urlencoded 1.2.3, futures-lite 2.7.0, gif 0.14.2, glob 0.3.4, hashbrown 0.12.3, hashbrown 0.14.5, hashbrown 0.17.2, heck 0.5.0, html5ever 0.40.1, httparse 1.10.1, hyper-rustls 0.27.10, idna 1.1.0, idna_adapter 1.2.2, indexmap 1.9.3, indexmap 2.15.0, itertools 0.14.0, keyboard-types 0.8.3, lazy_static 1.5.1, libappindicator 0.10.0, linux-raw-sys 0.12.1, lock_api 0.4.14, log 0.4.35, markup5ever 0.40.0, mime 0.3.18, muda 0.22.2, num-integer 0.1.47, num-traits 0.2.19, once_cell 1.21.4, openssl-probe 0.2.2, ordered-stream 0.2.0, parking 2.2.1, parking_lot 0.12.5, parking_lot_core 0.9.12, percent-encoding 2.3.2, piper 0.2.5, png 0.18.1, polling 3.12.0, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12, rustix 1.1.6, rustls 0.23.49, rustls-native-certs 0.8.5, scopeguard 1.2.0, serde_with 3.25.0, serde_with_macros 3.25.0, servo_arc 0.5.0, signal-hook-registry 1.4.9, smallvec 1.16.6, socket2 0.6.7, stable_deref_trait 1.2.1, string_cache 0.11.0, syn 1.0.109, tar 0.4.47, tempfile 3.27.0, tendril 0.5.1, thread_local 1.1.10, tray-icon 0.27.0, tungstenite 0.26.2, tungstenite 0.29.0, unicode-segmentation 1.14.0, url 2.5.9, uuid 1.29.3, web_atoms 0.3.0, weezl 0.1.12, window-vibrancy 0.8.1, wry 0.58.2, xattr 1.7.0
 
 Apache License
                         Version 2.0, January 2004
@@ -3725,7 +3812,7 @@ SOFTWARE.
 
 ==============================================================================
 
-Licence text for: cfg-if 1.0.5, socket2 0.6.7
+Licence text for: cfg-if 1.0.5, filetime 0.2.30, openssl-probe 0.2.2, socket2 0.6.7
 
 Copyright (c) 2014 Alex Crichton
 
@@ -4029,7 +4116,7 @@ limitations under the License.
 
 ==============================================================================
 
-Licence text for: cmov 0.5.4, ctutils 0.4.9, flume 0.12.0, lru-slab 0.1.3, mpris 2.1.0, quinn 0.11.12, quinn-proto 0.11.19, quinn-udp 0.5.16, serialize-to-javascript 0.1.2, serialize-to-javascript-impl 0.1.2, siphasher 1.0.5, static_assertions 1.1.0, tinyvec 1.13.3, utf_types 1.0.0, utf8_iter 1.1.0, zeroize 1.9.2, zeroize_derive 1.5.0, zune-core 0.5.4, zune-jpeg 0.5.15
+Licence text for: cmov 0.5.4, ctutils 0.4.9, flume 0.12.0, lru-slab 0.1.3, mpris 2.1.0, quinn 0.11.12, quinn-proto 0.11.19, quinn-udp 0.5.16, rustls-platform-verifier 0.7.1, serialize-to-javascript 0.1.2, serialize-to-javascript-impl 0.1.2, siphasher 1.0.5, static_assertions 1.1.0, tinyvec 1.13.3, utf_types 1.0.0, utf8_iter 1.1.0, zeroize 1.9.2, zeroize_derive 1.5.0, zune-core 0.5.4, zune-jpeg 0.5.15
 
 Apache License
                            Version 2.0, January 2004
@@ -7665,7 +7752,7 @@ DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
 
-Licence text for: fdeflate 0.3.7, field-offset 0.3.6, image 0.25.10, image-webp 0.2.5, miniz_oxide 0.8.9, miniz_oxide 0.9.1, num-conv 0.2.2, pin-project-lite 0.2.19, raw-window-handle 0.6.2, sync_wrapper 1.0.3, tauri 2.13.1, tauri-codegen 2.8.1, tauri-macros 2.8.1, tauri-plugin-autostart 2.7.0, tauri-plugin-single-instance 2.5.5, tauri-runtime 2.13.1, tauri-runtime-wry 2.14.0, tauri-utils 2.11.1, time 0.3.55, time-core 0.1.9, time-macros 0.2.32
+Licence text for: fdeflate 0.3.7, field-offset 0.3.6, image 0.25.10, image-webp 0.2.5, miniz_oxide 0.8.9, miniz_oxide 0.9.1, num-conv 0.2.2, pin-project-lite 0.2.19, raw-window-handle 0.6.2, sync_wrapper 1.0.3, tauri 2.13.1, tauri-codegen 2.8.1, tauri-macros 2.8.1, tauri-plugin-autostart 2.7.0, tauri-plugin-single-instance 2.5.5, tauri-plugin-updater 2.14.1, tauri-runtime 2.13.1, tauri-runtime-wry 2.14.0, tauri-utils 2.11.1, time 0.3.55, time-core 0.1.9, time-macros 0.2.32
 
 Apache License
                            Version 2.0, January 2004
@@ -9264,7 +9351,7 @@ THE SOFTWARE.
 
 ==============================================================================
 
-Licence text for: hyper-rustls 0.27.10, rustls 0.23.49
+Licence text for: hyper-rustls 0.27.10, rustls 0.23.49, rustls-native-certs 0.8.5
 
 ISC License (ISC)
 Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com>
@@ -9284,7 +9371,7 @@ THIS SOFTWARE.
 
 ==============================================================================
 
-Licence text for: hyper-rustls 0.27.10, rustls 0.23.49
+Licence text for: hyper-rustls 0.27.10, rustls 0.23.49, rustls-native-certs 0.8.5
 
 Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
 
@@ -11177,6 +11264,74 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
 
+Licence text for: minisign-verify 0.3.2
+
+Copyright (c) 2019-2026 Frank Denis
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+--
+
+The sha512.rs, sha256.rs and slh_dsa.rs files in the src/crypto folder
+are covered by the license above.
+
+The other files in the src/crypto folder (blake2b.rs, cryptoutil.rs,
+curve25519.rs and ed25519.rs) are derived from the rust-crypto project:
+https://github.com/DaGenix/rust-crypto
+
+Original ISC license follows:
+
+Copyright (c) 2006-2009 Graydon Hoare
+Copyright (c) 2009-2013 Mozilla Foundation
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+==============================================================================
+
 Licence text for: miniz_oxide 0.8.9, miniz_oxide 0.9.1
 
 MIT License
@@ -12047,6 +12202,48 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 
   This Source Code Form is "Incompatible With Secondary Licenses", as
   defined by the Mozilla Public License, v. 2.0.
+
+==============================================================================
+
+Licence text for: OSCLeash (logo)
+
+MIT License
+
+Copyright (c) 2022 ZenithVal
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+==============================================================================
+
+Licence text for: OyasumiVR (logo)
+
+MIT License
+
+Copyright (c) 2022 Raphiiko
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
 
@@ -13254,7 +13451,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 
 ==============================================================================
 
-Licence text for: reqwest 0.12.28
+Licence text for: reqwest 0.12.28, reqwest 0.13.5
 
 Apache License
                         Version 2.0, January 2004
@@ -13463,6 +13660,30 @@ limitations under the License.
 Licence text for: reqwest 0.12.28
 
 Copyright (c) 2016-2025 Sean McArthur
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+==============================================================================
+
+Licence text for: reqwest 0.13.5
+
+Copyright (c) 2016-2026 Sean McArthur
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -14058,6 +14279,20 @@ at your option.
 
 ==============================================================================
 
+Licence text for: rustls-native-certs 0.8.5
+
+Rustls is distributed under the following three licenses:
+
+- Apache License version 2.0.
+- MIT license.
+- ISC license.
+
+These are included as LICENSE-APACHE, LICENSE-MIT and LICENSE-ISC
+respectively.  You may use this software under the terms of any
+of these licenses, at your option.
+
+==============================================================================
+
 Licence text for: rustls-pki-types 1.16.0
 
 Apache License
@@ -14291,6 +14526,32 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+
+==============================================================================
+
+Licence text for: rustls-platform-verifier 0.7.1
+
+MIT License
+
+Copyright (c) 2022 1Password
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ==============================================================================
 
@@ -15192,7 +15453,37 @@ Creator: Person: Daniel Thompson-Yvetot
 
 ==============================================================================
 
-Licence text for: tauri 2.13.1, tauri-codegen 2.8.1, tauri-macros 2.8.1, tauri-plugin-autostart 2.7.0, tauri-runtime 2.13.1, tauri-runtime-wry 2.14.0, tauri-utils 2.11.1
+Licence text for: tar 0.4.47
+
+Copyright (c) The tar-rs Project Contributors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+==============================================================================
+
+Licence text for: tauri 2.13.1, tauri-codegen 2.8.1, tauri-macros 2.8.1, tauri-plugin-autostart 2.7.0, tauri-plugin-updater 2.14.1, tauri-runtime 2.13.1, tauri-runtime-wry 2.14.0, tauri-utils 2.11.1
 
 MIT License
 
@@ -15218,7 +15509,7 @@ SOFTWARE.
 
 ==============================================================================
 
-Licence text for: tauri-plugin-autostart 2.7.0, tauri-plugin-single-instance 2.5.5
+Licence text for: tauri-plugin-autostart 2.7.0, tauri-plugin-single-instance 2.5.5, tauri-plugin-updater 2.14.1
 
 SPDXVersion: SPDX-2.1
 DataLicense: CC0-1.0
@@ -15266,6 +15557,36 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+==============================================================================
+
+Licence text for: tempfile 3.27.0, xattr 1.7.0
+
+Copyright (c) 2015 Steven Allen
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
 

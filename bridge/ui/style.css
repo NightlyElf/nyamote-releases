@@ -366,7 +366,9 @@ button.danger.solid { background: var(--danger); border-color: var(--danger); co
 .tile { text-align: left; padding: 12px 14px; border-radius: 10px; background: var(--s1); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .tile:hover { background: var(--s2); }
 .tile.on { border-color: var(--accent); background: var(--s2); }
-.tile .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.tile .top { display: flex; align-items: center; gap: 9px; }
+.tile .il { flex: none; width: 24px; height: 24px; border-radius: 5px; }
+.tile .ii { flex: none; width: 24px; height: 24px; fill: none; stroke: var(--accent); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .tile .top b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile .st { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--dim); min-width: 0; }
 .tile .st span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -792,3 +794,16 @@ main > .view { animation: ic-rise .24s backwards; }
 .find-row .hint { max-width: 50%; }
 .find-row:hover, .find-row.on { background: var(--s3, var(--s2)); }
 .row.found { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+
+/* Streaming */
+#stream-view { grid-template-columns: minmax(0, 1fr); }
+.row > .act-name, .row > .act-name:hover { flex: 1; min-width: 0; display: block; padding: 0; text-align: left; background: none; border: 0; overflow-wrap: anywhere; }
+.act-name:hover b { color: var(--accent); }
+.pl { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.pl .il { flex: none; width: 24px; height: 24px; border-radius: 5px; }
+.hint.ok { color: var(--ok); }
+label.switch:not(.row) { position: relative; display: flex; align-items: center; cursor: pointer; }
+.row.steps { gap: 8px; flex-wrap: wrap; justify-content: flex-start; }
+.row.steps input[type="number"] { width: 68px; }
+.row.steps .num:first-child input { width: 88px; }
+.row.steps select { flex: 1 1 90px; min-width: 0; }

@@ -243,6 +243,7 @@ fn parse(v: &Json) -> Option<StreamEvent> {
         currency: String::new(),
         text: words,
         who,
+        uid: String::new(),
         sub,
         at: time(&text(v, "/metadata/message_timestamp")),
     })

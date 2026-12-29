@@ -235,7 +235,11 @@ const PAID: [Kind; 4] = [Kind::Tip, Kind::Tokens, Kind::Bits, Kind::Sub];
 struct Guest {
     viewer: ViewerId,
     by: (Platform, String),
+    /// As the server lists them, once it does. After a restart of the server their number can be someone else's.
+    name: Option<String>,
     until: i64,
+    /// Their time is over, but the server doesn't know it yet.
+    due: bool,
 }
 
 #[derive(Debug, Default)]
@@ -263,6 +267,8 @@ pub(super) struct Show {
     hold: Hold,
     seen: VecDeque<String>,
     recent: VecDeque<i64>,
+    /// The same for chat commands, so they can't crowd out what someone paid for.
+    chatted: VecDeque<i64>,
     last: HashMap<u32, i64>,
     /// Per option the presets, and what each person picked last.
     options: Vec<i64>,
@@ -294,10 +300,10 @@ impl Engine {
         if !matches!(does, Does::Body { what: BodyDo::Kick }) {
             return does.level();
         }
-        let p = &self.integ.settings.adult.pregnancy.plan;
+        let (p, v) = (&self.integ.settings.adult.pregnancy.plan, &self.integ.settings.vest);
         if p.shock.kicks {
             Level::Shockers
-        } else if p.feel > 0 || p.feel_vr > 0 || p.feel_ogb > 0 {
+        } else if p.feel > 0 || p.feel_vr > 0 || p.feel_ogb > 0 || (v.enabled && v.feels_kicks()) {
             Level::Devices
         } else {
             Level::Avatar
@@ -367,6 +373,9 @@ impl Engine {
         self.stream_guests(out, |_| true);
         self.show.codes.clear();
         self.show.gave.clear();
+        // Who gave something is only kept while the stream runs.
+        self.show.live.top.clear();
+        self.show.live.latest = None;
         let mut p = std::mem::take(&mut self.show.sum);
         if !p.got.is_empty() || !p.ran.is_empty() {
             p.ended = self.show.clock;
@@ -443,7 +452,7 @@ impl Engine {
                 }
             }
             StreamCmd::Test { kind, amount, text } => {
-                let ev = StreamEvent { id: String::new(), platform: Platform::You, relayed: false, kind, amount, currency: String::new(), text, who: "Test".into(), sub: false, at: None };
+                let ev = StreamEvent { id: String::new(), platform: Platform::You, relayed: false, kind, amount, currency: String::new(), text, who: "Test".into(), uid: String::new(), sub: false, at: None };
                 self.on_stream_event(ev, &mut out);
             }
             StreamCmd::ResetGoal => {
@@ -501,16 +510,12 @@ impl Engine {
             if self.show.seen.contains(&id) {
                 return;
             }
-            self.show.seen.push_back(id);
-            if self.show.seen.len() > SEEN {
-                self.show.seen.pop_front();
-            }
         }
         // Votes come before the flood guard: many people at once is the point of them, and they cost nothing.
         if matches!(ev.kind, Kind::Chat | Kind::Command) && !self.show.options.is_empty() {
             if let Some(n) = vote_of(&ev.text, self.show.options.len()) {
                 if self.show.votes.len() < 20_000 {
-                    self.show.votes.insert((ev.platform, ev.who), n);
+                    self.show.votes.insert(ev.person(), n);
                     self.stream_tally();
                 }
                 return;
@@ -519,13 +524,25 @@ impl Engine {
         if matches!(ev.kind, Kind::Chat | Kind::Hand) {
             return;
         }
-        let recent = &mut self.show.recent;
+        let command = ev.kind == Kind::Command;
+        let join = command && s.supporters.on && ev.text.trim_start().get(..5).is_some_and(|t| t.eq_ignore_ascii_case("!join"));
+        // A command that starts nothing is just chat, and takes nobody's place.
+        if command && !join && s.started_by(&ev).is_empty() {
+            return;
+        }
+        let recent = if command { &mut self.show.chatted } else { &mut self.show.recent };
         recent.retain(|t| (0..10_000).contains(&(now - t)));
         if recent.len() >= FLOOD {
             return;
         }
         recent.push_back(now);
-        if ev.kind == Kind::Command && ev.text.trim_start().get(..5).is_some_and(|t| t.eq_ignore_ascii_case("!join")) && s.supporters.on {
+        if !ev.id.is_empty() {
+            self.show.seen.push_back(format!("{:?}:{}", ev.platform, ev.id));
+            if self.show.seen.len() > SEEN {
+                self.show.seen.pop_front();
+            }
+        }
+        if join {
             return self.stream_join(&ev, out);
         }
         let test = ev.platform == Platform::You;
@@ -539,7 +556,7 @@ impl Engine {
         if !held.is_empty() {
             self.stream_note(format!("{}: this platform is SFW.", held[0].title()));
         }
-        // A command that starts nothing is just chat.
+        // Held back, a command shows no alert.
         if go.is_empty() && ev.kind == Kind::Command {
             return;
         }
@@ -609,7 +626,7 @@ impl Engine {
         }
         let who = crate::vore::clean_name(&ev.who);
         let Some(n) = PAID.iter().position(|k| *k == ev.kind).filter(|_| !who.is_empty()) else { return };
-        let key = (ev.platform, ev.who.trim().to_lowercase());
+        let key = ev.person();
         if self.show.gave.len() < MAX_GAVE || self.show.gave.contains_key(&key) {
             let g = self.show.gave.entry(key).or_default();
             g.who = who.clone();
@@ -653,7 +670,7 @@ impl Engine {
     /// `!join 1234` from a subscriber, or from someone who gave something in this stream. One guest each at a time.
     fn stream_join(&mut self, ev: &StreamEvent, out: &mut Vec<Action>) {
         let Some(code) = join_code(&ev.text) else { return };
-        let by = (ev.platform, ev.who.trim().to_lowercase());
+        let by = ev.person();
         if by.1.is_empty() || !(ev.sub || self.show.gave.contains_key(&by)) || !self.stream_may() {
             return;
         }
@@ -661,23 +678,51 @@ impl Engine {
         // Who left again makes room for the next one.
         let (now, there) = (self.show.clock, &self.status.viewers);
         let stay = i64::from(self.integ.settings.streaming.supporters.minutes) * 60_000;
-        self.show.guests.retain(|g| there.iter().any(|v| v.id == g.viewer) || now - (g.until - stay) < 30_000);
-        if self.show.guests.iter().any(|g| g.by == by) {
+        self.show.guests.retain(|g| g.due || there.iter().any(|v| v.id == g.viewer) || now - (g.until - stay) < 30_000);
+        if self.show.guests.iter().any(|g| g.by == by && !g.due) {
             return;
         }
         self.show.codes.retain(|c| c.0 != viewer);
-        self.show.guests.push(Guest { viewer, by, until: now + stay });
-        out.extend(self.answer_ask(viewer, true, false));
+        self.show.guests.push(Guest { viewer, by, name: None, until: now + stay, due: false });
+        self.status.asks.retain(|a| a.viewer != viewer);
+        // The server ends it too, should this bridge be gone by then.
+        let minutes = Some(self.integ.settings.streaming.supporters.minutes.into());
+        self.server(out, BridgeMsg::AskReply { viewer, admit: true, always: false, minutes });
         self.stream_note("A supporter came onto your panel.".into());
     }
 
     /// Their time is over. They can ask again.
     fn stream_guests(&mut self, out: &mut Vec<Action>, over: impl Fn(i64) -> bool) {
-        let (gone, stay) = std::mem::take(&mut self.show.guests).into_iter().partition(|g| over(g.until));
-        self.show.guests = stay;
-        for g in gone {
-            out.extend(self.kick(g.viewer, false, None));
+        for g in &mut self.show.guests {
+            g.due |= over(g.until);
         }
+        self.stream_out(out, false);
+    }
+
+    /// The server's list of who is there, also the first one after the connection was gone.
+    pub(super) fn stream_there(&mut self, out: &mut Vec<Action>) {
+        for g in self.show.guests.iter_mut().filter(|g| g.name.is_none()) {
+            g.name = self.status.viewers.iter().find(|v| v.id == g.viewer).map(|v| v.name.clone());
+        }
+        self.stream_out(out, true);
+    }
+
+    /// Guests whose time is over have to go. Without a connection they stay on the list until the server can hear it.
+    fn stream_out(&mut self, out: &mut Vec<Action>, listed: bool) {
+        if !self.connected || !self.show.guests.iter().any(|g| g.due) {
+            return;
+        }
+        let (due, mut stay): (Vec<_>, Vec<_>) = std::mem::take(&mut self.show.guests).into_iter().partition(|g| g.due);
+        for g in due {
+            let there = self.status.viewers.iter().find(|v| v.id == g.viewer);
+            match (&g.name, there) {
+                (None, _) => out.extend(self.kick(g.viewer, false, None)),
+                (Some(name), Some(v)) if *name == v.name => out.extend(self.kick(g.viewer, false, None)),
+                (Some(_), None) if !listed => stay.push(g),
+                _ => {}
+            }
+        }
+        self.show.guests = stay;
     }
 
     /// Put it in line. `first`: before everything else, for what the wheel picked.
@@ -1164,7 +1209,8 @@ mod tests {
     use crate::integrations::{Event, IntegrationSettings, ShockerCaps, ToySource};
     use crate::stream::tests::event;
     use crate::stream::{StreamSettings, When};
-    use nyamote_protocol::bridge::{EstimLive, LookInfo, ServerMsg, ShockAction, StopReason, Toy};
+    use crate::engine::Link;
+    use nyamote_protocol::bridge::{EstimLive, LookInfo, ServerMsg, ShockAction, StopReason, Toy, ViewerInfo};
 
     struct Rig {
         e: Engine,
@@ -1640,6 +1686,9 @@ mod tests {
     #[test]
     fn kicks_need_the_level_of_what_they_set_off() {
         let mut r = Rig::new(Level::Avatar, vec![act(1, Kind::Follow, Does::Body { what: BodyDo::Kick }), act(2, Kind::Raid, Does::Body { what: BodyDo::Belly }), act(3, Kind::Sub, Does::Body { what: BodyDo::Milk })]);
+        let mut s = r.e.integrations().clone();
+        s.vest.kicks = false;
+        r.e.set_integrations(s);
         r.say(event(Kind::Follow, 1));
         assert_eq!(r.live().notes.last().unwrap().text, "Act 1: you aren't pregnant.");
         for (feel, kicks, level, open) in [(0, false, Level::Avatar, true), (40, false, Level::Avatar, false), (40, false, Level::Devices, true), (0, true, Level::Devices, false), (0, true, Level::Shockers, true)] {
@@ -1706,7 +1755,7 @@ mod tests {
         assert!(join(&mut r, "Nobody", false, &code).is_empty());
         let wrong = if code == "0000" { "0001" } else { "0000" };
         assert!(join(&mut r, "Ash", true, wrong).is_empty());
-        let let_in = |out: &[Action], v| out.contains(&Action::Server(BridgeMsg::AskReply { viewer: v, admit: true, always: false }));
+        let let_in = |out: &[Action], v| out.contains(&Action::Server(BridgeMsg::AskReply { viewer: v, admit: true, always: false, minutes: Some(10) }));
         assert!(let_in(&join(&mut r, "Ash", true, &code), 7));
         assert!(join(&mut r, "Ash", true, &code).is_empty(), "a code works once");
         // One each; a tip makes a supporter too.
@@ -1727,6 +1776,70 @@ mod tests {
         assert!(ask(&mut r, 11).is_none());
         r.e.stream_command(StreamCmd::Start);
         assert!(join(&mut r, "sub", true, &old).is_empty());
+    }
+
+    #[test]
+    fn a_guest_goes_after_the_connection_was_gone() {
+        let kicked = |out: &[Action]| out.iter().filter_map(|a| if let Action::Server(BridgeMsg::Kick { viewer, .. }) = a { Some(*viewer) } else { None }).collect::<Vec<_>>();
+        let list = |r: &mut Rig, all: &[(u64, &str)]| r.e.on_server(ServerMsg::Viewers { list: all.iter().map(|(id, name)| ViewerInfo { id: *id, name: (*name).into(), panel: "Main".into() }).collect() }, Instant::now());
+        // Back on the same server, on one that began again (the number is someone else's now), and after the guest left.
+        for (after, gone) in [(&[(7, "Mia"), (8, "Bo")][..], vec![7]), (&[(7, "Bo")][..], vec![]), (&[][..], vec![])] {
+            let mut r = Rig::new(Level::Avatar, vec![]);
+            change(&mut r, |s| s.supporters = crate::stream::Supporters { on: true, minutes: 10 });
+            let out = r.e.on_server(ServerMsg::Ask { viewer: 7, name: "Mia".into(), panel: "Main".into() }, Instant::now());
+            let code = out.into_iter().find_map(|a| if let Action::Server(BridgeMsg::AskCode { code, .. }) = a { Some(code) } else { None }).unwrap();
+            r.say(StreamEvent { sub: true, text: format!("!join {code}"), ..event(Kind::Command, 1) });
+            assert!(kicked(&list(&mut r, &[(7, "Mia"), (8, "Bo")])).is_empty());
+            r.e.on_disconnected(Link::Connecting);
+            assert!(kicked(&r.wait(601_000)).is_empty());
+            r.e.on_connected();
+            let mut out = r.wait(100);
+            out.extend(list(&mut r, after));
+            out.extend(r.wait(100));
+            assert_eq!(kicked(&out), gone);
+        }
+    }
+
+    #[test]
+    fn a_supporter_is_known_by_number_not_by_name() {
+        let mut r = Rig::new(Level::Avatar, vec![]);
+        change(&mut r, |s| s.supporters = crate::stream::Supporters { on: true, minutes: 10 });
+        let ev = |kind, uid: &str| StreamEvent { platform: Platform::Youtube, uid: uid.into(), ..event(kind, 1) };
+        r.say(ev(Kind::Tip, "UC1"));
+        let out = r.e.on_server(ServerMsg::Ask { viewer: 7, name: "Mia".into(), panel: "Main".into() }, Instant::now());
+        let code = out.into_iter().find_map(|a| if let Action::Server(BridgeMsg::AskCode { code, .. }) = a { Some(code) } else { None }).unwrap();
+        for (uid, fine) in [("UC2", false), ("", false), ("UC1", true)] {
+            let out = r.e.on_integration(Event::Stream(StreamEvent { text: format!("!join {code}"), ..ev(Kind::Command, uid) }), Instant::now());
+            assert_eq!(out.iter().any(|a| matches!(a, Action::Server(BridgeMsg::AskReply { .. }))), fine, "{uid}");
+        }
+    }
+
+    #[test]
+    fn chat_commands_never_crowd_out_a_tip() {
+        let mut ears = hat(1, Kind::Command);
+        ears.when.text = "ears".into();
+        let mut r = Rig::new(Level::Avatar, vec![ears, hat(2, Kind::Tip)]);
+        let before = r.live().alerts.len();
+        for text in ["!x", "!ears"] {
+            for _ in 0..200 {
+                r.e.on_stream_event(StreamEvent { text: text.into(), ..event(Kind::Command, 1) }, &mut Vec::new());
+            }
+        }
+        assert!(r.live().alerts.len() > before);
+        r.e.on_stream_event(event(Kind::Tip, 5), &mut Vec::new());
+        assert_eq!(r.live().alerts.last().unwrap().kind, Kind::Tip);
+    }
+
+    #[test]
+    fn a_kick_the_vest_feels_needs_its_level() {
+        for (on, kicks, level, open) in [(true, true, Level::Avatar, false), (true, true, Level::Devices, true), (true, false, Level::Avatar, true), (false, true, Level::Avatar, true)] {
+            let mut r = Rig::new(level, vec![act(1, Kind::Follow, Does::Body { what: BodyDo::Kick })]);
+            let mut s = r.e.integrations().clone();
+            (s.vest.enabled, s.vest.kicks) = (on, kicks);
+            r.e.set_integrations(s);
+            r.say(event(Kind::Follow, 1));
+            assert_eq!(r.live().notes.last().unwrap().text.contains("isn't allowed"), !open, "{on} {kicks} {level:?}");
+        }
     }
 
     #[test]

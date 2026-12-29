@@ -90,6 +90,9 @@ pub enum BridgeMsg {
         /// Let in for good: next time they come in without asking. Older servers let them in once.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         always: bool,
+        /// Let in once, and out again after this long. Older servers let them stay.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        minutes: Option<u32>,
     },
     /// A code for someone who asks: a supporter of the wearer's stream can type it in their chat to let them in. Older servers ignore it.
     AskCode { viewer: ViewerId, code: String },

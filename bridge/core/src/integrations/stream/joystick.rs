@@ -185,7 +185,7 @@ fn parse(m: &Json, own: &str) -> Option<StreamEvent> {
         }
         _ => return None,
     };
-    Some(StreamEvent { id: text(m, "/id"), platform: Platform::Joystick, relayed: false, kind, amount: n, currency: String::new(), text: words, who, sub, at: time(&text(m, "/occurred_at")) })
+    Some(StreamEvent { id: text(m, "/id"), platform: Platform::Joystick, relayed: false, kind, amount: n, currency: String::new(), text: words, who, uid: String::new(), sub, at: time(&text(m, "/occurred_at")) })
 }
 
 #[cfg(test)]

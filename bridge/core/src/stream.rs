@@ -105,10 +105,19 @@ pub struct StreamEvent {
     /// The reward's title, or the chat text.
     pub text: String,
     pub who: String,
+    /// The platform's own number for that person, where names aren't unique. Empty when it says none.
+    pub uid: String,
     /// The platform says that they subscribe. Only known for chat.
     pub sub: bool,
     /// When it happened, in Unix ms, if the platform says it.
     pub at: Option<i64>,
+}
+
+impl StreamEvent {
+    /// Who it is, the same each time.
+    pub fn person(&self) -> (Platform, String) {
+        (self.platform, if self.uid.is_empty() { self.who.trim().to_lowercase() } else { format!("#{}", self.uid) })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -690,7 +699,7 @@ pub(crate) mod tests {
     use super::*;
 
     pub fn event(kind: Kind, amount: u32) -> StreamEvent {
-        StreamEvent { id: format!("{:x}", rand::random::<u64>()), platform: Platform::Twitch, relayed: false, kind, amount, currency: String::new(), text: String::new(), who: "Ash".into(), sub: false, at: None }
+        StreamEvent { id: format!("{:x}", rand::random::<u64>()), platform: Platform::Twitch, relayed: false, kind, amount, currency: String::new(), text: String::new(), who: "Ash".into(), uid: String::new(), sub: false, at: None }
     }
 
     fn action(id: u32, kind: Kind, min: u32) -> StreamAction {

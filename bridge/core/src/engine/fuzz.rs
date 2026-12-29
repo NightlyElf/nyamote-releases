@@ -225,6 +225,7 @@ impl Fuzz {
                     currency: String::new(),
                     text: (*["!hi", "1", "3", "\u{202e}", "!join 0000", "!joiné"].choose(&mut self.r).unwrap()).into(),
                     who: self.person(),
+                    uid: String::new(),
                     sub: self.r.gen(),
                     at: None,
                 };

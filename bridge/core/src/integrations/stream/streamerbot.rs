@@ -128,8 +128,15 @@ fn parse(v: &Json) -> Option<StreamEvent> {
         }
         _ => return None,
     };
-    let id = any(&["messageId", "eventId", "redemptionId", "id", "donation_id", "transactionId", "kofi_transaction_id"]);
-    Some(StreamEvent { id, platform, relayed: true, kind, amount: n, currency, text: words, who, sub: false, at: None })
+    // On top only: one level down, an "id" may be the person's, and then their next event would look like a repeat.
+    let plain = |v: &Json| match v {
+        Json::String(s) => Some(s.clone()).filter(|s| !s.is_empty()),
+        Json::Number(n) => Some(n.to_string()),
+        _ => None,
+    };
+    let own = |k: &&str| d.get(*k).and_then(plain);
+    let id = ["messageId", "eventId", "redemptionId", "id", "donation_id", "transactionId", "kofi_transaction_id"].iter().find_map(own).unwrap_or_default();
+    Some(StreamEvent { id, platform, relayed: true, kind, amount: n, currency, text: words, who, uid: d.pointer("/user/id").and_then(plain).unwrap_or_default(), sub: false, at: None })
 }
 
 #[cfg(test)]
@@ -153,6 +160,10 @@ mod tests {
         assert_eq!(ev("Kick", "RewardRedemption", json!({ "user": { "name": "Fox" }, "reward": { "title": "Ears" } })).unwrap().text, "Ears");
         assert!(ev("YouTube", "Message", json!({ "user": { "id": "1" }, "message": "hello" })).is_none());
         assert_eq!(ev("YouTube", "Message", json!({ "user": { "id": "1" }, "message": "!2" })).unwrap().kind, Kind::Chat);
+        // The person's number is not the event's.
+        let e = ev("YouTube", "SuperChat", json!({ "user": { "id": "UC1", "name": "Ash" }, "decimalAmount": 5.0 })).unwrap();
+        assert_eq!((e.id.as_str(), e.uid.as_str()), ("", "UC1"));
+        assert_eq!(ev("Streamlabs", "Donation", json!({ "id": 42, "name": "Ash", "amount": 5 })).unwrap().id, "42");
         assert!(ev("Obs", "SceneChanged", json!({})).is_none() && parse(&json!({ "status": "ok" })).is_none());
     }
 

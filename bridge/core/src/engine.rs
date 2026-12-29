@@ -988,6 +988,7 @@ impl Engine {
             ServerMsg::Viewers { list } => {
                 self.status.asks.retain(|a| !list.iter().any(|v| v.id == a.viewer));
                 self.status.viewers = list;
+                self.stream_there(&mut out);
             }
             ServerMsg::AskDone { viewer } => self.status.asks.retain(|a| a.viewer != viewer),
             ServerMsg::Shock { shocker, action, intensity, duration_ms } => {
@@ -1144,7 +1145,7 @@ impl Engine {
     pub fn answer_ask(&mut self, viewer: ViewerId, admit: bool, always: bool) -> Vec<Action> {
         self.status.asks.retain(|a| a.viewer != viewer);
         let mut out = Vec::new();
-        self.server(&mut out, BridgeMsg::AskReply { viewer, admit, always });
+        self.server(&mut out, BridgeMsg::AskReply { viewer, admit, always, minutes: None });
         out
     }
 
@@ -1485,7 +1486,7 @@ mod tests {
         let out = e.on_server(ServerMsg::Ask { viewer: 7, name: "Mia".into(), panel: "Main".into() }, Instant::now());
         assert!(matches!(&out[..], [Action::Ui(UiEvent::Ask { viewer: 7, .. })]));
         assert_eq!(e.status().asks.len(), 1);
-        assert_eq!(e.answer_ask(7, true, false), [Action::Server(BridgeMsg::AskReply { viewer: 7, admit: true, always: false })]);
+        assert_eq!(e.answer_ask(7, true, false), [Action::Server(BridgeMsg::AskReply { viewer: 7, admit: true, always: false, minutes: None })]);
         assert!(e.status().asks.is_empty());
         e.on_server(ServerMsg::Ask { viewer: 8, name: "Mo".into(), panel: "Main".into() }, Instant::now());
         assert!(e.on_server(ServerMsg::AskDone { viewer: 8 }, Instant::now()).is_empty());

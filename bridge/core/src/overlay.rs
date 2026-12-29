@@ -167,7 +167,7 @@ fn read(v: &Json_) -> Option<StreamEvent> {
         Json_::Null => 1,
         n => number(n).filter(|n| *n > 0.0)? as u32,
     };
-    Some(StreamEvent { id: text("id"), platform: Platform::Address, relayed: false, kind, amount: amount.max(1), currency: text("currency"), text: words, who: text("name"), sub: false, at: None })
+    Some(StreamEvent { id: text("id"), platform: Platform::Address, relayed: false, kind, amount: amount.max(1), currency: text("currency"), text: words, who: text("name"), uid: String::new(), sub: false, at: None })
 }
 
 fn take(p: &Page, key: &str, h: &HeaderMap, v: Option<Json_>) -> Response {

@@ -41,6 +41,7 @@ flowchart LR
 | 🤖 **Robot support** | Your avatar's lights follow your heart and your viewers |
 | 🦺 **Haptic vests** | bHaptics and OWO |
 | 📡 **Avatar Comms** | Nyamote avatars that stand close can talk to each other, and linked partners get a crystal and share what they do |
+| 🎥 **Streaming** | Tips, follows and chat start what you set up, through Streamer.bot, with widgets for OBS |
 | 🥽 **Headset** | XSOverlay notifications and OyasumiVR sleep (Windows) |
 
 <details>
@@ -122,6 +123,7 @@ CF:E6:95:5D:30:F9:F9:2F:91:C6:ED:43:A9:C4:80:E3:DA:56:15:01:82:97:6A:E9:A0:F7:07
 - **Kinks:** only the parts you turn on are sent to your panels, such as how swollen you are or what can be locked on your avatar. The server keeps them in memory only, except for lines in your activity list when someone locks something on you, takes it off, rewards or punishes you. Your numbers and settings stay in files on your PC. Who holds your collar, and the rules and tasks they write, are stored on the server.
 - **Kinks on real devices:** toys, a haptic vest, shockers, e-stim and time on a real lock join in only if you turn that on, and never above the limits you set for each.
 - **Shocks by themselves:** kicks and births can set off your own shockers, only if you turn that on and pick the shockers.
+- **Streaming:** off until you turn it on, and you press Start each time. The bridge gets events from Streamer.bot on your PC and, once signing in there opens, straight from Twitch and Joystick.tv. Your sign-ins, the names and the chat never go to the Nyamote server. It looks in the chat for commands and votes only, and keeps none of it. `past-streams.json` has the totals of your last streams, without names, and your alert sounds stay on your PC too. The widgets are pages on your PC only, at a secret address, and can't start anything. If you let supporters bring someone in, a 4-digit code goes through the server to the page of the person who waits.
 - **Record:** when you press Add, the parameter names, types and labels you picked go to the server, so it can make the controls. What you change while recording stays on your PC until then.
 - **Bug reports:** they send your title, your description, this PC's name, the bridge version and your system (for example `windows x86_64`).
 

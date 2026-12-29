@@ -96,7 +96,7 @@ CF:E6:95:5D:30:F9:F9:2F:91:C6:ED:43:A9:C4:80:E3:DA:56:15:01:82:97:6A:E9:A0:F7:07
 - **Only local OSC.** It talks to VRChat through OSC and OSCQuery on your PC. It never calls the VRChat web API and never asks for your VRChat login.
 - **Your keys stay with you.** Keys for PiShock, OpenShock, Pulsoid, HypeRate, Chaster and Emlalock are never sent to the Nyamote server. The bridge uses them to call those services directly.
 - **Off by default.** Integrations do nothing until you turn them on.
-- **Updates only when you say so.** The bridge tells you about a new version, and installs it only when you press "Update now", after checking its signature.
+- **Updates only when you say so.** The bridge and the Android app tell you about a new version, and install it only when you press "Update now". The bridge checks its signature first, and Android checks the app's.
 
 <details>
 <summary><b>All the details, one by one</b></summary>

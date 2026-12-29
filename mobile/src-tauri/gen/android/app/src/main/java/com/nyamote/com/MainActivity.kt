@@ -27,6 +27,7 @@ class MainActivity : TauriActivity() {
 
   override fun onWebViewCreate(webView: WebView) {
     webView.addJavascriptInterface(Bars(), "NyamoteBars")
+    webView.addJavascriptInterface(Updater(this), "NyamoteUpdate")
   }
 
   /** Which bar icons fit: the theme is picked in the app, not by the phone. */

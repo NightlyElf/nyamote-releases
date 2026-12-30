@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use nyamote_protocol::bridge::{BridgeMsg, EstimLive, EstimStep, LinkKind, NoticeLevel, PlayAct, ServerMsg, ShockAction, StopReason, Toy, VoreKind};
 use nyamote_protocol::close::{Close, Given};
-use nyamote_protocol::kink::{HeatKind, KinkAct, SwellPart};
+use nyamote_protocol::kink::{Answer, HeatKind, KinkAct, KinkWho, SwellPart};
 use nyamote_protocol::tuning::Tuning;
 use nyamote_protocol::{Access, ParamInfo, ParamKind, Value};
 use rand::rngs::StdRng;
@@ -40,7 +40,7 @@ const NAMES: &[&str] = &[
     "Pregnancy/PenetrationDepth", "IsPregnant", "Gestation", "ChildCount", "Pregnancy/Control/Start", "Pregnancy/Control/Stop", "Pregnancy/Control/Pause", "PregSys_Pregnancy_Stage",
     "OGB/Pen/Shaft/PenOthers", "OGB/Pen/Shaft/PenSelf", "OGB/Orf/Pussy/PenOthers", "OGB/Orf/Pussy/PenOthersNewTip",
     "OGB/Orf/Pussy/PenOthersNewRoot", "OGB/Orf/A/PenOthers", "OGB/Orf/Mouth/PenOthers", "OGB/Pen/HorseCock/PenOthers",
-    "TPS_Internal/Orf/Old/Depth_In", "VRCOSC/Heartrate/Value", "Leash_IsGrabbed", "Leash_Stretch", "Leash_Angle", "_ShockButton_Pressed", "a b/c\n",
+    "TPS_Internal/Orf/Old/Depth_In", "VRCOSC/Heartrate/Value", "GN_MilkL_Gauge", "GN_MilkR_Gauge", "GN_Milk_Estrus", "NipSuckL", "LSqueezeL", "LSqueezeR", "MilkiesR", "Lactating", "AllowLactate", "Leash_IsGrabbed", "Leash_Stretch", "Leash_Angle", "_ShockButton_Pressed", "a b/c\n",
     "JackalOSCScale", "JackalOSCScaleSpeed", "JackalOSCFineTune",
 ];
 const PEOPLE: &[&str] = &["Zzfoxy", "Zzwolf ♡", "Zz\u{202e}bad", "ZzVeryLongNameThatGoesOnAndOnAndOnAndOnAndOnAndOnAndOnAndOn"];
@@ -129,6 +129,7 @@ impl Fuzz {
         s.speech.enabled = true;
         s.adult.kink.enabled = true;
         s.adult.kink.collar.punish = crate::kink::Deal { buzz: 100, buzz_s: 30, shocker: "sh1".into(), act: ShockAction::Shock, power: 100, ms: 60_000, lock_min: 300, estim: 100, estim_s: 255 };
+        (s.adult.kink.ask.who, s.adult.kink.ask.slow, s.adult.kink.care.minutes) = (KinkWho::Everyone, 150, 0);
         s.adult.kink.words.list = [crate::kink::WordDoes::Set, crate::kink::WordDoes::Buzz, crate::kink::WordDoes::Free, crate::kink::WordDoes::Stop]
             .map(|does| crate::kink::Word { phrase: "word".into(), does, set: crate::kink::Set { param: f.name(), value: 1.0, secs: 3 }, power: 255, secs: 255 })
             .to_vec();
@@ -180,9 +181,9 @@ impl Fuzz {
     /// Actions of every kind, right to the limits and over them.
     fn streaming(&mut self) -> crate::stream::StreamSettings {
         use crate::stream::{BodyDo, Does, Goal, GoalStep, Kind, Level, Platform, Shape, StreamAction, Supporters, ToyStep, When};
-        let actions = (0..16)
+        let actions = (0..19)
             .map(|id| {
-                let does = match id % 13 {
+                let does = match if id > 15 { id } else { id % 13 } {
                     0 | 1 => Does::Control { param: self.name(), value: self.float(), secs: self.r.gen_range(0..30) },
                     2 => Does::Toys { shape: *[Shape::Steady, Shape::Pulse, Shape::Wave, Shape::Climb].choose(&mut self.r).unwrap(), strength: self.r.gen(), secs: self.r.gen_range(0..30) },
                     3 => Does::Vest { strength: self.r.gen(), secs: 3 },
@@ -193,6 +194,9 @@ impl Fuzz {
                     9 => Does::Deny { secs: self.r.gen_range(0..20) },
                     10 => Does::Body { what: *[BodyDo::Kick, BodyDo::Kick, BodyDo::Belly, BodyDo::Milk].choose(&mut self.r).unwrap() },
                     11 => Does::Wheel { actions: (1..16).collect() },
+                    16 => Does::Tug { kind: Kind::Tip, unit: self.r.gen_range(0..3), step: self.r.gen(), strength: self.r.gen(), deny_s: 5, secs: 0 },
+                    17 => Does::Guess { most: self.r.gen_range(0..2), prizes: vec![2, 5, 9, 17] },
+                    18 => Does::Auction { kind: Kind::Tip, secs: 0, minutes: 0 },
                     _ => Does::Vote { looks: vec![1, 2, 3], secs: 0 },
                 };
                 let kind = *[Kind::Tip, Kind::Follow, Kind::Bits, Kind::Command, Kind::Hand].choose(&mut self.r).unwrap();
@@ -211,9 +215,10 @@ impl Fuzz {
             0 => StreamCmd::Start,
             1 if self.r.gen() => StreamCmd::Stop,
             2 => StreamCmd::Skip,
-            3 | 4 => StreamCmd::Run { id: self.r.gen_range(0..18) },
+            3 | 4 => StreamCmd::Run { id: self.r.gen_range(0..21) },
             6 => StreamCmd::Break { on: self.r.gen() },
             7 if self.r.gen() => StreamCmd::ResetGoal,
+            7 => StreamCmd::Came,
             5 => StreamCmd::Test { kind, amount: self.r.gen(), text: "!hi".into() },
             _ => {
                 let ev = StreamEvent {
@@ -223,7 +228,7 @@ impl Fuzz {
                     kind,
                     amount: self.r.gen_range(0..5),
                     currency: String::new(),
-                    text: (*["!hi", "1", "3", "\u{202e}", "!join 0000", "!joiné"].choose(&mut self.r).unwrap()).into(),
+                    text: (*["!hi", "1", "2", "!guess 1", "3", "\u{202e}", "!join 0000", "!joiné"].choose(&mut self.r).unwrap()).into(),
                     who: self.person(),
                     uid: String::new(),
                     sub: self.r.gen(),
@@ -437,7 +442,7 @@ impl Fuzz {
 
     fn kink_act(&mut self) -> KinkAct {
         let id = self.r.gen_range(0..9);
-        match self.r.gen_range(0..9) {
+        match self.r.gen_range(0..10) {
             0 => KinkAct::Inflate { part: *SwellPart::ALL.choose(&mut self.r).unwrap() },
             1 => KinkAct::Milk,
             2 => KinkAct::Command { id },
@@ -446,12 +451,13 @@ impl Fuzz {
             5 => KinkAct::Free { id },
             6 => KinkAct::Reward,
             7 => KinkAct::Punish,
+            8 => KinkAct::Answer { say: *[Answer::Yes, Answer::NotYet, Answer::Denied].choose(&mut self.r).unwrap() },
             _ => KinkAct::Left,
         }
     }
 
     fn kink(&mut self) -> KinkCmd {
-        match self.r.gen_range(0..10) {
+        match self.r.gen_range(0..14) {
             0 => KinkCmd::Swell { part: *SwellPart::ALL.choose(&mut self.r).unwrap() },
             1 => KinkCmd::Deflate,
             2 => KinkCmd::Milk,
@@ -460,6 +466,9 @@ impl Fuzz {
             6 => KinkCmd::Use,
             7 => KinkCmd::Wash,
             8 => KinkCmd::Try { punish: self.r.gen() },
+            10 | 11 => KinkCmd::Ask,
+            12 => KinkCmd::Came,
+            13 => KinkCmd::Care { on: self.r.gen_bool(0.3) },
             _ => KinkCmd::Reset,
         }
     }
@@ -673,8 +682,11 @@ impl Fuzz {
                 let (mut out, mut crystal) = (Vec::new(), 0);
                 for i in 0..ticks {
                     self.now += 50;
+                    // Aftercare and a break can begin at any tick, so what is felt is checked at each.
+                    let was = self.e.devices_allowed() || !self.e.body_quiet();
                     out.extend(self.e.flush());
                     let some = self.e.sps_tick(self.now).0;
+                    self.felt(&some, was);
                     let slow = some.iter().filter(|a| matches!(a, Action::Osc(OscOut::Height(_)))).count();
                     assert!(slow <= 1, "{slow} heights at once");
                     assert!(some.iter().all(|a| !matches!(a, Action::Osc(OscOut::Height(m)) if !(0.1..=100.0).contains(m))), "a height VRChat doesn't take");
@@ -695,7 +707,10 @@ impl Fuzz {
                         crystal = 0;
                     }
                     if i % 10 == 0 {
-                        out.extend(self.e.preg_tick(self.now));
+                        let was = self.e.devices_allowed() || !self.e.body_quiet();
+                        let some = self.e.preg_tick(self.now);
+                        self.felt(&some, was);
+                        out.extend(some);
                         // A kick on a toy ends with the first tick after a stop.
                         assert!(!self.e.body_quiet() || self.e.preg.felt == 0.0, "a kick is still felt");
                         out.extend(self.e.on_clock(self.now / 1000));
@@ -708,7 +723,23 @@ impl Fuzz {
         if !quiet {
             self.button(&out);
         }
+        if !quiet {
+            self.felt(&out, false);
+        }
         self.check(&out);
+    }
+
+    /// Nothing is felt that may not be, before or after it.
+    fn felt(&self, out: &[Action], was: bool) {
+        let still = self.e.body_quiet();
+        for a in out {
+            match a {
+                Action::Shock { .. } => assert!(was || self.e.devices_allowed() || !still, "a shock while the body is quiet"),
+                Action::Vest(VestCmd::Touch { .. } | VestCmd::Headpat | VestCmd::Boop) => assert!(was || self.e.devices_allowed() || !still, "{a:?}"),
+                Action::Vest(VestCmd::Belly(1..) | VestCmd::Deep(1..) | VestCmd::Heart(1..)) => assert!(was || !still, "{a:?}"),
+                _ => {}
+            }
+        }
     }
 
     /// Jackal's buttons must come up again, on an avatar that has them.
@@ -732,14 +763,15 @@ impl Fuzz {
             assert!(show.enabled && d.level() <= show.level, "the stream does more than it may: {d:?}");
             assert!(!self.e.on_break(), "it runs in a break: {d:?}");
         }
+        assert!(!self.e.caring() || self.e.fading() || self.e.integ.toy_levels.is_empty(), "a toy runs in aftercare");
         if self.e.on_break() || self.e.denied() {
-            assert!(self.e.integ.toy_levels.is_empty() || out.is_empty(), "a toy runs while it must not");
+            // The stream's own no stops them with the next tick.
+            assert!(self.e.integ.toy_levels.is_empty() || self.e.stops_next(), "a toy runs while it must not: break {}, answer {}, {:?}", self.e.on_break(), self.e.calm_denied(), self.e.integ.toy_levels);
         }
         let sum = &self.e.sps.book.with_now().total;
         assert!(sum.taken.is_finite() && sum.taken >= 0.0 && sum.fullest <= sum.taken + 1.0, "taken {} of {}", sum.fullest, sum.taken);
         let s = self.e.integrations().clone();
         // Viewers go by sharing and the locks. What comes by itself also stops for sleep and VRChat's Safe Mode.
-        let may = self.e.devices_allowed() || !self.e.body_quiet();
         assert!(!self.e.size_by_others() || !(safe || self.e.panel_lock), "someone else still makes the avatar grow");
         for a in out {
             let what = format!("{a:?}");
@@ -748,20 +780,17 @@ impl Fuzz {
             match a {
                 Action::Shock { intensity, duration_ms, .. } => {
                     let most = s.adult.openshock.shockers["sh1"].max_intensity.clamp(1, 100);
-                    assert!(may, "a shock while the body is quiet");
                     assert!(*intensity <= most && *duration_ms <= 30_000, "{a:?} over {most}");
                 }
                 Action::PressShockButton => assert!(self.e.devices_allowed()),
                 Action::Toy { toy, function, level } => {
                     assert!(level.is_finite() && (0.0..=1.0).contains(level), "{a:?}");
+                    assert!((0.0..=*level).contains(&self.e.toy_out(*level)), "easing makes it stronger");
                     self.toys.insert((toy.clone(), *function), *level);
                 }
                 Action::Estim(EstimCmd::Strength { channel, strength }) => {
                     assert!(self.e.devices_allowed() && *strength <= s.adult.coyote.max[usize::from(*channel)], "{a:?}");
                 }
-                Action::Vest(VestCmd::Touch { .. } | VestCmd::Headpat | VestCmd::Boop) => assert!(may, "{a:?}"),
-                // One thing happens a step, so what holds now held then.
-                Action::Vest(VestCmd::Belly(1..) | VestCmd::Deep(1..) | VestCmd::Heart(1..)) => assert!(!self.e.body_quiet(), "{a:?}"),
                 Action::Haptic(l) | Action::Ogb(l) => assert!(l.is_finite() && (0.0..=1.0).contains(l), "{a:?}"),
                 Action::Lock(c) => assert!(self.e.devices_allowed() && c.seconds != 0, "{a:?}"),
                 Action::Osc(OscOut::Param { name, value }) => {
@@ -801,7 +830,7 @@ impl Fuzz {
             let max = f32::from(if toy.starts_with("bp") { s.adult.toys.max_level } else { s.adult.lovense.max_level }.min(100)) / 100.0;
             let kick = self.e.preg.felt;
             assert!(l <= max + 1e-4, "{toy} runs at {l}, over the wearer's {max}");
-            assert!(self.e.devices_allowed() || kick > 0.0, "{toy} still runs at {l}: safe {safe}, sharing {}, lock {}", self.e.sharing, self.e.panel_lock);
+            assert!(self.e.devices_allowed() || self.e.fading() || kick > 0.0, "{toy} still runs at {l}: safe {safe}, sharing {}, lock {}", self.e.sharing, self.e.panel_lock);
         }
         let st = serde_json::to_string(&self.e.status()).unwrap();
         assert!(st.len() < 400_000, "the status is {} bytes", st.len());

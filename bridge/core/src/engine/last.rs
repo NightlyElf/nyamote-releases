@@ -94,6 +94,7 @@ impl Engine {
             live.kink.marks_on = f.kink.marks_on.clone();
             live.kink.leak_milk = f.kink.leak_milk.clone();
             live.kink.leak_heat = f.kink.leak_heat.clone();
+            live.kink.milk_with = f.kink.milk_with.clone();
             live.kink.finds = f.kink.finds.clone();
             (live.robot.robot, live.robot.light, live.robot.color) = (f.robot.robot, f.robot.light.clone(), f.robot.color.clone());
             (live.height.jackal, live.height.jackal_speed, live.height.jackal_fine) = (f.height.jackal, f.height.jackal_speed, f.height.jackal_fine);

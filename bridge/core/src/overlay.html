@@ -23,6 +23,9 @@
   .heart svg { width: 34px; fill: var(--accent); animation: beat 1s infinite; }
   .edge .bar { height: 26px; border-radius: 13px; }
   .edge .bar i { border-radius: 13px; }
+  .tug .bar { height: 26px; border-radius: 13px; position: relative; }
+  .tug .bar i { border-radius: 13px 0 0 13px; }
+  .tug .bar::after { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: 3px; margin-left: -1.5px; background: #fff; }
   .denied { border: 3px solid var(--accent); }
   .wheel { position: relative; width: 400px; height: 400px; margin: 26px auto 14px; }
   .disc { position: absolute; inset: 0; border-radius: 50%; border: 6px solid var(--card); animation: spin 5s cubic-bezier(.12, .6, .1, 1) forwards; }
@@ -82,6 +85,26 @@
       disc.style.background = `conic-gradient(${names.map((_, i) => `color-mix(in srgb, var(--accent) ${shade(i)}%, #17111f) ${i * part}deg ${(i + 1) * part}deg`).join(',')})`;
       disc.style.setProperty('--to', `${1800 - (win + .5) * part}deg`);
       return el('div', '', el('div', 'wheel', disc, el('div', 'pin')), el('div', 'card won big', names[win]));
+    },
+    tug: (s) => {
+      if (!s.tug || !s.now) return;
+      const c = card(row('1  Let them finish', '2  Deny'), bar((s.tug.pull + 100) / 200), row(el('span', 'small', `Pick a side in chat, then tip`), `${secs(s.now.ends)} s`));
+      c.className += ' tug';
+      return c;
+    },
+    guess: (s) => {
+      if (!s.guess) return;
+      const g = s.guess, b = g.best, clock = (n) => `${Math.floor(n / 60)}:${String(Math.floor(n % 60)).padStart(2, '0')}`;
+      if (b) return card(el('h2', '', 'They lasted'), el('div', 'big', clock(b.lasted)), row(b.who || 'Best guess', `${b.min} min`),
+        ...(b.picked ? [el('div', 'price', b.picked)] : b.prizes.length ? [el('div', 'small', `Winner, pick in chat: ${secs(b.until)} s`), ...b.prizes.map((p, n) => el('div', '', `${n + 1}  ${p}`))] : []));
+      const open = secs(g.closes);
+      return card(el('h2', '', 'How long will they last?'), el('div', 'big', clock(Math.max(0, Date.now() - g.from) / 1000)), row(open ? 'Type the minutes in chat' : 'No more guesses', open ? `${open} s` : many(g.guesses, 'guess', 'guesses')));
+    },
+    auction: (s) => {
+      if (!s.auction) return;
+      const a = s.auction, best = a.best ? sum({ kind: a.kind, amount: a.best, currency: a.currency }) : '';
+      if (a.won) return card(el('h2', '', 'Top tip'), row(a.who || 'The winner', best), el('div', 'small', 'Type !join and your code'));
+      return card(row(el('h2', '', `Top tip gets control for ${many(a.minutes, 'minute', 'minutes')}`), `${secs(a.until)} s`), best ? row(a.who || 'Highest', best) : el('div', 'small', 'No tip yet'));
     },
     top: (s) => {
       const of = q.get('of') || s.top[0]?.kind, list = s.top.filter((g) => g.kind === of);

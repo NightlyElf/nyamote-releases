@@ -13,6 +13,8 @@ use super::{Action, Engine};
 const TOP: f32 = 0.95;
 /// Toys that viewers use don't bring it further.
 const EDGE: f32 = 0.9;
+/// It sinks by itself: only told again from here, not back and forth.
+const BACK: f32 = 0.05;
 const IN: f32 = 0.05;
 /// Version 2 never goes below this with its erection locked.
 const KEPT: f32 = 0.51;
@@ -75,6 +77,8 @@ pub(super) struct Arousal {
     /// When to calm down, and whether the climax was ours.
     calm_at: Option<i64>,
     ours: bool,
+    /// How far it was before we brought it to the top for the cum effect alone.
+    before: Option<f32>,
     /// We say that they are touched.
     touching: bool,
     touch_at: i64,
@@ -87,9 +91,10 @@ impl Engine {
     }
 
     pub(super) fn refresh_arousal(&mut self) {
+        let on = self.integ.settings.adult.arousal.enabled || self.hard_by_arousal() || self.cum_by_arousal();
         let z = &mut self.arousal;
         (z.level, z.lock, z.touch, z.cap, z.keep, z.parts) = Default::default();
-        let Some(a) = self.avatar.as_ref().filter(|_| self.integ.settings.adult.arousal.enabled) else { return };
+        let Some(a) = self.avatar.as_ref().filter(|_| on) else { return };
         // Its versions write the same names with other capitals.
         let named = |name: &str, kind| a.params.values().find(|p| p.kind == kind && p.access.writable() && plain(&p.name).eq_ignore_ascii_case(name)).map(|p| p.name.clone());
         z.level = named("ZArousal", ParamKind::Float);
@@ -98,6 +103,11 @@ impl Engine {
         z.keep = named("ZLockErection", ParamKind::Bool);
         z.touch = named("ZisStimulated", ParamKind::Bool);
         z.parts = a.params.values().filter(|p| p.kind == ParamKind::Bool && plain(&p.name).starts_with("ZisStimulated") && words(plain(&p.name)).len() > 2).map(|p| p.name.clone()).collect();
+    }
+
+    /// What it is called on this avatar.
+    pub(super) fn arousal_level(&self) -> Option<String> {
+        self.arousal.level.clone()
     }
 
     /// How aroused the avatar is, if it keeps that.
@@ -129,6 +139,19 @@ impl Engine {
         }
     }
 
+    /// The cum effect of a pack that comes by it alone: to the top for a moment, and back. With the integration on,
+    /// `arousal_came` does it, and says no when the wearer doesn't want that.
+    pub(super) fn arousal_shoots(&mut self, out: &mut Vec<Action>, now: i64, ms: i64) -> bool {
+        let Some(level) = self.arousal.level.clone().filter(|_| !self.integ.settings.adult.arousal.enabled) else { return false };
+        let is = self.aroused().unwrap_or(1.0);
+        if is >= TOP || self.arousal_locked() || self.arousal_on(&self.arousal.cap) || self.arousal.last.is_some_and(|t| now - t < ONCE) {
+            return false;
+        }
+        self.own_set(out, &level, Value::Float(1.0));
+        (self.arousal.ours, self.arousal.last, self.arousal.calm_at, self.arousal.before) = (true, Some(now), Some(now + ms), Some(is.min(EDGE)));
+        true
+    }
+
     fn arousal_on(&self, name: &Option<String>) -> bool {
         name.as_ref().and_then(|l| self.avatar_value(l)).is_some_and(|v| v.as_f32() > 0.5)
     }
@@ -157,20 +180,23 @@ impl Engine {
             }
         }
         // One we started ends at once when it has to stop.
-        if self.arousal.calm_at.is_some_and(|t| now >= t || (stop && self.arousal.ours)) {
-            let lower = self.arousal.ours && stop || cfg.enabled && cfg.calm && !self.arousal_locked();
+        let ends = if self.arousal.before.is_some() { self.safe_mode || self.safety != 0 || !self.cum_by_arousal() } else { stop };
+        if self.arousal.calm_at.is_some_and(|t| now >= t || (ends && self.arousal.ours)) {
+            let before = self.arousal.before.take();
+            let lower = self.arousal.ours && ends || before.is_some() || cfg.enabled && cfg.calm && !self.arousal_locked();
             self.arousal.calm_at = None;
             if let (true, Some(level)) = (lower, self.arousal.level.clone()) {
                 let rest = if self.arousal_on(&self.arousal.keep) { KEPT } else { 0.0 };
-                self.own_set(out, &level, Value::Float(rest));
+                self.own_set(out, &level, Value::Float(before.unwrap_or(0.0).max(rest)));
             }
             self.arousal.ours = false;
         }
-        self.arousal_touch(out, &cfg, deepest, stop, now);
+        self.arousal_touch(out, &cfg, deepest, now);
+        let shown = cfg.enabled && self.arousal.level.is_some();
         let live = ArousalLive {
-            found: self.arousal.level.is_some(),
-            pct: self.aroused().map_or(0, |v| (v * 20.0).round() as u8 * 5),
-            locked: self.arousal_locked(),
+            found: shown,
+            pct: self.aroused().filter(|_| shown).map_or(0, |v| (v * 20.0).round() as u8 * 5),
+            locked: shown && self.arousal_locked(),
         };
         let new = live != self.arousal.live;
         if new {
@@ -181,12 +207,17 @@ impl Engine {
     }
 
     /// Tell the framework that they are touched, while a toy runs or someone is in.
-    fn arousal_touch(&mut self, out: &mut Vec<Action>, cfg: &ArousalSettings, deepest: f32, stop: bool, now: i64) {
+    fn arousal_touch(&mut self, out: &mut Vec<Action>, cfg: &ArousalSettings, deepest: f32, now: i64) {
         let Some(name) = self.arousal.touch.clone() else { return };
-        let toy = cfg.toys && self.viewer_toys() > 0.0 && self.aroused().is_some_and(|v| v < EDGE);
-        let hot = self.kink_arousal().is_some_and(|most| self.aroused().is_some_and(|v| v < most));
+        let below = |most: f32| self.aroused().is_some_and(|v| v < if self.arousal.touching { most } else { most - BACK });
+        let edge = below(EDGE);
+        let toy = cfg.enabled && cfg.toys && self.viewer_toys() > 0.0 && edge;
+        // Get hard goes by it on an avatar without anything else for that. It never brings a climax.
+        let hard = self.hard_by_arousal() && edge && self.stirs(now);
+        let hot = cfg.enabled && self.kink_arousal().is_some_and(below);
         // Not while it calms down after a finish.
-        let want = !stop && !self.arousal_locked() && self.arousal.calm_at.is_none() && (toy || hot || cfg.depth && deepest > IN);
+        let stop = self.safe_mode || self.safety != 0;
+        let want = !stop && !self.arousal_locked() && self.arousal.calm_at.is_none() && (toy || hard || hot || cfg.enabled && cfg.depth && deepest > IN);
         let is = self.avatar_value(&name).is_some_and(|v| v.as_f32() > 0.5);
         if want {
             // One of its own sensors letting go takes ours away too.
@@ -215,7 +246,8 @@ impl Engine {
             self.arousal_let_go(out, &name);
         }
         if let (true, Some(level)) = (std::mem::take(&mut self.arousal.ours), self.arousal.level.clone()) {
-            self.own_set(out, &level, Value::Float(0.0));
+            let before = self.arousal.before.take().unwrap_or(0.0);
+            self.own_set(out, &level, Value::Float(before));
         }
     }
 }
@@ -313,6 +345,28 @@ mod tests {
         r.level(1.0);
         assert!(only(&r.run(10), "ZArousal").is_empty());
         assert_eq!(r.came(), 0);
+    }
+
+    #[test]
+    fn get_hard_goes_by_it_also_while_the_integration_is_off() {
+        for on in [false, true] {
+            let mut r = Rig::new(|s| (s.adult.arousal.enabled, s.adult.arousal.count, s.adult.sps.reacts.hard) = (on, false, true));
+            assert!(only(&r.run(3), "ZisStimulated").is_empty());
+            r.deep(0.8);
+            assert_eq!(only(&r.run(1), "ZisStimulated"), [1.0]);
+            // Not up to a climax, and it lets go when it ends.
+            r.level(0.92);
+            assert_eq!(only(&r.run(1), "ZisStimulated"), [0.0]);
+            r.level(0.5);
+            assert_eq!(only(&r.run(1), "ZisStimulated"), [1.0]);
+            r.e.set_safe_mode(true);
+            assert_eq!(only(&r.run(1), "ZisStimulated"), [0.0]);
+            assert_eq!(r.e.arousal.live.found, on);
+        }
+        // An avatar with a slider of its own uses that.
+        let mut r = Rig::new(|s| (s.adult.arousal.enabled, s.adult.sps.reacts.hard, s.adult.sps.reacts.hard_param) = (false, true, "Cock_Throb".into()));
+        r.deep(0.8);
+        assert!(only(&r.run(2), "ZisStimulated").is_empty());
     }
 
     #[test]

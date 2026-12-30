@@ -29,8 +29,23 @@ impl Part {
 }
 
 /// Sizes in packs of cocks whose names don't say of what.
-const COCKS: &[&str] = &["MEAT_SCALE", "DnB_DSize", "EM Size", "FutaScale", "DemonDscale", "DragonDscale", "Nchin_ModelR_size", "Cock_Shaft", "sao scale"];
+const COCKS: &[&str] = &["MEAT_SCALE", "DnB_DSize", "EM Size", "FutaScale", "DemonDscale", "DragonDscale", "Nchin_ModelR_size", "Cock_Shaft", "sao scale", "Nchin_typeL_sizechan"];
 const BALLS: &[&str] = &["DnB_BSize", "DemonBscale", "DragonBscale", "HeftyBits/JunkBallSize", "Cock_Balls", "tama scale"];
+
+/// Packs that need another of their parameters to be sure: the part, its slider, and the other one.
+const PACKS: &[(Part, &str, &str)] = &[
+    (Part::Cock, "Horse/ShaftSize", "HorseRadial"),
+    (Part::Balls, "Horse/BallSize", "HorseRadial"),
+    // The whole of it is called a knot there.
+    (Part::Cock, "Knot_Size", "Knot_Erect"),
+];
+/// Sounds like the size of a cock, and is a tail that adjusts to one.
+const NO_COCK: &str = "DickSizeAdjust";
+
+fn of_pack(part: Part, params: &[(&str, ParamKind)]) -> Option<String> {
+    let has = |n: &str| params.iter().any(|(p, _)| crate::engine::plain(p) == n);
+    PACKS.iter().filter(|(p, _, with)| *p == part && has(with)).find_map(|(_, slider, _)| known(&[slider], params))
+}
 
 fn known(names: &[&str], params: &[(&str, ParamKind)]) -> Option<String> {
     params.iter().find(|(n, k)| *k == ParamKind::Float && names.contains(&crate::engine::plain(n))).map(|(n, _)| (*n).to_owned())
@@ -39,7 +54,7 @@ fn known(names: &[&str], params: &[(&str, ParamKind)]) -> Option<String> {
 /// The slider for the balls: by its words, or of a pack.
 pub fn balls<'a>(params: impl Iterator<Item = (&'a str, ParamKind)>) -> Option<String> {
     let all: Vec<_> = params.collect();
-    crate::species::balls_slider(all.iter().copied()).or_else(|| known(BALLS, &all))
+    of_pack(Part::Balls, &all).or_else(|| crate::species::balls_slider(all.iter().copied())).or_else(|| known(BALLS, &all))
 }
 
 impl Part {
@@ -55,7 +70,7 @@ impl Part {
             Part::Butt => by_words(&["butt", "ass", "booty", "hip", "hips", "glutes"], &[], false, params),
             Part::Thighs => by_words(&["thigh", "thighs"], &[], false, params).or_else(|| loosely(&["leg", "legs"], &all)),
             // Much on it is no size, such as how hard it is.
-            Part::Cock => by_words(&["cock", "penis", "dick"], &["ball", "balls", "testicles", "knot"], true, params).or_else(|| loosely(&["shaft"], &all)).or_else(|| known(COCKS, &all)),
+            Part::Cock => of_pack(self, &all).or_else(|| by_words(&["cock", "penis", "dick"], &["ball", "balls", "testicles", "knot"], true, params.filter(|p| p.0 != NO_COCK))).or_else(|| loosely(&["shaft"], &all)).or_else(|| known(COCKS, &all)),
             Part::Balls => balls(params),
         }
     }
@@ -145,8 +160,13 @@ mod tests {
         ] {
             assert_eq!(find(part, &["KnotSize", "FLARE", name]).as_deref(), Some(name));
         }
+        assert_eq!(find(Part::Balls, &["VF1_NSFW/Horsecock Menu/Customize/Testiclular Fortitude"]).as_deref(), Some("VF1_NSFW/Horsecock Menu/Customize/Testiclular Fortitude"));
+        let two = ["Dick Size", "Ball Size", "HorseRadial", "Horse/ShaftSize", "Horse/BallSize"];
+        assert_eq!([Part::Cock, Part::Balls].map(|p| find(p, &two).unwrap()), ["Horse/ShaftSize", "Horse/BallSize"], "both of the same one");
+        assert_eq!(find(Part::Cock, &["Knot_Size", "Knot_Erect"]).as_deref(), Some("Knot_Size"));
+        assert_eq!(find(Part::Cock, &["Knot_Size"]), None, "only a knot");
         for (part, name) in [
-            (Part::Breasts, "TinyBoob"), (Part::Breasts, "raruh_less_boobs"), (Part::Breasts, "Breast_Shrink"), (Part::Breasts, "BreastGap"), (Part::Breasts, "boobs_up"),
+            (Part::Cock, "DickSizeAdjust"), (Part::Breasts, "TinyBoob"), (Part::Breasts, "raruh_less_boobs"), (Part::Breasts, "Breast_Shrink"), (Part::Breasts, "BreastGap"), (Part::Breasts, "boobs_up"),
             (Part::Breasts, "Chest"), (Part::Breasts, "T_ChestType"), (Part::Breasts, "Chest Harness"), (Part::Butt, "AssBlush"), (Part::Butt, "FingerAss"),
             (Part::Butt, "hip_small"), (Part::Butt, "Slimmer Hips"), (Part::Butt, "Save/1/ButtSize"), (Part::Thighs, "Legs"), (Part::Thighs, "AvatarLimbScaling_Legs"),
             (Part::Thighs, "LEGS SAT"), (Part::Thighs, "Leg Strap"), (Part::Belly, "belly_flat"), (Part::Cock, "Shaft"),

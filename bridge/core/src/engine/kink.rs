@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::time::Instant;
 
 use nyamote_protocol::bridge::{BridgeMsg, EstimStep, NoticeLevel};
-use nyamote_protocol::kink::{Bond, Bonds, Collar, HeatKind, KinkAct, KinkItem, KinkStatus, Milk, Pet, Swell, SwellNow, SwellPart, Uses};
+use nyamote_protocol::kink::{Bond, Bonds, Collar, Answer, HeatKind, KinkAct, KinkItem, KinkStatus, Milk, Pet, Swell, SwellNow, SwellPart, Uses};
 use nyamote_protocol::rules::{is_reserved, PREG_EXTRA};
 use nyamote_protocol::value::{ParamKind, Value};
 use serde::{Deserialize, Serialize};
@@ -19,12 +19,14 @@ use crate::integrations::vest::{At, VestCmd};
 use crate::integrations::xsoverlay::Topic;
 use crate::integrations::ToySource;
 use crate::nearby::{say, Signal, COMMANDS};
-use crate::kink::{bondage, Also, BondItem, MAX_ALSO, marks, squeezer, tidy, Book, Deal, Felt, KinkSettings, UseWhat, WordDoes, MAX_BUZZ_S, MAX_SET_S, SQUEEZE_MS};
+use crate::kink::{finds, milk_systems, Also, BondItem, Find, MAX_ALSO, marks, said, squeezer, tidy, Book, Deal, Felt, KinkSettings, UseWhat, WordDoes, MAX_WORDS, MAX_BUZZ_S, MAX_SET_S, SQUEEZE_MS};
 use crate::pregnancy::Plan;
 use crate::shape::Part;
 use crate::speech::State;
 use crate::spstats::day_of;
 use crate::vore::clean_name;
+
+mod milk;
 
 const SEND_EVERY: i64 = 1_000;
 const SHOW_EVERY: i64 = 500;
@@ -40,6 +42,8 @@ const VISIT: i64 = 10_000;
 const VISIT_OVER: i64 = 120_000;
 /// Once the wearer freed themself, it can't be locked on again for this long.
 const FREED: i64 = 600_000;
+/// How long a system gets to wake up before its pose is set.
+const WAKE: i64 = 500;
 /// The same word again.
 const WORD_GAP: i64 = 1_500;
 /// A command without a time is shown this long.
@@ -103,6 +107,11 @@ pub enum KinkCmd {
     Learn { on: bool },
     /// Do something to whoever stands close, as the avatar's menu does.
     Near { n: u8 },
+    /// "Can I cum?"
+    Ask,
+    /// They finished. For when nothing else notices it.
+    Came,
+    Care { on: bool },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -127,8 +136,10 @@ pub struct KinkLive {
     /// What leaks when full of milk, and in heat.
     pub leak_milk: Option<String>,
     pub leak_heat: Option<String>,
+    /// Milk systems on this avatar.
+    pub milk_with: Vec<&'static str>,
     /// Toggles that look like bondage and aren't in the list yet.
-    pub finds: Vec<KinkFind>,
+    pub finds: Vec<Find>,
     /// Watching what the wearer's menu changes, and what did so far.
     pub learning: bool,
     pub learned: Vec<Also>,
@@ -140,6 +151,7 @@ pub struct KinkLive {
     pub heard: Option<(String, i64)>,
     /// The last thing someone did.
     pub last: Option<(String, i64)>,
+    pub calm: super::calm::CalmLive,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -147,12 +159,6 @@ pub struct KinkPart {
     pub part: SwellPart,
     pub slider: Option<String>,
     pub pct: u8,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct KinkFind {
-    pub name: &'static str,
-    pub param: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -169,6 +175,7 @@ enum By {
     Word(usize),
     Bond(u32),
     Leak,
+    Estrus,
 }
 
 /// A parameter that is held for a while.
@@ -179,6 +186,8 @@ struct Held {
     value: f32,
     from: i64,
     until: Option<i64>,
+    /// Not set before then.
+    after: i64,
     by: By,
 }
 
@@ -205,6 +214,7 @@ struct Buzz {
 #[derive(Debug, Default)]
 pub(super) struct Kink {
     book: Book,
+    tie: milk::Tie,
     pub live: KinkLive,
     /// In heat now.
     heat: bool,
@@ -225,7 +235,8 @@ pub(super) struct Kink {
     /// What leaks on this avatar, full of milk and in heat, and when it does again.
     leaks: [Option<String>; 2],
     leak_at: [i64; 2],
-    finds: Vec<KinkFind>,
+    milk_with: Vec<&'static str>,
+    finds: Vec<Find>,
     /// Until when we watch what changes, and what did: how often, and its value.
     learn: Option<(i64, Vec<(Also, u8)>)>,
     /// Which bonds are on, whoever put them on. `None`: the avatar was loaded since.
@@ -273,6 +284,7 @@ fn gap(act: KinkAct) -> (&'static str, i64) {
         KinkAct::Treat => ("treat", 1_000),
         KinkAct::Bond { .. } | KinkAct::Free { .. } => ("bond", 500),
         KinkAct::Reward | KinkAct::Punish => ("deal", 10_000),
+        KinkAct::Answer { .. } => ("answer", 1_000),
         KinkAct::Left => ("left", 0),
     }
 }
@@ -317,14 +329,20 @@ impl Engine {
         }
         let toggles: Vec<&str> = self.avatar.iter().flat_map(|a| a.params.values()).filter(|p| p.kind == ParamKind::Bool && p.access.writable() && !is_reserved(&p.name)).map(|p| p.name.as_str()).collect();
         let leak = |on: bool, pick: &str, milk: bool| if on { super::cum::drip(&toggles, pick, milk) } else { None };
-        let leaks = [leak(cfg.is(|c| c.milk.on && c.milk.leak), &cfg.milk.leak_param, true), leak(cfg.is(|c| c.heat.on && c.heat.leak), &cfg.heat.leak_param, false)];
-        let known = |n: &str| cfg.bonds.list.iter().flat_map(BondItem::sets).any(|(p, _)| super::plain(p.trim()) == super::plain(n));
+        let full = cfg.is(|c| c.milk.on && c.milk.leak);
+        let known = milk::drip(&toggles).filter(|_| full && cfg.milk.leak_param.trim().is_empty());
+        let leaks = [known.or_else(|| leak(full, &cfg.milk.leak_param, true)), leak(cfg.is(|c| c.heat.on && c.heat.leak), &cfg.heat.leak_param, false)];
+        // A number is one pose of many, so its value counts too.
+        let known = |f: &Find| cfg.bonds.list.iter().flat_map(BondItem::sets).any(|(p, v)| super::plain(p.trim()) == super::plain(&f.param) && (f.more.is_empty() || (v - f.value).abs() < 0.5));
         let finds = if cfg.is(|c| c.bonds.on) {
-            bondage(toggles.iter().copied().filter(|n| !known(n) && !n.starts_with("Nyamote/"))).into_iter().map(|(name, param)| KinkFind { name, param }).collect()
+            let all = self.avatar.iter().flat_map(|a| a.params.values()).filter(|p| p.access.writable() && !is_reserved(&p.name) && !p.name.starts_with("Nyamote/"));
+            finds(all.map(|p| (p.name.as_str(), p.kind))).into_iter().filter(|f| !known(f)).collect()
         } else {
             Vec::new()
         };
-        (self.kink.leaks, self.kink.finds) = (leaks, finds);
+        let milk_with = milk_systems(self.avatar.iter().flat_map(|a| a.params.values()).map(|p| p.name.as_str()));
+        (self.kink.leaks, self.kink.finds, self.kink.milk_with) = (leaks, finds, milk_with);
+        self.milk_refresh(&cfg);
         self.kink.shown_at = 0;
     }
 
@@ -334,11 +352,12 @@ impl Engine {
         self.kink.doing = None;
         self.kink.marked = None;
         self.kink.worn = None;
+        self.milk_loaded();
     }
 
     /// This one is ours for now, so viewers can't move it.
     pub(super) fn kink_holds(&self, name: &str) -> bool {
-        self.kink.held.iter().any(|h| h.param == name)
+        self.kink.held.iter().any(|h| h.param == name) || self.milk_has(name)
     }
 
     /// The wearer's own value of it.
@@ -353,7 +372,8 @@ impl Engine {
 
     /// A value from VRChat of something we hold. The wearer changing it in their menu frees it.
     pub(super) fn kink_param(&mut self, name: &str, value: Value) {
-        if !self.kink_holds(name) {
+        // One that still waits for its switch isn't ours yet.
+        if !self.kink.held.iter().any(|h| h.param == name && h.after <= self.kink.now) {
             return;
         }
         let Some(a) = &self.avatar else { return };
@@ -369,6 +389,7 @@ impl Engine {
                 // One that sets several things comes off as a whole.
                 self.kink.held.retain(|h| h.by != By::Bond(id));
             }
+            self.kink.tie.left |= h.by == By::Estrus;
         }
         self.kink.shown_at = 0;
     }
@@ -469,6 +490,7 @@ impl Engine {
         let mut out = Vec::new();
         if act == KinkAct::Left {
             self.kink_let_go(&mut out);
+            self.calm_left();
             return out;
         }
         if self.devices_allowed() && self.kink_status().is_some_and(|s| s.allows(act, collar)) {
@@ -601,6 +623,14 @@ impl Engine {
                 self.kink_deal(out, deal, true, inst);
                 format!("{name} {what} you")
             }
+            KinkAct::Answer { say } => {
+                self.calm_answer(out, say);
+                format!("{name} says: {}", match say {
+                    Answer::Yes => "Yes",
+                    Answer::NotYet => "Not yet",
+                    Answer::Denied => "Denied",
+                })
+            }
             KinkAct::Left => return,
         };
         self.kink.did.insert(what, now);
@@ -614,6 +644,7 @@ impl Engine {
             KinkAct::Command { .. } => ("A command", 0),
             KinkAct::Treat => ("Good pet", 5),
             KinkAct::Bond { .. } | KinkAct::Free { .. } => ("Bondage", 0),
+            KinkAct::Answer { .. } => ("You asked", 0),
             _ => ("Your collar", 0),
         };
         self.vr(out, Topic::Kinks, pause, title, text);
@@ -634,6 +665,14 @@ impl Engine {
                 sets.push((n, v));
             }
         }
+        // A system that wakes up starts at its first pose, so its switch goes on before the pose is set.
+        let is = |s: &(String, f32)| self.avatar_value(&s.0).is_some_and(|v| (v.as_f32() - s.1).abs() < 0.01);
+        let bool = |n: &str| self.avatar.as_ref().and_then(|a| a.params.get(n)).is_some_and(|p| p.kind == ParamKind::Bool);
+        let wakes = sets.iter().skip(1).any(|s| bool(&s.0) && !is(s));
+        // Pressed again meanwhile: it is still waking up.
+        let waits = self.kink.held.iter().filter(|h| h.param == sets[0].0).map(|h| h.after).max().unwrap_or(now);
+        let first = if wakes { now + WAKE } else { waits.clamp(now, now + WAKE) };
+        let after = |i: usize| if i == 0 { first } else { now };
         let most = i64::from(item.max()) * 60_000;
         // Pressing it again changes the time, but never past the wearer's maximum since it went on.
         let from = self.kink.held.iter().find(|h| h.by == By::Bond(id)).map_or(now, |h| h.from);
@@ -641,7 +680,7 @@ impl Engine {
         // Another one that moves the same parameter makes room as a whole: two poses of one system.
         let others: Vec<By> = self.kink.held.iter().filter(|h| matches!(h.by, By::Bond(_)) && sets.iter().any(|s| s.0 == h.param)).map(|h| h.by).collect();
         self.kink.held.retain(|h| h.by != By::Bond(id) && !others.contains(&h.by) && !sets.iter().any(|s| s.0 == h.param));
-        self.kink.held.extend(sets.into_iter().map(|(param, value)| Held { param, value, from, until: Some(until), by: By::Bond(id) }));
+        self.kink.held.extend(sets.into_iter().enumerate().map(|(i, (param, value))| Held { param, value, from, until: Some(until), after: after(i), by: By::Bond(id) }));
         Some((tidy(&item.name), (until - now) / 1000))
     }
 
@@ -666,7 +705,7 @@ impl Engine {
         }
         let now = self.kink.now;
         self.kink.held.retain(|h| h.param != param);
-        self.kink.held.push(Held { param, value, from: now, until: (secs > 0).then_some(now + secs * 1000), by });
+        self.kink.held.push(Held { param, value, from: now, until: (secs > 0).then_some(now + secs * 1000), after: now, by });
     }
 
     #[cfg(test)]
@@ -675,7 +714,7 @@ impl Engine {
     }
 
     /// What the holder's button does. Each device has its own limits, and they hold here too.
-    fn kink_deal(&mut self, out: &mut Vec<Action>, deal: &Deal, lock: bool, inst: Instant) {
+    pub(super) fn kink_deal(&mut self, out: &mut Vec<Action>, deal: &Deal, lock: bool, inst: Instant) {
         if deal.buzz > 0 {
             self.kink_buzz(out, deal.buzz, deal.buzz_s);
         }
@@ -687,6 +726,16 @@ impl Engine {
         if lock && deal.lock_min != 0 {
             self.kink_lock(out, i64::from(deal.lock_min) * 60, inst);
         }
+    }
+
+    /// One of them still plays.
+    pub(super) fn kink_deals(&self) -> bool {
+        self.kink.buzz.is_some() || self.kink.estim.is_some()
+    }
+
+    /// Something changed that the window and the panels should see.
+    pub(super) fn kink_soon(&mut self) {
+        self.kink.shown_at = 0;
     }
 
     /// The e-stim box runs for a moment, below the wearer's maximum of each channel. Not while a viewer uses it.
@@ -832,15 +881,23 @@ impl Engine {
         self.kink_let_go(out);
         self.kink.held.retain(|h| matches!(h.by, By::Word(_)));
         self.kink.doing = None;
+        self.calm_quiet();
         self.kink_params(out);
     }
 
     // ---- trigger words ----
 
-    /// What to listen for. Empty: nothing.
+    /// What to listen for. Empty: nothing. The question comes after all words there can be, so its place never moves.
     pub(super) fn kink_phrases(&self) -> Vec<String> {
         let c = self.kink_cfg();
-        if self.integ.settings.speech.enabled && c.is(|c| c.words.on) { c.words.phrases() } else { Vec::new() }
+        let on = self.integ.settings.speech.enabled;
+        let mut all = if on && c.is(|c| c.words.on) { c.words.phrases() } else { Vec::new() };
+        let ask = said(&c.ask.phrase);
+        if on && c.is(|c| c.ask.on) && !ask.is_empty() && !all.contains(&ask) {
+            all.resize(MAX_WORDS, String::new());
+            all.push(ask);
+        }
+        all
     }
 
     pub(super) fn kink_ear(&mut self, state: State) {
@@ -855,8 +912,12 @@ impl Engine {
     pub(super) fn on_kink_word(&mut self, n: usize, out: &mut Vec<Action>) {
         // It may have been turned off while the word was on its way.
         let Some(phrase) = self.kink_phrases().get(n).filter(|p| !p.is_empty()).cloned() else { return };
-        let Some(word) = self.kink_cfg().words.list.get(n).cloned() else { return };
         let now = self.kink.now;
+        if n == MAX_WORDS {
+            self.kink.live.heard = Some((phrase, now));
+            return self.calm_ask(out);
+        }
+        let Some(word) = self.kink_cfg().words.list.get(n).cloned() else { return };
         if word.does != WordDoes::Stop && self.kink.said.get(&n).is_some_and(|t| (0..WORD_GAP).contains(&(now - t))) {
             return;
         }
@@ -891,6 +952,7 @@ impl Engine {
             }
             WordDoes::Buzz => self.kink_buzz(out, word.power, word.secs),
             WordDoes::Break => self.stream_pause(out, None),
+            WordDoes::Care => self.care_start(out),
         }
         self.kink_params(out);
     }
@@ -921,6 +983,18 @@ impl Engine {
             KinkCmd::Learn { on } => {
                 self.kink.learn = on.then(|| (now + LEARN, Vec::new()));
                 self.kink.shown_at = 0;
+                return out;
+            }
+            KinkCmd::Ask => {
+                self.calm_ask(&mut out);
+                return out;
+            }
+            KinkCmd::Came => {
+                self.close_came(&mut out);
+                return out;
+            }
+            KinkCmd::Care { on } => {
+                if on { self.care_start(&mut out) } else { self.care_end() }
                 return out;
             }
             KinkCmd::Swell { part } if cfg.swell.on => self.kink.book.swell(&cfg.swell, part, cfg.swell.step()),
@@ -997,6 +1071,7 @@ impl Engine {
             self.kink_estim_off(out);
         }
         self.kink_leak(&cfg, now);
+        self.milk_tick(out, &cfg);
         self.kink_wear(out, &cfg);
         if self.kink.learn.as_ref().is_some_and(|l| !(0..=LEARN).contains(&(l.0 - now)) || !cfg.is(|c| c.bonds.on)) {
             self.kink.learn = None;
@@ -1004,12 +1079,14 @@ impl Engine {
         }
         // What is over, or was switched off.
         let ends = self.kink.held.len();
+        let estrus = heat && !self.body_quiet();
         self.kink.held.retain(|h| {
             let on = match h.by {
                 By::Command => cfg.is(|c| c.pet.on),
                 By::Word(n) => cfg.is(|c| c.words.on && n < c.words.list.len()),
                 By::Bond(id) => cfg.is(|c| c.bonds.on && c.bonds.items().any(|b| b.id == id)),
                 By::Leak => cfg.is(|c| c.milk.on && c.milk.leak || c.heat.on && c.heat.leak),
+                By::Estrus => estrus,
             };
             on && h.until.is_none_or(|t| now < t)
         });
@@ -1078,10 +1155,15 @@ impl Engine {
         let k = &mut self.kink;
         let held = &k.held;
         k.hold.back(a, out, |n| !held.iter().any(|h| h.param == n));
-        for h in &k.held {
+        // The second is for a clock that was set back.
+        for h in k.held.iter().filter(|h| k.now >= h.after || h.after - k.now > WAKE) {
             k.hold.set(a, out, &h.param, |_| h.value, k.now);
         }
-        // VRChat's echo is no change, so the panels hear it here.
+        self.kink_tell(out, from);
+    }
+
+    /// VRChat's echo of what we just set is no change, so the panels hear it here.
+    fn kink_tell(&mut self, out: &[Action], from: usize) {
         let sets: Vec<(String, Value)> = out[from..].iter().filter_map(|x| if let Action::Osc(OscOut::Param { name, value }) = x { Some((name.clone(), *value)) } else { None }).collect();
         for (name, value) in sets {
             if !self.blocked(&name) && !self.suppressed.contains(&name) {
@@ -1151,6 +1233,7 @@ impl Engine {
             return None;
         }
         let (k, b) = (&self.kink, &self.kink.book);
+        let (ask, care) = self.calm_status();
         let secs = |ms: i64| ms.div_euclid(1000);
         Some(KinkStatus {
             swell: c.swell.on.then(|| Swell {
@@ -1178,6 +1261,8 @@ impl Engine {
             }),
             uses: (c.uses.on && c.uses.show).then_some(Uses { marks: b.marks, total: b.used }),
             collar: c.collar.on.then(|| Collar { reward: c.collar.reward.any(), punish: c.collar.punish.any() }),
+            ask,
+            care,
         })
     }
 
@@ -1228,6 +1313,7 @@ impl Engine {
                 marks_on: k.marks.clone(),
                 leak_milk: k.leaks[0].clone(),
                 leak_heat: k.leaks[1].clone(),
+                milk_with: k.milk_with.clone(),
                 finds: k.finds.clone(),
                 learning: k.learn.is_some(),
                 // What is off again at the end was only tried.
@@ -1236,6 +1322,7 @@ impl Engine {
                 unknown: k.live.unknown.clone(),
                 heard: k.live.heard.clone(),
                 last: k.live.last.clone(),
+                calm: self.calm_live(),
             }
         } else {
             KinkLive { ear: k.live.ear.clone(), ..KinkLive::default() }
@@ -1257,7 +1344,7 @@ impl Engine {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::tests::{desc_with, ready};
     use super::*;
     use crate::integrations::{Event, IntegrationSettings, ShockerCaps};
@@ -1269,7 +1356,7 @@ mod tests {
     use nyamote_protocol::kink::KinkWho;
 
     const T0: i64 = 1_790_000_000_000;
-    const TOY: &str = "bp:0";
+    pub const TOY: &str = "bp:0";
     const PARAMS: &[(&str, ParamKind)] = &[
         ("Belly Size", ParamKind::Float),
         ("Boob Size", ParamKind::Float),
@@ -1281,13 +1368,13 @@ mod tests {
         ("OGB/Orf/Pussy/PenOthers", ParamKind::Float),
     ];
 
-    struct Rig {
-        e: Engine,
+    pub struct Rig {
+        pub e: Engine,
         now: i64,
     }
 
     impl Rig {
-        fn new(change: impl Fn(&mut KinkSettings)) -> Self {
+        pub fn new(change: impl Fn(&mut KinkSettings)) -> Self {
             let mut e = ready();
             let mut s = IntegrationSettings::default();
             s.speech.enabled = true;
@@ -1313,7 +1400,7 @@ mod tests {
             r
         }
 
-        fn run(&mut self, secs: i64) -> Vec<Action> {
+        pub fn run(&mut self, secs: i64) -> Vec<Action> {
             (0..secs * 20)
                 .flat_map(|_| {
                     self.now += 50;
@@ -1322,29 +1409,29 @@ mod tests {
                 .collect()
         }
 
-        fn skip(&mut self, secs: i64) -> Vec<Action> {
+        pub fn skip(&mut self, secs: i64) -> Vec<Action> {
             self.now += secs * 1000;
             self.run(1)
         }
 
-        fn act(&mut self, act: KinkAct, collar: bool) -> Vec<Action> {
+        pub fn act(&mut self, act: KinkAct, collar: bool) -> Vec<Action> {
             self.e.on_server(ServerMsg::Kink { name: "Fox\n".into(), collar, act }, Instant::now())
         }
 
-        fn say(&mut self, n: usize) -> Vec<Action> {
+        pub fn say(&mut self, n: usize) -> Vec<Action> {
             self.e.on_integration(Event::Speech(SpeechEvent::Word(n)), Instant::now())
         }
 
-        fn val(&self, name: &str) -> f32 {
+        pub fn val(&self, name: &str) -> f32 {
             self.e.avatar.as_ref().unwrap().values[name].as_f32()
         }
 
-        fn change(&mut self, f: impl Fn(&mut KinkSettings)) {
+        pub fn change(&mut self, f: impl Fn(&mut KinkSettings)) {
             self.settings(|s| f(&mut s.adult.kink));
         }
 
         /// As the window does it.
-        fn settings(&mut self, f: impl Fn(&mut IntegrationSettings)) {
+        pub fn settings(&mut self, f: impl Fn(&mut IntegrationSettings)) {
             let mut s = self.e.integrations().clone();
             f(&mut s);
             self.e.set_integrations(s);
@@ -1743,7 +1830,7 @@ mod tests {
     fn bondage_on_the_avatar_is_offered_until_it_is_in_the_list() {
         let mut r = Rig::new(|k| (k.bonds.on, k.bonds.list) = (true, Vec::new()));
         r.run(1);
-        assert_eq!(r.e.kink.live.finds, [KinkFind { name: "Cuffs", param: "Cuffs".into() }]);
+        assert_eq!(r.e.kink.live.finds, [Find { name: "Cuffs", param: "Cuffs".into(), value: 1.0, more: Vec::new() }]);
         r.change(|k| k.bonds.list = vec![BondItem { id: 1, name: "Mine".into(), param: "VF3_Cuffs".into(), ..Default::default() }]);
         r.run(1);
         assert!(r.e.kink.live.finds.is_empty());
@@ -1765,8 +1852,13 @@ mod tests {
     fn a_system_with_poses_goes_on_and_off_as_a_whole() {
         let mut r = poses();
         r.act(KinkAct::Bond { id: 1, mins: 5 }, false);
-        assert_eq!((r.val("State"), r.val("Bind/Enabled")), (3.0, 1.0));
+        assert_eq!((r.val("State"), r.val("Bind/Enabled")), (0.0, 1.0), "the switch first");
+        r.act(KinkAct::Bond { id: 1, mins: 6 }, false);
+        assert_eq!(r.val("State"), 0.0, "also when it is pressed again");
+        // What the system says while it wakes up doesn't free them.
+        r.e.on_param("State", Value::Int(0));
         r.run(1);
+        assert_eq!((r.val("State"), r.val("Bind/Enabled")), (3.0, 1.0));
         assert_eq!(r.e.kink.live.bonds.len(), 1, "one line for it");
         r.act(KinkAct::Bond { id: 2, mins: 5 }, false);
         assert_eq!((r.val("State"), r.val("Bind/Enabled")), (5.0, 1.0));
@@ -1786,8 +1878,38 @@ mod tests {
         let mut r = poses();
         r.change(|k| k.bonds.list[0].more = vec![Also { param: "State".into(), value: 1.0 }, Also { param: "Gone".into(), value: 1.0 }]);
         r.act(KinkAct::Bond { id: 1, mins: 5 }, false);
+        r.run(1);
         assert_eq!(r.val("State"), 3.0);
         assert!(!r.run(1).iter().any(|a| matches!(a, Action::Osc(OscOut::Param { .. }))), "and stays");
+    }
+
+    #[test]
+    fn freed_before_the_pose_came_means_no_pose() {
+        let mut r = poses();
+        r.act(KinkAct::Bond { id: 1, mins: 5 }, false);
+        r.e.set_safe_mode(true);
+        r.run(2);
+        assert_eq!((r.val("State"), r.val("Bind/Enabled")), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_pose_of_a_known_system_is_offered_until_it_is_in_the_list() {
+        let mut r = Rig::new(|k| (k.bonds.on, k.bonds.list) = (true, Vec::new()));
+        r.e.on_avatar(desc_with(&[("BindSystem_Mode", ParamKind::Int), ("BindSystem_Enabled", ParamKind::Bool), ("BindSystem_Rope", ParamKind::Bool)]));
+        r.run(1);
+        let f = r.e.kink.live.finds.clone();
+        assert_eq!(f.len(), 8);
+        r.change(|k| k.bonds.list = vec![BondItem { id: 1, name: f[3].name.into(), param: f[3].param.clone(), value: f[3].value, max_min: 10, more: f[3].more.clone() }]);
+        r.run(1);
+        assert!(r.e.kink.live.finds.len() == 7 && !r.e.kink.live.finds.contains(&f[3]));
+        r.act(KinkAct::Bond { id: 1, mins: 5 }, false);
+        r.run(1);
+        assert_eq!((r.val("BindSystem_Mode"), r.val("BindSystem_Enabled")), (4.0, 1.0));
+        // Someone pulls the chains in game.
+        r.run(3);
+        r.e.on_param("BindSystem_Mode", Value::Int(0));
+        r.run(1);
+        assert_eq!((r.val("BindSystem_Mode"), r.val("BindSystem_Enabled")), (0.0, 0.0));
     }
 
     #[test]

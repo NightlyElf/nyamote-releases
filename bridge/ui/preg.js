@@ -246,10 +246,18 @@ const pregPage = (() => {
     return { t, phase: i, name, phaseT: (t - from) / (to - from), left: (to - t) * length, next: PHASES[(i + 1) % PHASES.length][0],
       when: n ? `${unit} ${Math.floor(t * n) + 1} of ${n}` : `${Math.round(t * 100)}%`, fertile: t >= 10 / 28 && t < 16 / 28 };
   }
-  /** The womb in this phase, the same as in web/src/lib/components/CycleArt.svelte. There is only an anime style of it. */
+  /** The womb in this phase: the same pictures as in web/src/lib/components/CycleArt.svelte, or the womb cut open. */
   function cycleArt({ phase, t }) {
     const [name, alt, over, shown, mask] = [['period-heavy', 'The womb during a period', 'period-light', t, 'period-heavy'], ['empty', 'The womb after a period', null, 0, 'empty'],
       ['ovulation', 'An egg cell, ready', null, 0, 'ovulation'], ['empty', 'The womb with a thick, soft lining', 'luteal', Math.min(1, 0.4 + t * 2), 'empty']][phase];
+    if (integ?.adult.pregnancy.cutaway) {
+      // Always the same womb, with see-through layers on it. The wearer's colour is under the blood and the egg cell.
+      const layer = (file, opacity = 1) => el('img', { class: 'layer', src: `womb/cut/${file}.webp`, alt: '', style: `opacity: ${opacity}` });
+      return el('div', { class: 'preg-art' }, el('img', { src: 'womb/cut/empty.webp', alt, width: '800', height: '600' }),
+        phase === 3 && layer('luteal', shown),
+        color() && el('div', { class: 'tint', style: `background: ${color()}; mask-image: url(womb/cut/tint/empty.webp)` }),
+        ...(phase === 0 ? [layer('period-heavy', 1 - t), layer('period-light')] : phase === 2 ? [layer('ovulation')] : []));
+    }
     return el('div', { class: 'preg-art' }, el('img', { src: `womb/anime/${name}.webp`, alt, width: '800', height: '600' }),
       over && el('img', { class: 'layer', src: `womb/anime/${over}.webp`, alt: '', style: `opacity: ${shown}` }),
       color() && el('div', { class: 'tint', style: `background: ${color()}; mask-image: url(womb/anime/tint/${mask}.webp)` }));

@@ -289,6 +289,7 @@ impl Engine {
         self.count_depth(deepest, Instant::now());
         self.cocks_watch(&zones, &depths, now);
         self.preg_watch(&mut out, &zones, &depths, now);
+        self.calm_tick(&mut out, now);
         let kink = self.kink_tick(&mut out, &zones, &depths, now);
         let vore = self.vore_tick(&mut out, &zones, &depths, now) || kink;
         self.cum_tick(&mut out, &zones, &depths, now);
@@ -365,6 +366,8 @@ impl Engine {
         if closed && self.sps.book.total.sessions > sessions {
             self.sps_news(&mut out, &records);
         }
+        let by_arousal = self.arousal_level().filter(|_| self.hard_by_arousal());
+        let cum_arousal = self.arousal_level().filter(|_| self.cum_by_arousal());
         let s = &mut self.sps;
         if !due && !closed {
             return (out, vore);
@@ -384,9 +387,9 @@ impl Engine {
             tall,
             full: percent(once.iter().map(|s| s.full as f32).sum::<f32>() / once.len().max(1) as f32),
             cocks: if shots.len() > 1 { s.cocks.iter().zip(&shots).map(|(c, s)| CockLive { name: c.name.clone(), shot: s.ml, full: percent(s.full as f32) }).collect() } else { Vec::new() },
-            effect: self.cum.shown(),
+            effect: self.cum.shown().or(cum_arousal),
             throb: self.react.parts.throb.clone().or_else(|| self.react.parts.throb_speed.clone()),
-            erect: self.react.parts.erect.as_ref().map(|e| e.name.clone()),
+            erect: self.react.parts.erect.as_ref().map(|e| e.name.clone()).or(by_arousal),
             condom: self.react.parts.fill.as_ref().map(|f| f.0.clone()),
             rev: s.live.rev,
         };

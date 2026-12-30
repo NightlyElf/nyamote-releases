@@ -111,6 +111,7 @@ fn view(s: &Status, adult: bool) -> Json_ {
         "queue": l.queue.iter().filter(|q| ok(q.nsfw)).map(|q| json!([q.name, q.times])).collect::<Vec<_>>(),
         "vote": if now.is_some() { json!(l.vote) } else { json!([]) },
         "wheel": l.wheel.as_ref().filter(|_| now.is_some()),
+        "auction": l.auction.as_ref().filter(|a| ok(a.nsfw)),
         "top": l.top.iter().map(gave).collect::<Vec<_>>(),
         "latest": l.latest.as_ref().map(gave),
         "heart": i.heart_rate,
@@ -118,6 +119,8 @@ fn view(s: &Status, adult: bool) -> Json_ {
     });
     if adult {
         v["edge"] = json!(l.edge);
+        v["tug"] = json!(l.tug);
+        v["guess"] = json!(l.guess);
         v["counted"] = json!({ "thrusts": l.counted.thrusts, "came": l.counted.came, "inside": l.counted.inside, "full": i.sps.full });
         v["belly"] = json!(i.pregnancy.as_ref().filter(|p| p.pregnant).map(|p| json!({ "week": p.week10.map(|w| w / 10), "progress": p.progress, "babies": p.children })));
         // How many, never who.

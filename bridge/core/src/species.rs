@@ -71,7 +71,7 @@ pub fn balls_factor(slider: Option<f32>, most: f64) -> f64 {
 const GENITAL: &[&str] = &["penis", "cock", "dick", "shaft", "phall", "genital", "peen", "schlong", "dong", "sheath"];
 const NOT_GENITAL: &[&str] = &["cockpit", "cocktail", "cockat", "cockroach", "dickens", "peeng"];
 /// Words that make a knot something else.
-const NOT_KNOT: &[&str] = &["hair", "tie", "rope", "bow", "bun", "shirt", "scarf", "ribbon", "band", "belt", "bandana"];
+const NOT_KNOT: &[&str] = &["hair", "tie", "rope", "bow", "bun", "shirt", "scarf", "ribbon", "band", "belt", "bandana", "prtl", "portal"];
 
 const NAMES: &[(Species, &[&str])] = &[
     (Species::Humanoid, &["human", "humanoid"]),
@@ -174,6 +174,14 @@ const PACKS: &[(Species, &[&str])] = &[
     (Species::Equine, &["ShaftErection", "FlareSize"]),
     (Species::Equine, &["DickState", "Chonker"]),
     (Species::Equine, &["HorseToggle", "Flare"]),
+    (Species::Equine, &["TypeN_hors_tintin_SW"]),
+    (Species::Equine, &["Equine Penis Menu/Toggle Penis"]),
+    (Species::Aquatic, &["Slit Peen Menu/Toggle Penis"]),
+    // Their dragon has the same names as their dog, so both are offered.
+    (Species::Canine, &["ShaftErection", "HasPiercingLadder"]),
+    (Species::Dragon, &["ShaftErection", "HasPiercingLadder"]),
+    (Species::Demon, &["DemonPlug", "DemonDscale"]),
+    (Species::Dragon, &["DragonPlug", "DragonDscale"]),
     (Species::Canine, &["MEAT_SCALE", "KNOT"]),
     (Species::Canine, &["ReduceSag", "CockScale"]),
     (Species::Canine, &["Knot_Toggle", "Sleeve_Toggle"]),
@@ -194,7 +202,8 @@ pub fn hints<'a>(avatar: Option<&str>, plugs: impl Iterator<Item = &'a str>, par
     let has = |n: &str| params.iter().find(|(p, _)| crate::engine::plain(p) == n).map(|p| p.0);
     for (species, names) in PACKS {
         if let (true, Some(first)) = (names.iter().all(|n| has(n).is_some()), has(names[0])) {
-            add(first, vec![*species], FROM_PARAM, false);
+            // In a bag of several, the one that is on.
+            add(first, vec![*species], FROM_PARAM, names[0].ends_with("Plug"));
         }
     }
     for (p, kind) in params.iter().copied().filter(|(p, _)| !is_sps(p)) {
@@ -233,7 +242,7 @@ pub fn suggest(hints: &[Hint], value: impl Fn(&str) -> Option<Value>) -> Vec<(Sp
 pub fn balls_slider<'a>(params: impl Iterator<Item = (&'a str, ParamKind)>) -> Option<String> {
     const SIZE: &[&str] = &["size", "scale", "slider", "big", "bigger", "grow", "growth", "volume"];
     const OTHER: &[&str] = &["hue", "color", "colour", "sway", "jiggle", "rotation", "physics", "gravity", "sat", "saturation", "brightness"];
-    const BALLS: &[&str] = &["balls", "testicle", "testicles", "testes", "scrotum", "nutsack", "ballsack"];
+    const BALLS: &[&str] = &["balls", "testicle", "testicles", "testes", "scrotum", "nutsack", "ballsack", "testicular", "testiclular"];
     let rate = |name: &str| {
         let words = words(name);
         let any = |l: &[&str]| words.iter().any(|w| l.contains(&w.as_str()));
@@ -317,6 +326,14 @@ mod tests {
         assert_eq!(is(&["MEAT_SCALE", "ERECT", "BARB"]), Some(Species::Dragon));
         assert_eq!(is(&["ShaftErection", "DualShaft"]), Some(Species::Reptile));
         assert_eq!(is(&["MEAT_SCALE", "ERECT"]), None);
+        assert_eq!(is(&["TypeN_hors_tintin_SW"]), Some(Species::Equine));
+        assert_eq!(is(&["DraCanineNoKnot", "VF1_Equine Penis Menu/Toggle Penis"]), Some(Species::Equine));
+        assert_eq!(is(&["CanineSheathPiss", "VF1_Slit Peen Menu/Toggle Penis"]), Some(Species::Aquatic));
+        assert_eq!(all("Me", &[], &[("ShaftErection", true), ("HasPiercingLadder", false), ("KnotSize", true)]), [Species::Canine, Species::Dragon]);
+        assert_eq!(all("Me", &["Dragon Penis"], &[("ShaftErection", true), ("HasPiercingLadder", false)]), [Species::Dragon, Species::Canine], "its plug says it");
+        let bag = [("DemonPlug", false), ("DemonDscale", true), ("DragonPlug", true), ("DragonDscale", true)];
+        assert_eq!(all("Me", &[], &bag), [Species::Dragon, Species::Demon]);
+        assert_eq!(told("Me", &[], &[("PRTL Knot Lock", true)]), None, "a portal");
     }
 
     #[test]

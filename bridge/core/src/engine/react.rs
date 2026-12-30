@@ -54,43 +54,157 @@ impl Default for CockReacts {
     }
 }
 
-const COCK: &[&str] = &["cock", "dick", "penis", "shaft", "peen", "pp", "junk", "canine", "horse"];
-const CUM: &[&str] = &["cum", "cumming", "cumshot", "ejaculate", "ejaculation", "coom", "jizz", "syasei", "shasei"];
+const COCK: &[&str] = &["cock", "dick", "penis", "shaft", "peen", "pp", "junk", "canine", "horse", "nchin", "tintin", "longdick", "smchin"];
+const CUM: &[&str] = &["cum", "cumming", "cumshot", "ejaculate", "ejaculation", "coom", "jizz", "syasei", "shasei", "ej"];
 const NO_THROB: &[&str] = &["sound", "sounds", "sfx", "trigger", "off", "tail", "ear", "height", "slow", "barbz"];
 const NO_ERECT: &[&str] = &[
     "direction", "speed", "scale", "style", "menu", "lock", "command", "half", "set", "reset", "int", "sound", "sounds", "nipple", "nipples", "nip", "ear",
-    "ears", "tail", "clit", "auto", "deer", "off", "proxy", "smooth", "smoothed", "hat", "hair", "wand", "grabbed", "physbone", "zlock",
+    "ears", "tail", "clit", "auto", "arousal", "deer", "off", "proxy", "smooth", "smoothed", "hat", "hair", "wand", "grabbed", "physbone", "zlock",
 ];
 
 /// How a pack gets hard.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub(super) struct Erect {
     pub name: String,
-    /// In steps: the values that are soft, and the one that is hard. None: a slider or a switch, up to 1.
-    steps: Option<(&'static [f32], f32)>,
+    /// In steps: what is soft, and what that is hard. None: a slider or a switch, up to 1.
+    steps: Option<Steps>,
+    /// With buttons: the one that makes it soft again.
+    soften: Option<String>,
+    /// That one is a switch: on is soft, and getting hard only starts from there.
+    grows: Option<Grows>,
+    /// Others that have to be on too, and those that keep it soft while they are on.
+    with: Vec<String>,
+    without: Vec<String>,
+    /// This only lets it out: how hard it is comes from the arousal framework.
+    arousal: bool,
+}
+
+/// A pack that plays getting hard by itself.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(super) struct Grows {
+    /// The plug, which the pack switches off then.
+    plug: Option<String>,
+    /// It grows only while its button is held, and is done once that is let go: how long to hold it, in ms.
+    held: Option<i64>,
+}
+
+type Steps = &'static [(f32, f32)];
+
+impl Erect {
+    fn by(name: &str) -> Self {
+        Self { name: name.to_owned(), ..Self::default() }
+    }
 }
 
 /// Packs whose name for it says little: the parameter, its kind, another one that they have too, and the steps.
-type Pack = (&'static str, ParamKind, &'static str, Option<(&'static [f32], f32)>);
+type Pack = (&'static str, ParamKind, &'static str, Option<Steps>);
+const EQUINE: Steps = &[(0.0, 3.0), (1.0, 3.0), (2.0, 3.0), (6.0, 7.0)];
 const ERECT_PACKS: &[Pack] = &[
     ("HeftyBits/JunkState", ParamKind::Bool, "HeftyBits/JunkToggle", None),
-    ("DickState", ParamKind::Int, "Chonker", Some((&[1.0, 3.0], 2.0))),
-    ("EM State", ParamKind::Int, "EquineMember", Some((&[0.0, 1.0, 2.0], 3.0))),
-    // -1 is hidden: that stays.
-    ("zw_ris_pState", ParamKind::Float, "zw_ris_spsToggle", Some((&[-0.2, -0.3, -0.7], -0.45))),
+    ("DickState", ParamKind::Int, "Chonker", Some(&[(0.0, 2.0), (1.0, 2.0), (3.0, 4.0)])),
+    ("EM State", ParamKind::Int, "EquineMember", Some(EQUINE)),
+    ("EquineMember State", ParamKind::Int, "EquineMember", Some(EQUINE)),
+    // On is soft here.
+    ("GetHard", ParamKind::Bool, "Cumming", Some(&[(1.0, 0.0)])),
+    ("bokki_manual", ParamKind::Int, "tinact", Some(&[(0.0, 1.0)])),
+    ("N_longdick_upcontrol", ParamKind::Float, "N_longdick_sw", None),
+    ("HorseRadial", ParamKind::Float, "Horse/ShaftSize", None),
+    // -1 is hidden: that stays. The other values are angles while it is hard, and from 0 it is a slider.
+    ("zw_ris_pState", ParamKind::Float, "zw_ris_spsToggle", Some(&[(-0.2, -0.6), (-0.3, -0.6), (-0.4, -0.6), (-0.5, -0.6), (-0.7, -0.6)])),
     ("Dick", ParamKind::Float, "Dick Interaction", None),
+    // The other one alone is only how stiff it hangs.
+    ("penis.out", ParamKind::Bool, "penis.hard", None),
+    // Its own touch sensor takes it half way, and never below that.
+    ("humi/nsfw/dick/dick_status", ParamKind::Float, "humi/nsfw/dick/dick_toggle", None),
+];
+
+/// Sliders that say less, for when there is nothing else.
+const ERECT_LAST: &[(&str, &str)] = &[("DemonAngle", "DemonThrob"), ("DragonAngle", "DragonThrob")];
+/// A style, on from the start.
+const NOT_ERECT: &[&str] = &["Erect1"];
+/// Packs where that alone doesn't get it hard.
+const BY_AROUSAL: &[&str] = &["GetHard"];
+
+/// What our own avatar installer puts on a cock that can't do it.
+const OURS: &str = "Nyamote/Cock/Hard";
+
+/// Packs with buttons instead: what gets it hard, and what makes it soft again.
+const ERECT_BUTTONS: &[(&str, &str)] = &[("Nchin_automatic_up", "Nchin_reset_chinchin")];
+/// Packs that play getting hard once, from soft: what starts it, the switch for soft, and the plug.
+const ERECT_GROWS: &[(&str, &str, &str, Option<i64>)] = &[("Cock_Erect", "Cock_Shrunk", "Cock_SPS", None), ("Knot_Erect", "Knot_Shrunk", "Knot_SPS", Some(40_000))];
+/// How long such a button is held again when it wasn't enough.
+const HOLD_MORE: i64 = 10_000;
+/// Packs that go in steps, each with a switch: the last one alone does nothing.
+const ERECT_WITH: &[(&str, &[&str])] = &[
+    ("Erect", &["Tip", "HalfErect"]),
+    ("penis.out", &["penis.hard"]),
+    // The pack switches this on along with it, and leaves it on.
+    ("zquine_erect", &["zquine_flaccid"]),
+];
+/// Switches that keep a pack soft.
+const ERECT_WITHOUT: &[(&str, &[&str])] = &[("Erect", &["Resting", "Half mast"])];
+/// A pack's own way of coming, where the name says little, and what is on the avatar with it.
+const CUM_PACKS: &[(&str, ParamKind, &str)] = &[
+    ("particle.state", ParamKind::Int, "penis.out"),
+    ("zw_ris_twCToggle", ParamKind::Bool, "zw_ris_pState"),
+    ("EFPenis/Cum_NotOrifice", ParamKind::Bool, "EFPenis/Erection"),
+];
+/// A condom that fills by a button: so many presses until it is full, each this long and this far apart.
+const STAGES: f64 = 6.0;
+const STAGE: i64 = 450;
+const STAGE_EVERY: i64 = 1_250;
+/// A button of ours is held this long.
+const PRESS: i64 = 500;
+/// The pack is done stopping after this long, and with getting hard after the other.
+const SETTLE: i64 = 1_000;
+const GROWN: i64 = 15_000;
+
+/// What packs are called, by parameters that only they have.
+const NAMES: &[(&str, &[&str])] = &[
+    ("HeftyBits", &["HeftyBits/JunkState"]),
+    ("Equine Member", &["EM State", "EquineMember"]),
+    ("Equine Member", &["EquineMember State"]),
+    ("BananaBread", &["Cock_SPS", "Cock_Shrunk"]),
+    ("BananaMuffin", &["Cock_SPS", "Cock_Veins"]),
+    ("Cinnamon Knot", &["Knot_SPS", "Knot_Shrunk"]),
+    ("Bento DnB", &["DnB_Hardness"]),
+    ("CC Horsecock", &["NSFW/Horsecock Menu/Toggle Junk"]),
+    ("Heavy Homo", &["NSFW/Shmeat Menu/Toggle Junk"]),
+    ("Weighty Wolf Cock", &["NSFW/Wolf Cock Menu/Toggle Junk"]),
+    ("Hot Rod", &["GetHard", "NoSlosh"]),
+    ("EFPenis", &["EFPenis/Erection"]),
+    ("Hefty Horsin Hose", &["DickState", "Chonker"]),
+    ("HorseCock", &["HorseToggle", "MuskDrips"]),
+    ("humi", &["humi/nsfw/dick/dick_toggle"]),
+    ("N式", &["Nchin_select_ONOFF"]),
+    ("N式", &["Nchin_typeL_sw"]),
+    ("N式", &["Nchin_ModelR_SW"]),
+    ("N式", &["N_smchin_ONOFF"]),
+    ("N式", &["N_longdick_sw"]),
+    ("N式", &["TypeN_hors_tintin_SW"]),
+    ("PsiCorpVR", &["ShaftErection", "ShaftSize", "Throbbing"]),
+    ("Saintly Horse Meat", &["HorseRadial", "Horse/ShaftSize"]),
+    ("Scarlett Hotdog", &["Dick", "Dick Interaction"]),
+    ("Big bag of dicks", &["DemonDscale", "DragonDscale"]),
+    ("Triple Thunder", &["TripleThunder"]),
+    ("Penetrator Pack", &["FutaErect", "FutaScale"]),
+    ("Wholesome Lollipop", &["WH Lollipop/Erection"]),
+    ("WLK Meat", &["meat_enabled", "MEAT_SCALE"]),
+    ("ZCanine", &["CockToggle", "ReduceSag"]),
+    ("ZQuine", &["zquine_toggle_cock"]),
+    ("Winterpaw", &["penis.out", "penis.hard"]),
+    ("ZHomo", &["zhomo_toggle"]),
+    ("Rock-it Shaft", &["zw_ris_pState"]),
+    ("ZealotDKD", &["Slit Peen Menu/Toggle Penis"]),
+    ("ZealotDKD", &["Equine Penis Menu/Toggle Penis"]),
+    ("ZealotDKD", &["Werewolf Junk Menu/Toggle Junk"]),
 ];
 
 /// The cock pack on this avatar, by its name if we know it.
 pub(super) fn pack<'a>(params: impl Iterator<Item = &'a ParamInfo> + Clone) -> Option<&'static str> {
-    let has = |n: &str, kind: Option<ParamKind>| params.clone().any(|p| plain(&p.name) == n && kind.is_none_or(|k| k == p.kind));
-    let known = ERECT_PACKS.iter().find(|(n, kind, with, _)| has(n, Some(*kind)) && has(with, None));
-    if let Some((n, ..)) = known {
-        return Some(match *n {
-            "HeftyBits/JunkState" => "HeftyBits",
-            "EM State" => "Equine Member",
-            _ => "Cock pack",
-        });
+    let on: std::collections::HashSet<&str> = params.clone().map(|p| plain(&p.name)).collect();
+    if let Some((name, _)) = NAMES.iter().find(|(_, all)| all.iter().all(|n| on.contains(n))) {
+        return Some(name);
     }
     let p = parts(params.clone());
     (p.erect.is_some() || p.throb.is_some() || p.throb_speed.is_some() || p.fill.is_some()).then_some("Cock pack")
@@ -98,8 +212,20 @@ pub(super) fn pack<'a>(params: impl Iterator<Item = &'a ParamInfo> + Clone) -> O
 
 fn erect(all: &[(&str, ParamKind, Vec<String>)]) -> Option<Erect> {
     let named = |n: &str, k: Option<ParamKind>| all.iter().find(|p| plain(p.0) == n && k.is_none_or(|k| k == p.1));
+    let bool = |n: &str| named(n, Some(ParamKind::Bool)).map(|p| p.0.to_owned());
+    let with = |n: &str| {
+        let all = ERECT_WITH.iter().find(|w| w.0 == plain(n)).and_then(|w| w.1.iter().map(|n| bool(n)).collect::<Option<Vec<_>>>());
+        all.unwrap_or_default()
+    };
+    let without = |n: &str| ERECT_WITHOUT.iter().filter(|w| w.0 == plain(n)).flat_map(|w| w.1.iter().filter_map(|n| bool(n))).collect();
     if let Some((p, steps)) = ERECT_PACKS.iter().find_map(|(n, k, with, steps)| named(with, None).and(named(n, Some(*k))).map(|p| (p, *steps))) {
-        return Some(Erect { name: p.0.to_owned(), steps });
+        return Some(Erect { steps, with: with(p.0), arousal: BY_AROUSAL.contains(&plain(p.0)), ..Erect::by(p.0) });
+    }
+    if let Some((up, down)) = ERECT_BUTTONS.iter().find_map(|(up, down)| Some((named(up, Some(ParamKind::Bool))?, named(down, Some(ParamKind::Bool))?))) {
+        return Some(Erect { soften: Some(down.0.to_owned()), ..Erect::by(up.0) });
+    }
+    if let Some(e) = ERECT_GROWS.iter().find_map(|(up, soft, plug, held)| Some(Erect { soften: Some(bool(soft)?), grows: Some(Grows { plug: bool(plug), held: *held }), ..Erect::by(&bool(up)?) })) {
+        return Some(e);
     }
     let of_cock = |w: &[String]| w.iter().any(|w| COCK.contains(&w.as_str()));
     let fits = |w: &[String]| {
@@ -107,9 +233,20 @@ fn erect(all: &[(&str, ParamKind, Vec<String>)]) -> Option<Erect> {
             && (w.iter().any(|w| (w.contains("erect") && !w.contains("interect")) || w == "boner" || w == "bokki") || (w.iter().any(|w| w == "hard" || w == "hardness") && (of_cock(w) || w[0] == "dn")))
     };
     all.iter()
-        .filter(|(_, k, w)| *k != ParamKind::Int && fits(w))
+        .filter(|(n, k, w)| *k != ParamKind::Int && fits(w) && !NOT_ERECT.contains(&plain(n)))
         .min_by_key(|(n, k, w)| (*k != ParamKind::Float, !of_cock(w), w.len(), *n))
-        .map(|(n, ..)| Erect { name: (*n).to_owned(), steps: None })
+        .map(|(n, ..)| Erect { with: with(n), without: without(n), ..Erect::by(n) })
+        .or_else(|| ERECT_LAST.iter().find_map(|(n, with)| named(with, None).and(named(n, Some(ParamKind::Float)))).map(|p| Erect::by(p.0)))
+}
+
+/// Packs with steps below zero have a slider from there.
+fn slides(v: f32, float: bool) -> bool {
+    float && v >= -0.1
+}
+
+/// A switch that is on while it does not throb.
+fn stops_throb(name: &str) -> bool {
+    plain(name) == "ThrobOff"
 }
 
 /// What a cock pack has, with the names as this avatar has them.
@@ -125,11 +262,16 @@ pub(super) struct Parts {
     /// The condom is worn.
     pub worn: Option<String>,
     pub fill: Option<(String, ParamKind)>,
+    /// A switch for a condom that is more than half full.
+    pub fill_more: Option<String>,
+    /// The fill is a button that adds a bit, and this one empties it. The plug, which empties it too.
+    pub fill_empty: Option<(String, Option<String>)>,
     /// Filling shows only while this is on.
     pub fill_on: Option<String>,
 }
 
-pub(super) fn parts<'a>(params: impl Iterator<Item = &'a ParamInfo>) -> Parts {
+pub(super) fn parts<'a>(params: impl Iterator<Item = &'a ParamInfo> + Clone) -> Parts {
+    let ours = params.clone().find(|p| p.kind == ParamKind::Float && p.access.writable() && plain(&p.name) == OURS).map(|p| Erect::by(&p.name));
     let all: Vec<(&str, ParamKind, Vec<String>)> =
         params.filter(|p| p.access.writable() && !is_reserved(&p.name)).map(|p| (p.name.as_str(), p.kind, words(plain(&p.name)))).collect();
     let has = |w: &[String], l: &[&str]| w.iter().any(|w| l.contains(&w.as_str()));
@@ -145,16 +287,21 @@ pub(super) fn parts<'a>(params: impl Iterator<Item = &'a ParamInfo>) -> Parts {
         (w.iter().any(|w| w.contains("throb") && !w.contains("slow")) || (has(w, &["twitch", "twich"]) && has(w, COCK)))
             && !w.iter().any(|w| w.contains("throbs") || w.contains("arousal") || NO_THROB.contains(&w.as_str()))
     };
-    let throb = switch(&throbs);
+    let named = |n: &str, k: ParamKind| all.iter().find(|p| plain(p.0) == n && p.1 == k).map(|p| p.0.to_owned());
+    let throb = switch(&throbs).or_else(|| all.iter().find(|p| p.1 == ParamKind::Bool && stops_throb(p.0)).map(|p| p.0.to_owned()));
     // `Cum` alone says little: only next to something else of a cock.
-    let pack = throb.is_some() || all.iter().any(|(_, _, w)| has(w, &["erect", "erection"]));
+    let pack = throb.is_some() || all.iter().any(|(_, _, w)| has(w, &["erect", "erection", "bokki"]));
     let cums = |n: &str, w: &[String]| {
         let l = last(n);
         !has(w, &["sound", "sounds", "sfx", "condom", "mask", "mouth"])
             && has(&l, CUM)
             && (pack || has(w, COCK))
-            && l.iter().all(|w| CUM.contains(&w.as_str()) || COCK.contains(&w.as_str()) || ["toggle", "effect", "fx", "nchin", "model", "r", "sw"].contains(&w.as_str()))
+            && l.iter().all(|w| CUM.contains(&w.as_str()) || COCK.contains(&w.as_str()) || ["toggle", "effect", "fx", "model", "r", "sw", "type", "l", "n", "hors"].contains(&w.as_str()))
     };
+    // Jizz is often only what is left on it.
+    let mess = |n: &String| has(&last(n), &["jizz"]);
+    let known = CUM_PACKS.iter().find_map(|(n, k, with)| all.iter().find(|p| plain(p.0) == *with).and(named(n, *k)));
+    let cum = known.or_else(|| switch(&|n, w| cums(n, w) && !has(&last(n), &["jizz"]))).or_else(|| switch(&cums).filter(mess));
     let not = &["toggle", "empty", "drop", "hand", "prop", "more"];
     let worn = |n: &str, w: &[String]| only(w, &["condom", "toggle"]) && has(w, &["condom"]) || only(&last(n), &["condom", "toggle", "on"]) && has(&last(n), &["condom"]);
     let fill = all
@@ -163,13 +310,16 @@ pub(super) fn parts<'a>(params: impl Iterator<Item = &'a ParamInfo>) -> Parts {
         .filter(|(n, k, w)| *k != ParamKind::Int && has(w, &["condom"]) && has(w, &["fill"]) && !has(w, not) && !has(&words(n), &["prop"]))
         .min_by_key(|(n, k, _)| (*k != ParamKind::Float, *n))
         .map(|(n, k, _)| (n.to_owned(), k));
+    let bool_fill = matches!(fill, Some((_, ParamKind::Bool)));
     Parts {
-        erect: erect(&all),
+        erect: ours.or_else(|| erect(&all)),
         throb_speed: best(ParamKind::Float, &throbs).filter(|_| throb.is_none()),
-        cum: switch(&cums),
+        cum,
         cum_in: switch(&|n, _| has(&last(n), &["condom"]) && has(&last(n), CUM)),
         worn: switch(&worn),
         fill,
+        fill_more: switch(&|n, _| bool_fill && ["condom", "fill", "more"].iter().all(|w| has(&last(n), &[w]))),
+        fill_empty: named("Condom_Fill_Empty", ParamKind::Bool).filter(|_| bool_fill).map(|n| (n, named("Knot_SPS", ParamKind::Bool))),
         fill_on: switch(&|n, _| has(&last(n), &["condom"]) && has(&last(n), &["fill"]) && has(&last(n), &["toggle"])),
         throb,
     }
@@ -183,6 +333,8 @@ struct Fill {
     to: f64,
     is: f64,
     at: i64,
+    /// The button that adds a bit is down.
+    down: bool,
 }
 
 #[derive(Debug, Default)]
@@ -205,6 +357,14 @@ pub(super) struct React {
     leave: bool,
     hold: Hold,
     held_at: i64,
+    /// We got it hard with a button, on this avatar.
+    raised: Option<String>,
+    /// What we switch later, on which avatar, to what and when: a button we hold goes off again.
+    later: Vec<(String, String, bool, i64)>,
+    /// When a pack is done with the last of those.
+    settled: Option<i64>,
+    /// The plug was on when we made it soft.
+    plug: bool,
 }
 
 impl Engine {
@@ -222,6 +382,10 @@ impl Engine {
         self.avatar_value(name).is_some_and(|v| v.as_f32() > 0.5)
     }
 
+    fn throbs(&self, name: &str) -> bool {
+        self.is_on(name) != stops_throb(name)
+    }
+
     pub(super) fn refresh_react(&mut self) {
         let s = &self.integ.settings.adult.sps;
         let mut found = Parts::default();
@@ -234,10 +398,10 @@ impl Engine {
                 (found.throb, found.throb_speed) = (of(ParamKind::Bool), of(ParamKind::Float));
             }
             if !s.reacts.hard_param.trim().is_empty() {
-                found.erect = named(s.reacts.hard_param.trim()).filter(|p| p.kind != ParamKind::Int).map(|p| Erect { name: p.name.clone(), steps: None });
+                found.erect = named(s.reacts.hard_param.trim()).filter(|p| p.kind != ParamKind::Int).map(|p| Erect::by(&p.name));
             }
             // The Z Arousal Framework gets it hard itself, and Arousal here works with it.
-            if self.integ.settings.adult.arousal.enabled && a.params.keys().any(|n| plain(n).eq_ignore_ascii_case("ZArousal")) && s.reacts.hard_param.trim().is_empty() {
+            if self.integ.settings.adult.arousal.enabled && a.params.keys().any(|n| plain(n).eq_ignore_ascii_case("ZArousal")) && s.reacts.hard_param.trim().is_empty() && !found.erect.as_ref().is_some_and(|e| e.arousal) {
                 found.erect = None;
             }
             if !s.reacts.condom_param.trim().is_empty() {
@@ -273,7 +437,7 @@ impl Engine {
         // One time of someone 1.6 m tall.
         let more = ml.max(0.0) / (self.tune().ml * f64::from(reacts.loads.clamp(1, 20)));
         let is = f64::from(a.values.get(name).map_or(0.0, |v| v.as_f32())).clamp(0.0, 1.0);
-        let f = self.react.fill.take().filter(|f| f.avatar == a.id).unwrap_or(Fill { avatar: a.id.clone(), to: is, is, at: 0 });
+        let f = self.react.fill.take().filter(|f| f.avatar == a.id).unwrap_or(Fill { avatar: a.id.clone(), to: is, is, at: 0, down: false });
         self.react.fill = Some(Fill { to: (f.to + more).min(1.0), ..f });
     }
 
@@ -297,14 +461,14 @@ impl Engine {
         if let Some((avatar, name)) = self.react.ours.clone() {
             if id.as_ref() != Some(&avatar) {
                 self.react.ours = None;
-            } else if !self.is_on(&name) {
+            } else if !self.throbs(&name) {
                 (self.react.ours, self.react.enough) = (None, true);
             } else if stop || self.react.close < CALM || !self.integ.settings.adult.sps.reacts.throb || self.react.parts.throb.as_ref() != Some(&name) {
                 self.throb_end(out);
             }
         } else if !stop && self.integ.settings.adult.sps.reacts.throb && self.react.close >= CLOSE && !self.react.enough {
-            if let (Some(name), Some(id)) = (self.react.parts.throb.clone().filter(|n| !self.is_on(n)), id) {
-                self.own_set(out, &name, Value::Bool(true));
+            if let (Some(name), Some(id)) = (self.react.parts.throb.clone().filter(|n| !self.throbs(n)), id) {
+                self.own_set(out, &name, Value::Bool(!stops_throb(&name)));
                 self.react.ours = Some((id, name));
             }
         }
@@ -321,7 +485,7 @@ impl Engine {
     }
 
     /// Someone touches or uses the wearer, or a viewer runs a toy.
-    fn stirs(&self, now: i64) -> bool {
+    pub(super) fn stirs(&self, now: i64) -> bool {
         let used = |t: Option<i64>| t.is_some_and(|t| now - t <= STILL);
         let touch = |n: &str| (n.starts_with("OGB/Pen/") || n.starts_with("VFH/Zone/Pen/")) && ["/TouchOthers", "/TouchSelf", "/FrotOthers"].iter().any(|e| n.ends_with(e));
         used(self.cum.plug_at())
@@ -344,23 +508,34 @@ impl Engine {
         }
         r.stiff = r.stiff.clamp(0.0, 1.0);
         r.leave &= r.stiff > 0.0;
-        let erect = r.parts.erect.clone().filter(|_| cfg.hard && !stop && !r.leave && r.stiff > 0.0);
+        let hard = cfg.hard && !stop && !r.leave && r.stiff > 0.0;
+        self.react_buttons(out, now, hard, stop);
+        let r = &mut self.react;
+        let erect = r.parts.erect.clone().filter(|e| hard && e.soften.is_none());
         let speed = r.parts.throb_speed.clone().filter(|_| cfg.throb && !stop && r.close > CALM);
         // While something else here holds it, it is theirs: two that both set it would never stop.
+        let with: Vec<String> = erect.iter().flat_map(|e| e.with.iter().chain(&e.without).cloned()).collect();
         let theirs: Vec<String> = [&self.react.parts.erect.as_ref().map(|e| e.name.clone()), &self.react.parts.throb_speed].into_iter().flatten().filter(|n| self.kink_holds(n) || self.vore_holds(n)).cloned().collect();
         let (erect, speed) = (erect.filter(|e| !theirs.contains(&e.name)), speed.filter(|n| !theirs.contains(n)));
         let r = &mut self.react;
         let Some(a) = self.avatar.as_mut() else { return };
-        let back = r.hold.back(a, out, |n| !theirs.iter().any(|t| t == n) && erect.as_ref().is_none_or(|e| e.name != n) && speed.as_deref() != Some(n));
+        let back = r.hold.back(a, out, |n| !theirs.iter().any(|t| t == n) && erect.as_ref().is_none_or(|e| e.name != n) && speed.as_deref() != Some(n) && !with.iter().any(|w| w == n));
         if (0..FLOW_EVERY).contains(&(now - r.held_at)) {
             return self.tell_server(back);
         }
         r.held_at = now;
         let (stiff, close) = (r.stiff, r.close);
         if let Some(e) = erect {
+            for n in &e.with {
+                r.hold.set(a, out, n, |own| own.max(stiff as f32), now);
+            }
+            for n in &e.without {
+                r.hold.set(a, out, n, |own| if stiff > 0.5 { 0.0 } else { own }, now);
+            }
+            let float = a.params.get(&e.name).is_some_and(|p| p.kind == ParamKind::Float);
             r.hold.set(a, out, &e.name, |own| match e.steps {
-                Some((soft, hard)) if stiff >= HARD && soft.iter().any(|s| (s - own).abs() < 0.02) => hard,
-                Some(_) => own,
+                Some(_) if slides(own, float) => own.max(stiff as f32),
+                Some(steps) => steps.iter().find(|s| stiff >= HARD && (s.0 - own).abs() < 0.02).map_or(own, |s| s.1),
                 // Never softer than they have it. A switch goes over half way.
                 None => own.max(stiff as f32),
             }, now);
@@ -371,11 +546,93 @@ impl Engine {
         self.tell_server(back);
     }
 
+    /// Packs with one button to get hard and one to get soft again.
+    fn react_buttons(&mut self, out: &mut Vec<Action>, now: i64, hard: bool, stop: bool) {
+        self.react_later(out, now);
+        let Some(a) = self.avatar.as_ref().map(|a| a.id.clone()) else { return };
+        let Some(e) = self.react.parts.erect.clone() else { return };
+        let Some(down) = e.soften else { return };
+        self.react.raised.take_if(|r| *r != a);
+        let raised = self.react.raised.is_some();
+        let raise = !raised && hard && self.react.stiff >= HARD && !self.kink_holds(&e.name) && !self.vore_holds(&e.name);
+        if let Some(Grows { plug, held }) = e.grows {
+            let waits = self.react.later.iter().any(|l| l.1 == e.name || l.1 == down);
+            // Only from soft. And soft takes the condom off: that stays on, with what is in it.
+            if raise && self.is_on(&down) && !waits {
+                self.own_set(out, &e.name, Value::Bool(true));
+                self.react.raised = Some(a.clone());
+                if let Some(ms) = held {
+                    self.react.later.push((a.clone(), e.name.clone(), false, now + ms));
+                }
+                let grown = held.map_or(GROWN, |ms| ms + SETTLE);
+                if let Some(p) = plug.filter(|_| std::mem::take(&mut self.react.plug)) {
+                    self.react.later.push((a, p, true, now + grown));
+                }
+            } else if let (Some(_), true, true, false) = (held, raised && hard, self.is_on(&down), waits) {
+                // Let go for a moment, and still soft: a slow computer needs longer.
+                if !self.is_on(&e.name) && self.react.settled.is_some_and(|t| now >= t) {
+                    self.own_set(out, &e.name, Value::Bool(true));
+                    self.react.later.push((a, e.name, false, now + HOLD_MORE));
+                }
+            } else if raised && !hard && (stop || !self.react.parts.worn.as_ref().is_some_and(|w| self.is_on(w))) {
+                self.shrink(out, &a, &e.name, &down, plug.as_deref());
+                self.react.later.push((a, down, true, now + SETTLE));
+            }
+            return;
+        }
+        let press = if raise { e.name } else if raised && !hard { down } else { return };
+        // One after the other: both at once would go back and forth.
+        if self.react.later.is_empty() {
+            self.react.raised = hard.then(|| a.clone());
+            self.own_set(out, &press, Value::Bool(true));
+            self.react.later.push((a, press, false, now + PRESS));
+        }
+    }
+
+    /// Stop getting hard, before the switch for soft goes on.
+    fn shrink(&mut self, out: &mut Vec<Action>, avatar: &str, up: &str, down: &str, plug: Option<&str>) {
+        self.react.raised = None;
+        let waits = plug.is_some_and(|p| self.react.later.iter().any(|l| l.0 == avatar && l.1 == p));
+        self.react.later.retain(|l| l.0 != avatar || (l.1 != up && l.1 != down && plug != Some(l.1.as_str())));
+        self.react.plug = waits || plug.is_some_and(|p| self.is_on(p));
+        if self.is_on(up) {
+            self.own_set(out, up, Value::Bool(false));
+        }
+    }
+
+    /// Switch what is due.
+    fn react_later(&mut self, out: &mut Vec<Action>, now: i64) {
+        let (due, stays) = std::mem::take(&mut self.react.later).into_iter().partition::<Vec<_>, _>(|l| now >= l.3);
+        self.react.later = stays;
+        for (avatar, name, on, _) in due {
+            self.react.settled = Some(now.saturating_add(SETTLE));
+            if self.avatar.as_ref().is_some_and(|a| a.id == avatar) {
+                self.own_set(out, &name, Value::Bool(on));
+            }
+        }
+    }
+
+    /// Z Arousal gets this avatar hard, and nothing else does, or not alone: it hears that they are touched.
+    pub(super) fn hard_by_arousal(&self) -> bool {
+        let r = &self.integ.settings.adult.sps.reacts;
+        r.hard && r.hard_param.trim().is_empty() && self.react.parts.erect.as_ref().is_none_or(|e| e.arousal) && self.sps_cock()
+    }
+
     /// A value from VRChat of something held here.
     pub(super) fn react_param(&mut self, name: &str, value: Value) -> bool {
+        // The wearer pressed the button themself.
+        if value.as_f32() > 0.5 && self.react.raised.is_some() && self.react.parts.erect.as_ref().is_some_and(|e| e.soften.as_deref() == Some(name)) && !self.react.later.iter().any(|l| l.1 == name) {
+            (self.react.raised, self.react.leave) = (None, true);
+        }
         let Some(a) = self.avatar.as_ref().filter(|a| self.react.hold.has(a, name)) else { return false };
         let is = a.values.get(name).map_or(0.0, |v| v.as_f32());
-        if self.react.hold.told(a, name, value) && value.as_f32() < is {
+        let erect = self.react.parts.erect.as_ref();
+        let (v, float) = (value.as_f32(), matches!(value, Value::Float(_)));
+        // One that keeps it soft, switched on again.
+        let blocks = erect.is_some_and(|e| e.without.iter().any(|n| n == name)) && v > 0.5;
+        let steps = erect.filter(|e| e.name == name).and_then(|e| e.steps).filter(|_| !slides(v, float));
+        let softer = blocks || steps.map_or(v < is, |s| s.iter().any(|s| (s.0 - v).abs() < 0.02));
+        if self.react.hold.told(a, name, value) && softer {
             self.react.leave = true;
         }
         true
@@ -406,6 +663,18 @@ impl Engine {
         // It came off: the next one is empty.
         if self.react.parts.worn.as_ref().is_some_and(|w| !self.is_on(w)) {
             self.own_set(out, &name, if kind == ParamKind::Bool { Value::Bool(false) } else { Value::Float(0.0) });
+            if let Some(more) = self.react.parts.fill_more.clone().filter(|n| self.is_on(n)) {
+                self.own_set(out, &more, Value::Bool(false));
+            }
+            if let Some((empty, _)) = self.react.parts.fill_empty.clone() {
+                self.own_set(out, &empty, Value::Bool(true));
+                self.react.later.push((f.avatar, empty, false, now + PRESS));
+            }
+            return;
+        }
+        if let Some((_, plug)) = self.react.parts.fill_empty.clone() {
+            self.fill_stage(out, &mut f, &name, plug, now, stop);
+            self.react.fill = Some(f);
             return;
         }
         let gap = now - f.at;
@@ -419,13 +688,41 @@ impl Engine {
             if self.avatar_value(&name) != Some(value) {
                 self.own_set(out, &name, value);
             }
+            if let Some(more) = self.react.parts.fill_more.clone().filter(|n| f.is > 0.5 && !self.is_on(n)) {
+                self.own_set(out, &more, Value::Bool(true));
+            }
         }
         self.react.fill = Some(f);
+    }
+
+    /// A short press for each bit. The plug empties it: then it waits, and fills again after.
+    fn fill_stage(&mut self, out: &mut Vec<Action>, f: &mut Fill, name: &str, plug: Option<String>, now: i64, stop: bool) {
+        let plugged = plug.is_some_and(|p| self.is_on(&p));
+        if f.down && (stop || plugged || now - f.at >= STAGE) {
+            f.down = false;
+            self.own_set(out, name, Value::Bool(false));
+        }
+        if plugged {
+            f.is = 0.0;
+        } else if !stop && now - f.at >= STAGE_EVERY && (f.is * STAGES).round() < (f.to * STAGES).round() {
+            (f.is, f.at, f.down) = (f.is + 1.0 / STAGES, now, true);
+            self.own_set(out, name, Value::Bool(true));
+        }
     }
 
     /// Switch off what we switched on.
     pub fn react_end(&mut self, out: &mut Vec<Action>) {
         self.throb_end(out);
+        self.react_later(out, i64::MAX);
+        if let (true, Some((name, _))) = (self.react.fill.as_mut().is_some_and(|f| std::mem::take(&mut f.down)), self.react.parts.fill.clone()) {
+            self.own_set(out, &name, Value::Bool(false));
+        }
+        let grown = self.react.parts.erect.clone().filter(|e| e.grows.is_some()).zip(self.react.raised.clone());
+        if let Some((e, a)) = grown.filter(|(_, a)| self.avatar.as_ref().is_some_and(|b| b.id == *a)) {
+            let down = e.soften.unwrap_or_default();
+            self.shrink(out, &a, &e.name, &down, None);
+            self.own_set(out, &down, Value::Bool(true));
+        }
         if let Some(a) = self.avatar.as_mut() {
             self.react.hold.back(a, out, |_| true);
         }
@@ -434,7 +731,7 @@ impl Engine {
     fn throb_end(&mut self, out: &mut Vec<Action>) {
         let Some((avatar, name)) = self.react.ours.take() else { return };
         if self.avatar.as_ref().is_some_and(|a| a.id == avatar) {
-            self.own_set(out, &name, Value::Bool(false));
+            self.own_set(out, &name, Value::Bool(stops_throb(&name)));
         }
     }
 }
@@ -527,7 +824,7 @@ mod tests {
         for yes in ["WH Lollipop/Throbbing", "PP Throb", "DickThrob", "PenisThrob", "cock_throb", "cock_twich", "humi/nsfw/body/throb_control"] {
             assert_eq!(of(&[(yes, Bool)]).throb.as_deref(), Some(yes));
         }
-        let none = ["ThrobOff", "throbsound", "ThrobSounds", "tail_throb", "NSFW/SFX/Throb/1", "ear_twitch", "CumCover", "CumOff", "MouthCum", "Cum", "Override Cumming", "Cumslut", "HorseCumSounds", "Lifejacket"];
+        let none = ["throbsound", "ThrobSounds", "tail_throb", "NSFW/SFX/Throb/1", "ear_twitch", "CumCover", "CumOff", "MouthCum", "Cum", "Override Cumming", "Cumslut", "HorseCumSounds", "Lifejacket"];
         assert_eq!(of(&none.map(|n| (n, Bool))), Parts::default());
         assert_eq!(of(&[("Cum", Bool), ("Throb", Bool)]).cum.as_deref(), Some("Cum"));
     }
@@ -608,16 +905,22 @@ mod tests {
     fn finds_how_the_packs_get_hard() {
         for (name, kind) in [
             ("WH Lollipop/Erection", Float), ("ShaftErection", Float), ("ERECT", Float), ("EFPenis/Erection", Float), ("Erect", Float), ("FutaErect", Bool), ("DnB_Hardness", Float),
-            ("zquine_erect", Bool), ("Erect", Bool), ("zhomo_manual_erection", Bool), ("penis.hard", Bool), ("Nchin_ModelR_bokki", Float), ("bokki/nae", Float), ("Cock_Erect", Bool),
+            ("zquine_erect", Bool), ("Erect", Bool), ("zhomo_manual_erection", Bool), ("Nchin_ModelR_bokki", Float), ("bokki/nae", Float), ("Cock_Erect", Bool),
         ] {
             assert_eq!(of(&[("Hat", Bool), (name, kind)]).erect.map(|e| e.name).as_deref(), Some(name));
         }
         assert_eq!(of(&[("zhomo_erection_speed", Float), ("zhomo_erection_scale", Float), ("zhomo_int_erection_state", Bool), ("zhomo_manual_erection", Bool)]).erect.unwrap().name, "zhomo_manual_erection");
-        for name in ["EFPenis/Erection_Direction_X", "HalfErect", "Nipples Erect", "ErectCommand", "ZLockErection", "HardLight", "Direct", "Erection Speed", "Anal_Interection", "wand_dragon_A/Erection", "Penis/PhysBone/Hard_IsGrabbed"] {
+        for name in ["EFPenis/Erection_Direction_X", "HalfErect", "Nipples Erect", "ErectCommand", "ZLockErection", "HardLight", "Direct", "Erection Speed", "Anal_Interection", "wand_dragon_A/Erection", "Penis/PhysBone/Hard_IsGrabbed", "Erect1", "VF5_Arousal Options/Erect Toggle"] {
             assert_eq!(of(&[(name, Float), (name, Bool)]).erect, None, "{name}");
         }
         assert_eq!(of(&[("DickState", ParamKind::Int)]).erect, None, "another pack's");
-        assert!(of(&[("DickState", ParamKind::Int), ("Chonker", Float)]).erect.unwrap().steps.is_some());
+        for (name, kind, with, steps) in [
+            ("DickState", ParamKind::Int, "Chonker", true), ("EquineMember State", ParamKind::Int, "EquineMember", true), ("GetHard", Bool, "Cumming", true),
+            ("penis.out", Bool, "penis.hard", false), ("bokki_manual", ParamKind::Int, "tinact", true), ("N_longdick_upcontrol", Float, "N_longdick_sw", false), ("HorseRadial", Float, "Horse/ShaftSize", false),
+        ] {
+            let e = of(&[(name, kind), (with, Bool)]).erect.unwrap();
+            assert_eq!((e.name.as_str(), e.steps.is_some()), (name, steps));
+        }
     }
 
     #[test]
@@ -632,6 +935,151 @@ mod tests {
         let p = of(&names.iter().map(|n| (n.as_str(), Bool)).collect::<Vec<_>>());
         assert_eq!((p.worn.as_ref(), p.fill.map(|f| f.0).as_ref()), (Some(&names[0]), Some(&names[1])));
         assert_eq!(of(&[("COOM", Bool), ("THROB", Bool)]).cum.as_deref(), Some("COOM"));
+        for (cum, with) in [
+            ("Nchin_typeL_syasei", "Nchin_typeL_sw"), ("Nchin_syasei", "Nchin_EJ_SoundONOFF"), ("TypeN_hors_tintin_Syasei", "TypeN_hors_tintin_Sound"), ("N_smchin_syasei", "N_smchin_A"),
+            ("N_longdick_EJ", "N_longdick_EJSound"), ("Nchin_ModelR_syasei_SW", "Nchin_ModelR_SW"), ("cum", "bokki/nae"),
+        ] {
+            assert_eq!(of(&[(with, Bool), (cum, Bool)]).cum.as_deref(), Some(cum));
+        }
+        let menu = "VF1_NSFW/The Horsecock/Effects/Dick Jizz";
+        assert_eq!(of(&[(menu, Bool), ("Cumming", Bool), ("Throb", Bool)]).cum.as_deref(), Some("Cumming"));
+        assert_eq!(of(&[(menu, Bool), ("Throb", Bool)]).cum.as_deref(), Some(menu));
+    }
+
+    #[test]
+    fn a_pack_where_on_is_soft_gets_hard_too_and_stays_soft_when_the_wearer_says_so() {
+        let mut r = hard(&[(PLUG, Float), ("GetHard", Bool), ("Cumming", Bool)]);
+        assert!(only(&r.use_it(15), "GetHard").is_empty(), "off is hard already");
+        let mut r = hard(&[(PLUG, Float), ("GetHard", Bool), ("Cumming", Bool)]);
+        r.e.on_param("GetHard", Value::Bool(true));
+        assert_eq!(only(&r.use_it(15), "GetHard"), [0.0]);
+        r.now += 3_000;
+        r.use_it(1);
+        r.e.on_param("GetHard", Value::Bool(true));
+        assert!(only(&r.use_it(15), "GetHard").iter().all(|v| *v == 1.0));
+        assert_eq!(r.is("GetHard"), 1.0);
+    }
+
+    #[test]
+    fn a_pack_with_buttons_gets_a_short_press_for_each() {
+        const N: &[(&str, ParamKind)] = &[(PLUG, Float), ("Nchin_automatic_up", Bool), ("Nchin_direct_up", Bool), ("Nchin_reset_chinchin", Bool)];
+        let mut r = hard(N);
+        let out = r.use_it(20);
+        assert_eq!((only(&out, "Nchin_automatic_up"), only(&out, "Nchin_reset_chinchin")), (vec![1.0, 0.0], vec![]));
+        r.e.on_param(PLUG, Value::Float(0.0));
+        let out = r.run(120);
+        assert_eq!((only(&out, "Nchin_automatic_up"), only(&out, "Nchin_reset_chinchin")), (vec![], vec![1.0, 0.0]));
+        // Safety mode makes it soft at once.
+        r.use_it(20);
+        r.e.set_safe_mode(true);
+        assert_eq!(only(&r.run(2), "Nchin_reset_chinchin"), [1.0, 0.0]);
+        // The wearer made it soft themself: not again until it went down.
+        let mut r = hard(N);
+        r.use_it(20);
+        r.e.on_param("Nchin_reset_chinchin", Value::Bool(true));
+        r.e.on_param("Nchin_reset_chinchin", Value::Bool(false));
+        assert!(only(&r.use_it(20), "Nchin_automatic_up").is_empty());
+        // Closing lets go of a button that is down.
+        let mut r = hard(N);
+        while r.is("Nchin_automatic_up") < 0.5 { r.use_it(1); r.now -= 900; }
+        let mut out = Vec::new();
+        r.e.react_end(&mut out);
+        assert_eq!(r.is("Nchin_automatic_up"), 0.0);
+    }
+
+    /// BananaBread: it plays getting hard once, only from soft, and switches that off by itself.
+    #[test]
+    fn a_pack_that_grows_from_soft_goes_soft_again_only_when_it_was() {
+        const B: &[(&str, ParamKind)] = &[(PLUG, Float), ("Cock_Erect", Bool), ("Cock_Shrunk", Bool), ("Cock_SPS", Bool), ("Condom_Toggle", Bool)];
+        let set = |r: &mut Rig, n: &str, v: bool| drop(r.e.on_param(n, Value::Bool(v)));
+        let grown = |r: &mut Rig| {
+            // What the pack does by itself.
+            set(r, "Cock_Shrunk", false);
+            r.use_it(3);
+            set(r, "Cock_Erect", false);
+        };
+        let idle = |r: &mut Rig| {
+            r.e.on_param(PLUG, Value::Float(0.0));
+            r.run(120)
+        };
+        let mut r = hard(B);
+        let mut out = r.use_it(20);
+        out.extend(idle(&mut r));
+        assert!(out.iter().all(|o| !o.0.starts_with("Cock_")), "hard already: that is how they want it");
+
+        set(&mut r, "Cock_Shrunk", true);
+        assert_eq!(only(&r.use_it(10), "Cock_Erect"), [1.0]);
+        grown(&mut r);
+        assert!(only(&r.use_it(10), "Cock_Erect").is_empty(), "it is hard");
+        set(&mut r, "Cock_SPS", true);
+        // A condom stays on, and so it stays hard.
+        set(&mut r, "Condom_Toggle", true);
+        assert!(only(&idle(&mut r), "Cock_Shrunk").is_empty());
+        set(&mut r, "Condom_Toggle", false);
+        assert_eq!(only(&idle(&mut r), "Cock_Shrunk"), [1.0]);
+        set(&mut r, "Cock_SPS", false);
+        // The next time the plug comes back on, once it is hard.
+        r.use_it(10);
+        grown(&mut r);
+        assert_eq!(only(&r.use_it(20), "Cock_SPS"), [1.0]);
+        // They made it soft themself.
+        set(&mut r, "Cock_Shrunk", true);
+        assert!(only(&r.use_it(20), "Cock_Erect").is_empty());
+
+        // Safety mode: soft again, half way too.
+        let mut r = hard(B);
+        set(&mut r, "Cock_Shrunk", true);
+        r.use_it(10);
+        set(&mut r, "Cock_Shrunk", false);
+        r.e.set_safe_mode(true);
+        let out = r.run(3);
+        assert_eq!((only(&out, "Cock_Erect"), only(&out, "Cock_Shrunk")), (vec![0.0], vec![1.0]));
+        assert_eq!(of(&[("Knot_Erect", Bool), ("Knot_Shrunk", Bool)]).erect.unwrap().soften.as_deref(), Some("Knot_Shrunk"));
+    }
+
+    #[test]
+    fn a_pack_with_steps_gets_all_of_them_on() {
+        let mut r = hard(&[(PLUG, Float), ("Tip", Bool), ("HalfErect", Bool), ("Erect", Bool)]);
+        r.e.on_param("Tip", Value::Bool(true));
+        r.use_it(15);
+        assert_eq!([r.is("Tip"), r.is("HalfErect"), r.is("Erect")], [1.0; 3]);
+        r.e.on_param(PLUG, Value::Float(0.0));
+        r.run(120);
+        assert_eq!([r.is("Tip"), r.is("HalfErect"), r.is("Erect")], [1.0, 0.0, 0.0], "back to their own");
+        assert!(of(&[("Erect", Bool)]).erect.unwrap().with.is_empty());
+    }
+
+    #[test]
+    fn our_own_part_comes_first_and_no_viewer_may_set_it() {
+        assert_eq!(of(&[("Cock_Erect", Bool), (OURS, Float)]).erect.unwrap().name, OURS);
+        assert!(is_reserved(OURS));
+        let mut r = hard(&[(PLUG, Float), (OURS, Float)]);
+        r.use_it(15);
+        assert_eq!(r.is(OURS), 1.0);
+        r.e.on_param(PLUG, Value::Float(0.0));
+        r.run(120);
+        assert_eq!(r.is(OURS), 0.0);
+    }
+
+    #[test]
+    fn humi_gets_hard_and_half_by_its_own_touch_is_no_wish() {
+        let mut r = hard(&[(PLUG, Float), ("humi/nsfw/dick/dick_status", Float), ("humi/nsfw/dick/dick_toggle", Bool)]);
+        r.use_it(2);
+        r.e.on_param("humi/nsfw/dick/dick_status", Value::Float(0.5));
+        r.use_it(15);
+        assert_eq!(r.is("humi/nsfw/dick/dick_status"), 1.0);
+    }
+
+    #[test]
+    fn names_the_pack() {
+        let is = |names: &[&str]| pack(desc_with(&names.iter().map(|n| (*n, Float)).collect::<Vec<_>>()).params.iter());
+        for (names, want) in [
+            (&["Cock_SPS", "Cock_Veins"][..], "BananaMuffin"), (&["VF4_NSFW/Wolf Cock Menu/Toggle Junk"], "Weighty Wolf Cock"), (&["ShaftErection", "ShaftSize", "Throbbing"], "PsiCorpVR"),
+            (&["MEAT_SCALE", "meat_enabled"], "WLK Meat"), (&["VF1_Slit Peen Menu/Toggle Penis"], "ZealotDKD"), (&["N_longdick_sw"], "N式"), (&["ShaftErection"], "Cock pack"), (&["penis.out", "penis.hard"], "Winterpaw"),
+        ] {
+            assert_eq!(is(names), Some(want));
+        }
+        assert_eq!(is(&["Hat", "Dick", "CockToggle"]), None);
     }
 
     #[test]
@@ -676,6 +1124,175 @@ mod tests {
             r.e.set_integrations(s);
             assert_eq!(only(&r.use_it(15), "WH Lollipop/Erection").is_empty(), works);
         }
+    }
+
+    #[test]
+    fn each_kind_of_soft_has_its_own_hard() {
+        for (name, with, pairs) in [("DickState", "Chonker", &[(0, 2), (1, 2), (3, 4)][..]), ("EM State", "EquineMember", &[(0, 3), (2, 3), (6, 7), (4, 4)])] {
+            for (soft, up) in pairs {
+                let mut r = hard(&[(PLUG, Float), (name, ParamKind::Int), (with, Bool)]);
+                r.e.on_param(name, Value::Int(*soft));
+                r.use_it(15);
+                assert_eq!(r.is(name), *up as f32, "{name} {soft}");
+                r.e.on_param(PLUG, Value::Float(0.0));
+                r.run(120);
+                assert_eq!(r.is(name), *soft as f32);
+            }
+        }
+    }
+
+    #[test]
+    fn switches_that_keep_it_soft_go_off_and_come_back() {
+        let names = [(PLUG, Float), ("Erect", Bool), ("Resting", Bool), ("Half mast", Bool)];
+        let mut r = hard(&names);
+        r.e.on_param("Resting", Value::Bool(true));
+        r.use_it(15);
+        assert_eq!([r.is("Erect"), r.is("Resting"), r.is("Half mast")], [1.0, 0.0, 0.0]);
+        r.e.on_param(PLUG, Value::Float(0.0));
+        r.run(120);
+        assert_eq!([r.is("Erect"), r.is("Resting"), r.is("Half mast")], [0.0, 1.0, 0.0]);
+        // Rest, says the wearer: it does.
+        let mut r = hard(&names);
+        r.use_it(15);
+        r.e.on_param("Resting", Value::Bool(true));
+        r.use_it(15);
+        assert_eq!([r.is("Erect"), r.is("Resting")], [0.0, 1.0]);
+        // A demon or dragon has a slider for it, for when there is nothing else.
+        assert_eq!(of(&[("DemonAngle", Float), ("DemonThrob", Bool)]).erect.unwrap().name, "DemonAngle");
+        assert_eq!(of(&[("DragonAngle", Float), ("DragonThrob", Bool), ("Erect", Bool)]).erect.unwrap().name, "Erect");
+        assert_eq!(of(&[("DragonAngle", Float)]).erect, None);
+    }
+
+    #[test]
+    fn what_a_pack_switches_on_along_with_it_goes_back_too() {
+        for (up, other) in [("zquine_erect", "zquine_flaccid"), ("penis.out", "penis.hard")] {
+            for own in [0.0, 1.0] {
+                let mut r = hard(&[(PLUG, Float), (up, Bool), (other, Bool)]);
+                r.e.on_param(other, Value::Bool(own > 0.5));
+                r.use_it(15);
+                assert_eq!([r.is(up), r.is(other)], [1.0; 2]);
+                r.e.on_param(PLUG, Value::Float(0.0));
+                r.run(120);
+                assert_eq!([r.is(up), r.is(other)], [0.0, own]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_switch_against_throbbing_goes_off_and_on_again() {
+        let mut r = Rig::new(&[(PLUG, Float), ("ThrobOff", Bool)]);
+        assert!(r.use_it(400).is_empty(), "it throbs by itself");
+        let mut r = Rig::new(&[(PLUG, Float), ("ThrobOff", Bool)]);
+        r.e.on_param("ThrobOff", Value::Bool(true));
+        assert_eq!(only(&r.use_it(400), "ThrobOff"), [0.0]);
+        r.e.set_safe_mode(true);
+        assert_eq!(only(&r.run(1), "ThrobOff"), [1.0]);
+        r.e.set_safe_mode(false);
+        r.use_it(2);
+        // They want it still.
+        r.e.on_param("ThrobOff", Value::Bool(true));
+        assert!(only(&r.use_it(60), "ThrobOff").is_empty());
+        assert_eq!(of(&[("ThrobOff", Bool), ("Throb", Bool)]).throb.as_deref(), Some("Throb"));
+    }
+
+    #[test]
+    fn one_that_only_comes_out_gets_hard_by_the_framework_as_well() {
+        let names = [(PLUG, Float), ("GetHard", Bool), ("Cumming", Bool), ("ZArousal", Float), ("ZisStimulated", Bool)];
+        for works in [true, false] {
+            let mut r = hard(&names);
+            let mut s = r.e.integrations().clone();
+            s.adult.arousal.enabled = works;
+            r.e.set_integrations(s);
+            r.e.on_param("GetHard", Value::Bool(true));
+            let out = r.use_it(15);
+            assert_eq!((only(&out, "GetHard"), only(&out, "ZisStimulated")), (vec![0.0], vec![1.0]));
+        }
+        // A style of its own is no switch: the framework does it.
+        let mut r = hard(&[(PLUG, Float), ("Erect1", Bool), ("ZArousal", Float), ("ZisStimulated", Bool)]);
+        let out = r.use_it(15);
+        assert_eq!((only(&out, "Erect1"), only(&out, "ZisStimulated")), (vec![], vec![1.0]));
+        // It sinks a little by itself: not told again at once.
+        r.e.on_param("ZArousal", Value::Float(0.91));
+        assert_eq!(only(&r.use_it(1), "ZisStimulated"), [0.0]);
+        r.e.on_param("ZArousal", Value::Float(0.87));
+        assert!(only(&r.use_it(2), "ZisStimulated").is_empty());
+        r.e.on_param("ZArousal", Value::Float(0.84));
+        assert_eq!(only(&r.use_it(1), "ZisStimulated"), [1.0]);
+    }
+
+    /// Cinnamon Knot: it grows while the button is held, and is done when that is let go.
+    #[test]
+    fn a_button_that_grows_it_is_held_and_let_go() {
+        const K: &[(&str, ParamKind)] = &[(PLUG, Float), ("Knot_Erect", Bool), ("Knot_Shrunk", Bool), ("Knot_SPS", Bool)];
+        let start = || {
+            let mut r = hard(K);
+            r.e.on_param("Knot_Shrunk", Value::Bool(true));
+            r
+        };
+        let mut r = start();
+        assert_eq!(only(&r.use_it(30), "Knot_Erect"), [1.0]);
+        assert_eq!(only(&r.use_it(20), "Knot_Erect"), [0.0, 1.0], "still soft: once more");
+        r.e.on_param("Knot_Shrunk", Value::Bool(false));
+        assert_eq!(only(&r.use_it(60), "Knot_Erect"), [0.0], "done");
+        r.e.on_param(PLUG, Value::Float(0.0));
+        assert_eq!(only(&r.run(120), "Knot_Shrunk"), [1.0]);
+        // Safety mode and closing let go of it.
+        let mut r = start();
+        r.use_it(20);
+        r.e.set_safe_mode(true);
+        r.run(3);
+        assert_eq!([r.is("Knot_Erect"), r.is("Knot_Shrunk")], [0.0, 1.0]);
+        let mut r = start();
+        r.use_it(20);
+        r.e.react_end(&mut Vec::new());
+        assert_eq!([r.is("Knot_Erect"), r.is("Knot_Shrunk")], [0.0, 1.0]);
+    }
+
+    #[test]
+    fn a_condom_with_a_button_fills_in_steps() {
+        const C: &[(&str, ParamKind)] = &[(PLUG, Float), ("Condom_Toggle", Bool), ("Condom_Fill", Bool), ("Condom_Fill_Empty", Bool), ("Knot_SPS", Bool), ("Knot_Throb", Bool)];
+        let worn = || {
+            let mut r = Rig::new(C);
+            r.e.on_param("Condom_Toggle", Value::Bool(true));
+            r
+        };
+        let mut r = worn();
+        assert_eq!(only(&r.came(125.0), "Condom_Fill"), [1.0, 0.0, 1.0, 0.0], "a third");
+        assert_eq!(only(&r.came(9_000.0), "Condom_Fill"), [1.0, 0.0].repeat(4), "never more than full");
+        r.e.on_param("Condom_Toggle", Value::Bool(false));
+        assert_eq!(only(&r.run(2), "Condom_Fill_Empty"), [1.0, 0.0]);
+        // The plug empties it: only without.
+        let mut r = worn();
+        r.e.on_param("Knot_SPS", Value::Bool(true));
+        assert!(only(&r.came(125.0), "Condom_Fill").is_empty());
+        r.e.on_param("Knot_SPS", Value::Bool(false));
+        assert_eq!(only(&r.run(5), "Condom_Fill"), [1.0, 0.0, 1.0, 0.0]);
+        // Never left down.
+        let mut r = worn();
+        r.e.react_came(125.0);
+        while r.is("Condom_Fill") < 0.5 {
+            r.now += 50;
+            r.e.sps_tick(r.now);
+        }
+        r.e.react_end(&mut Vec::new());
+        assert_eq!(r.is("Condom_Fill"), 0.0);
+    }
+
+    #[test]
+    fn a_condom_more_than_half_full_has_a_second_switch() {
+        let m = "VF1_NSFW/Customization/Condom/";
+        let names: Vec<String> = ["Condom On", "Condom Fill 1", "Condom Fill MORE"].iter().map(|n| format!("{m}{n}")).collect();
+        let mut all = vec![(PLUG, Float), ("Throb", Bool)];
+        all.extend(names.iter().map(|n| (n.as_str(), Bool)));
+        let mut r = Rig::new(&all);
+        r.e.on_param(&names[0], Value::Bool(true));
+        r.came(125.0);
+        assert_eq!([r.is(&names[1]), r.is(&names[2])], [1.0, 0.0]);
+        r.came(250.0);
+        assert_eq!([r.is(&names[1]), r.is(&names[2])], [1.0, 1.0]);
+        r.e.on_param(&names[0], Value::Bool(false));
+        r.run(1);
+        assert_eq!([r.is(&names[1]), r.is(&names[2])], [0.0, 0.0]);
     }
 
     #[test]
@@ -733,7 +1350,17 @@ mod tests {
         assert!(only(&r.use_it(15), "zw_ris_pState").is_empty());
         let mut r = hard(&names);
         r.e.on_param("zw_ris_pState", Value::Float(-0.7));
-        assert_eq!(only(&r.use_it(15), "zw_ris_pState"), [-0.45]);
+        assert_eq!(only(&r.use_it(15), "zw_ris_pState"), [-0.6], "all the way out");
+        r.e.on_param(PLUG, Value::Float(0.0));
+        assert_eq!(only(&r.run(120), "zw_ris_pState"), [-0.7]);
+        // An angle they picked stays, and from zero it is a slider.
+        let mut r = hard(&names);
+        r.e.on_param("zw_ris_pState", Value::Float(-0.45));
+        assert!(only(&r.use_it(15), "zw_ris_pState").is_empty());
+        let mut r = hard(&names);
+        r.e.on_param("zw_ris_pState", Value::Float(0.2));
+        let up = only(&r.use_it(15), "zw_ris_pState");
+        assert!(up.len() > 10 && up.windows(2).all(|w| w[0] < w[1]) && *up.last().unwrap() == 1.0, "{up:?}");
         let mut r = hard(&[(PLUG, Float), ("zquine_erect", Bool)]);
         assert_eq!(only(&r.use_it(15), "zquine_erect"), [1.0]);
         let mut r = Rig::new(&[(PLUG, Float), ("THROB", Float)]);

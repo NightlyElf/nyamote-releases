@@ -293,12 +293,17 @@ impl Engine {
             let params = &self.avatar.as_ref()?.params;
             params.get(n).or_else(|| params.values().find(|p| plain(&p.name) == plain(n)))
         };
+        fn params(a: &super::Avatar) -> impl Iterator<Item = (&str, ParamKind)> {
+            a.params.values().filter(|p| p.access.writable() && !is_reserved(&p.name)).map(|p| (p.name.as_str(), p.kind))
+        }
         let found = VoreKind::ALL.map(|kind| {
             let a = self.avatar.as_ref().filter(|_| cfg.on(kind))?;
             let fits = |n: &str| a.params.get(n).is_some_and(|p| p.kind == ParamKind::Float && p.access.writable());
             match self.size_pick(crate::shape::Part::of(kind)) {
                 None if fits(&own(kind, "Size")) => Some(own(kind, "Size")),
-                None => vore::slider(kind, a.params.values().filter(|p| p.access.writable() && !is_reserved(&p.name)).map(|p| (p.name.as_str(), p.kind)))
+                None => vore::slider(kind, params(a))
+                    // Many packs of cocks call it `BallSize` or something of their own.
+                    .or_else(|| (kind == VoreKind::Cock).then(|| crate::shape::balls(params(a))).flatten())
                     // A pregnancy system's belly has a size beyond the pregnancy itself.
                     .or_else(|| (matches!(kind, VoreKind::Oral | VoreKind::Anal) && fits(PREG_EXTRA)).then(|| PREG_EXTRA.to_owned())),
                 Some(own) => own.filter(|n| fits(n) && !is_reserved(n)),
@@ -1395,6 +1400,20 @@ mod tests {
         assert_eq!((deep(&mut r, 0.5, 1), deep(&mut r, 1.0, 5)), (1, 1), "never left");
         assert_eq!((deep(&mut r, 0.0, 1), deep(&mut r, 1.0, 5)), (1, 2));
         assert!(r.val("Balls Size") > 0.2);
+    }
+
+    #[test]
+    fn cock_vore_moves_the_balls_of_packs_too() {
+        for names in [&["Horse/BallSize", "HorseRadial"][..], &["BallSize", "ShaftSize"], &["DnB_BSize"], &["HeftyBits/JunkBallSize"], &["VF7_NSFW/Horsecock Menu/Customize/Testiclular Fortitude"]] {
+            let params: Vec<_> = names.iter().map(|n| (*n, ParamKind::Float)).collect();
+            let mut r = Rig::on(&params, |v| (v.cock.on, v.oral.on) = (true, false));
+            r.eat(VoreKind::Cock, "");
+            r.run(60);
+            assert!(r.val(names[0]) > 0.2, "{names:?}");
+            r.e.vore_command(VoreCmd::Out { id: r.e.vore.book.inside[0].id });
+            r.run(60);
+            assert_eq!(r.val(names[0]), 0.0, "{names:?}: back to the wearer's own");
+        }
     }
 
     #[test]

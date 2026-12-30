@@ -43,12 +43,14 @@ mod cum;
 mod hold;
 mod react;
 mod arousal;
+mod calm;
 mod kink;
 mod last;
 mod robot;
 mod caption;
 mod nearby;
 mod pattern;
+mod games;
 pub mod stream;
 pub use stream::StreamSide;
 pub mod meet;
@@ -339,6 +341,8 @@ pub struct Engine {
     app_version: String,
     connected: bool,
     sharing: bool,
+    /// The server told who is watching since we connected: only who comes after that is news.
+    viewers_known: bool,
     safe_mode: bool,
     panel_lock: bool,
     extra_blocklist: Vec<String>,
@@ -383,6 +387,7 @@ pub struct Engine {
     arousal: arousal::Arousal,
     robot: robot::Robot,
     kink: kink::Kink,
+    calm: calm::Calm,
     size: height::Size,
     caption: caption::Caption,
     voice: voice::Voice,
@@ -396,6 +401,7 @@ impl Engine {
             app_version: app_version.into(),
             connected: false,
             sharing: true,
+            viewers_known: false,
             safe_mode,
             panel_lock: false,
             extra_blocklist: Vec::new(),
@@ -433,6 +439,7 @@ impl Engine {
             arousal: arousal::Arousal::default(),
             robot: robot::Robot::default(),
             kink: kink::Kink::default(),
+            calm: calm::Calm::default(),
             size: height::Size::default(),
             caption: Default::default(),
             voice: Default::default(),
@@ -718,6 +725,7 @@ impl Engine {
             self.status.suspended = None;
         }
         self.status.viewers.clear();
+        self.viewers_known = false;
         self.status.asks.clear();
         self.status.looks.clear();
         self.pending.clear();
@@ -987,6 +995,7 @@ impl Engine {
             }
             ServerMsg::Viewers { list } => {
                 self.status.asks.retain(|a| !list.iter().any(|v| v.id == a.viewer));
+                self.visitors(&mut out, &list);
                 self.status.viewers = list;
                 self.stream_there(&mut out);
             }
@@ -1125,6 +1134,20 @@ impl Engine {
         }
         self.integ.vr_at.insert(title, now);
         out.push(Action::Ui(UiEvent::Vr { quiet: topic == Topic::Sleep, title: title.into(), body: body.into() }));
+    }
+
+    /// Tells the wearer in VR who came in. The owner's own visits are no news.
+    fn visitors(&mut self, out: &mut Vec<Action>, list: &[ViewerInfo]) {
+        if !std::mem::replace(&mut self.viewers_known, true) {
+            return;
+        }
+        let new: Vec<&str> =
+            list.iter().filter(|v| !v.name.ends_with(" (owner)") && !self.status.viewers.iter().any(|w| w.id == v.id)).map(|v| v.name.as_str()).collect();
+        match new[..] {
+            [] => {}
+            [name] => self.vr(out, Topic::Visit, 5, "Someone came in", format!("{name} is on your panel.")),
+            _ => self.vr(out, Topic::Visit, 5, "Someone came in", format!("{} people are on your panel.", new.len())),
+        }
     }
 
     /// Safety mode: the server stops toys, shockers and the Shock Button while it is on.
@@ -1497,6 +1520,24 @@ mod tests {
         e.on_server(ServerMsg::Notice { level: NoticeLevel::Info, title: "Hi".into(), body: "".into() }, Instant::now());
         assert_eq!(e.status().notices.len(), 1);
         assert_eq!(e.on_server(ServerMsg::Ping { n: 3 }, Instant::now()), [Action::Server(BridgeMsg::Pong { n: 3 })]);
+    }
+
+    #[test]
+    fn who_comes_in_is_told_in_vr_only_when_wanted() {
+        let list = |all: &[(u64, &str)]| ServerMsg::Viewers { list: all.iter().map(|(id, n)| ViewerInfo { id: *id, name: (*n).into(), panel: "Main".into() }).collect() };
+        let told = |out: &[Action]| out.iter().filter(|a| matches!(a, Action::Ui(UiEvent::Vr { .. }))).count();
+        let mut e = ready();
+        e.integ.settings.xsoverlay.enabled = true;
+        e.on_server(list(&[]), Instant::now());
+        assert_eq!(told(&e.on_server(list(&[(1, "Mia")]), Instant::now())), 0, "off until the wearer wants it");
+        e.integ.settings.xsoverlay.topics.insert(Topic::Visit, true);
+        assert_eq!(told(&e.on_server(list(&[(1, "Mia")]), Instant::now())), 0, "already there");
+        assert_eq!(told(&e.on_server(list(&[(1, "Mia"), (2, "Sky (owner)")]), Instant::now())), 0, "the wearer");
+        let out = e.on_server(list(&[(1, "Mia"), (3, "Mo")]), Instant::now());
+        assert!(matches!(&out[..], [Action::Ui(UiEvent::Vr { body, .. })] if body == "Mo is on your panel."));
+        // Whoever was there all along is no news after a lost connection.
+        e.on_disconnected(Link::Connecting);
+        assert_eq!(told(&e.on_server(list(&[(4, "Mia"), (5, "Mo")]), Instant::now())), 0);
     }
 
     #[test]

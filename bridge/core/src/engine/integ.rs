@@ -572,7 +572,9 @@ impl Engine {
 
     /// A viewer moved a toy slider (0..1). Capped by the wearer's maximum for that source.
     pub(super) fn on_toy_level(&mut self, toy: String, function: u8, level: f32) -> Vec<Action> {
-        if !self.devices_allowed() || !level.is_finite() || (level > 0.0 && self.denied()) {
+        // While aftercare begins, a toy that runs may only get weaker.
+        let fades = self.fading() && self.devices_free() && !self.on_break();
+        if !(self.devices_allowed() || fades) || !level.is_finite() || (level > 0.0 && self.denied()) {
             return Vec::new();
         }
         let Some(known) = self.status.integrations.toys.iter().find(|t| t.id == toy) else { return Vec::new() };
@@ -585,6 +587,9 @@ impl Engine {
             None => 0,
         };
         let level = level.clamp(0.0, 1.0) * f32::from(max.min(100)) / 100.0;
+        if fades && level >= self.integ.toy_levels.get(&(toy.clone(), function)).copied().unwrap_or(0.0) {
+            return Vec::new();
+        }
         let mut out = Vec::new();
         if level == 0.0 {
             self.integ.toy_levels.remove(&(toy.clone(), function));
@@ -602,7 +607,7 @@ impl Engine {
 
     /// Devices obey viewers only while sharing, with the panel lock, Safety mode and every safety trigger off, and not in a break.
     pub(super) fn devices_allowed(&self) -> bool {
-        self.devices_free() && !self.on_break()
+        self.devices_free() && !self.on_break() && !self.caring()
     }
 
     pub(super) fn devices_free(&self) -> bool {

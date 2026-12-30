@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use nyamote_protocol::bridge::ShockAction;
 use nyamote_protocol::kink::{KinkWho, SwellPart, MAX_BONDS, MAX_BOND_MIN, MAX_KINK_NAME, MAX_PET_COMMANDS};
+use nyamote_protocol::ParamKind;
 use serde::{Deserialize, Serialize};
 
 /// Most trigger words.
@@ -36,6 +37,9 @@ pub struct KinkSettings {
     pub collar: CollarCfg,
     pub feel: FeelCfg,
     pub pulse: PulseCfg,
+    pub ask: AskCfg,
+    pub pace: PaceCfg,
+    pub care: CareCfg,
 }
 
 impl KinkSettings {
@@ -46,7 +50,7 @@ impl KinkSettings {
 
     /// Something that a panel could show.
     pub fn shown(&self) -> bool {
-        self.is(|s| s.swell.on || s.milk.on || s.heat.on && s.heat.show || s.pet.on || s.bonds.on || s.uses.on && s.uses.show || s.collar.on)
+        self.is(|s| s.swell.on || s.milk.on || s.heat.on && s.heat.show || s.pet.on || s.bonds.on || s.uses.on && s.uses.show || s.collar.on || s.ask.on || s.care.on)
     }
 }
 
@@ -89,6 +93,85 @@ impl PulseCfg {
     pub fn faster(&self, bpm: Option<u16>) -> f64 {
         let over = |b: u16| (f64::from(b) - f64::from(self.rest.clamp(40, 120))) / PULSE_SPAN;
         bpm.filter(|_| self.on).map_or(1.0, |b| 1.0 + over(b).clamp(0.0, 1.0) * (PULSE_MOST - 1.0))
+    }
+}
+
+/// Asking before finishing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AskCfg {
+    pub on: bool,
+    /// Who may answer.
+    pub who: KinkWho,
+    /// What the wearer says to ask. Empty: only the button.
+    pub phrase: String,
+    /// "Not yet": what is left of the toys, in percent, and for how many minutes.
+    pub slow: u8,
+    pub slow_min: u8,
+    /// "Denied": how many minutes every toy is still.
+    pub deny_min: u8,
+    /// Finishing without a yes sets off the collar's punishment.
+    pub punish: bool,
+}
+
+impl Default for AskCfg {
+    fn default() -> Self {
+        Self { on: false, who: KinkWho::Collar, phrase: "Can I cum".into(), slow: 30, slow_min: 5, deny_min: 5, punish: false }
+    }
+}
+
+/// The toys ease off when the heart beats too fast, and build up again after.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PaceCfg {
+    pub on: bool,
+    /// From this many beats per minute on.
+    pub line: u16,
+    /// What is left of the toys then, in percent.
+    pub low: u8,
+}
+
+impl Default for PaceCfg {
+    fn default() -> Self {
+        Self { on: false, line: 130, low: 10 }
+    }
+}
+
+/// This many beats below the line it goes up again.
+const PACE_BACK: u16 = 10;
+/// Seconds from everything to nothing, and back.
+const PACE_DOWN: f32 = 4.0;
+const PACE_UP: f32 = 30.0;
+
+impl PaceCfg {
+    /// What is left of the toys, 0 to 1, `secs` after it was `was`. `over`: the heart was too fast last time.
+    pub fn step(&self, was: f32, over: &mut bool, bpm: Option<u16>, secs: f32) -> f32 {
+        let line = self.line.clamp(80, 200);
+        *over = self.on && bpm.is_some_and(|b| if *over { b > line - PACE_BACK } else { b >= line });
+        let low = f32::from(self.low.min(90)) / 100.0;
+        if *over { (was - secs / PACE_DOWN).max(low).min(was) } else { (was + secs / PACE_UP).min(1.0) }
+    }
+}
+
+/// When it is over: the toys fade out, and nothing can start for a while.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CareCfg {
+    pub on: bool,
+    pub minutes: u8,
+    /// It begins by itself after the wearer finished.
+    pub after: bool,
+}
+
+impl Default for CareCfg {
+    fn default() -> Self {
+        Self { on: false, minutes: 10, after: false }
+    }
+}
+
+impl CareCfg {
+    pub fn ms(&self) -> i64 {
+        i64::from(self.minutes.clamp(1, 60)) * 60_000
     }
 }
 
@@ -284,6 +367,8 @@ pub enum WordDoes {
     Buzz,
     /// The stream has a break, or goes on.
     Break,
+    /// Aftercare begins.
+    Care,
 }
 
 impl WordCfg {
@@ -682,11 +767,70 @@ const NOT_ON_JA: &[&str] = &["色", "音", "サイズ", "長さ", "太さ", "位
 /// Most the window offers.
 const MAX_FINDS: usize = 12;
 
+/// Something on the avatar that can be locked on, ready for the list.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Find {
+    pub name: &'static str,
+    pub param: String,
+    pub value: f32,
+    pub more: Vec<Also>,
+}
+
+/// The poses of BindSystem by their number. 0 is free.
+const BIND_POSES: [&str; 8] =
+    ["Feet", "Hands", "Hands and feet", "Hands behind back", "Hands and feet behind", "Hands and feet, sitting", "Feet on a bar", "Hands, feet on a bar"];
+const BIND: [&str; 2] = ["BindSystem_Mode", "BindSystem_Enabled"];
+
+/// Systems whose names don't say what they do: what they are called on Home, their toggle, and what it puts on.
+const KNOWN: &[(&str, &str, &str)] = &[
+    ("CHIRP collar", "CHIRP_collar", "Collar"),
+    ("CHIRP collar", "CHIRP_leash", "Leash"),
+    ("Avatar Leash System", "AvatarLeash/Enable", "Leash"),
+];
+
+/// Everything on the avatar that can be locked on: systems we know first, then by name.
+pub fn finds<'a>(params: impl Iterator<Item = (&'a str, ParamKind)> + Clone) -> Vec<Find> {
+    let named = |want: &str, kind| params.clone().find(|(n, k)| *k == kind && crate::engine::plain(n) == want).map(|(n, _)| n.to_owned());
+    let one = |name, param| Find { name, param, value: 1.0, more: Vec::new() };
+    let mut all = Vec::new();
+    if let (Some(mode), Some(on)) = (named(BIND[0], ParamKind::Int), named(BIND[1], ParamKind::Bool)) {
+        let pose = |(i, name): (usize, &&'static str)| Find { name, param: mode.clone(), value: (i + 1) as f32, more: vec![Also { param: on.clone(), value: 1.0 }] };
+        all.extend(BIND_POSES.iter().enumerate().map(pose));
+    }
+    all.extend(KNOWN.iter().filter_map(|(_, param, name)| Some(one(*name, named(param, ParamKind::Bool)?))));
+    all.extend(bondage(params.clone().filter(|p| p.1 == ParamKind::Bool).map(|p| p.0)).into_iter().map(|(name, param)| one(name, param)));
+    all
+}
+
+/// Milk systems, each by two parameters of its own.
+const MILK: &[(&str, [&str; 2])] = &[
+    ("Milk Addict", ["GN_MilkL_Gauge", "GN_MilkR_Gauge"]),
+    ("Preg OSC milk", ["Lactating", "AllowLactate"]),
+    ("Dragon's Milk", ["MilkiesL", "MilkiesR"]),
+    ("ZealotDKD", ["Milkon", "MilkSystem"]),
+];
+
+pub fn milk_systems<'a>(params: impl Iterator<Item = &'a str>) -> Vec<&'static str> {
+    let all: std::collections::HashSet<&str> = params.map(crate::engine::plain).collect();
+    MILK.iter().filter(|(_, l)| l.iter().all(|n| all.contains(n))).map(|m| m.0).collect()
+}
+
+/// The names of the systems we know that are on the avatar.
+pub fn systems<'a>(params: impl Iterator<Item = (&'a str, ParamKind)> + Clone) -> Vec<&'static str> {
+    let has = |want: &str, kind| params.clone().any(|(n, k)| k == kind && crate::engine::plain(n) == want);
+    let bind = (has(BIND[0], ParamKind::Int) && has(BIND[1], ParamKind::Bool)).then_some("BindSystem");
+    bind.into_iter().chain(KNOWN.iter().filter(|(_, p, _)| has(p, ParamKind::Bool)).map(|k| k.0)).chain(milk_systems(params.clone().map(|p| p.0))).collect()
+}
+
 /// Toggles that look like bondage: what each is called, and the parameter.
 pub fn bondage<'a>(toggles: impl Iterator<Item = &'a str>) -> Vec<(&'static str, String)> {
     let mut all: Vec<_> = toggles
         .filter_map(|name| {
             let words = nyamote_protocol::prefabs::words(crate::engine::plain(name));
+            // BindSystem's own switches: `Rope` only changes how it looks.
+            if crate::engine::plain(name).starts_with("BindSystem_") {
+                return None;
+            }
             if words.iter().any(|w| NOT_ON.contains(&w.as_str())) {
                 return None;
             }
@@ -721,7 +865,7 @@ mod tests {
     #[test]
     fn everything_starts_off() {
         let s = KinkSettings::default();
-        assert!(!s.shown() && ![s.swell.on, s.milk.on, s.heat.on, s.words.on, s.pet.on, s.bonds.on, s.uses.on, s.collar.on].contains(&true));
+        assert!(!s.shown() && ![s.swell.on, s.milk.on, s.heat.on, s.words.on, s.pet.on, s.bonds.on, s.uses.on, s.collar.on, s.ask.on, s.ask.punish, s.pace.on, s.care.on, s.care.after].contains(&true));
         assert!(![s.feel.on, s.pulse.on, s.milk.leak, s.heat.leak, s.bonds.real].contains(&true) && s.collar.reward.estim + s.collar.punish.estim == 0);
         assert_eq!(s.bonds.who, KinkWho::Collar, "being locked in something is for one person, until the wearer says so");
         assert_eq!(serde_json::from_str::<KinkSettings>("{}").unwrap(), s);
@@ -749,6 +893,24 @@ mod tests {
     }
 
     #[test]
+    fn knows_systems_by_their_parameters() {
+        let all = [
+            ("BindSystem_Mode", Int), ("BindSystem_Enabled", Bool), ("BindSystem_Rope", Bool), ("BindSystem_LockHip", Bool), ("BindSystem_SeekVal", Float),
+            ("VF3_CHIRP_collar", Bool), ("CHIRP_leash", Bool), ("AvatarLeash/Enable", Bool), ("AvatarLeash/Scale", Float), ("Ball Gag", Bool), ("Gag Blend", Float),
+        ];
+        let found = finds(all.into_iter());
+        assert_eq!(found.iter().map(|f| (f.param.as_str(), f.value)).collect::<Vec<_>>(), [
+            ("BindSystem_Mode", 1.0), ("BindSystem_Mode", 2.0), ("BindSystem_Mode", 3.0), ("BindSystem_Mode", 4.0), ("BindSystem_Mode", 5.0), ("BindSystem_Mode", 6.0),
+            ("BindSystem_Mode", 7.0), ("BindSystem_Mode", 8.0), ("VF3_CHIRP_collar", 1.0), ("CHIRP_leash", 1.0), ("AvatarLeash/Enable", 1.0), ("Ball Gag", 1.0),
+        ]);
+        assert!(found[..8].iter().all(|f| f.more == [Also { param: "BindSystem_Enabled".into(), value: 1.0 }] && tidy(f.name) == f.name));
+        assert_eq!(systems(all.into_iter()), ["BindSystem", "CHIRP collar", "CHIRP collar", "Avatar Leash System"]);
+        // Half of it is something else.
+        let half = [("BindSystem_Mode", Bool), ("BindSystem_Enabled", Bool), ("BindSystem_Rope", Bool), ("AvatarLeash/Scale", Float)];
+        assert!(finds(half.into_iter()).is_empty() && systems(half.into_iter()).is_empty());
+    }
+
+    #[test]
     fn a_racing_heart_hurries_the_milk() {
         let mut p = PulseCfg::default();
         assert_eq!(p.faster(Some(190)), 1.0, "off");
@@ -758,6 +920,25 @@ mod tests {
         b.pass(&s, false, 2.5, 0.0, T0);
         b.pass(&s, false, 2.5, 0.0, T0 + 60 * MIN);
         assert!((b.milk - 500.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn toys_ease_off_with_a_fast_heart() {
+        let mut c = PaceCfg { low: 20, ..Default::default() };
+        let mut over = false;
+        assert_eq!(c.step(1.0, &mut over, Some(200), 1.0), 1.0, "off");
+        c.on = true;
+        assert_eq!(c.step(1.0, &mut over, Some(129), 1.0), 1.0);
+        let mut v = c.step(1.0, &mut over, Some(130), 1.0);
+        assert_eq!((v, over), (0.75, true));
+        for _ in 0..9 {
+            v = c.step(v, &mut over, Some(125), 1.0);
+        }
+        assert_eq!(v, 0.2, "still too fast, and never under what they set");
+        v = c.step(v, &mut over, Some(120), 3.0);
+        assert!((v - 0.3).abs() < 1e-6 && !over, "slowly up again");
+        assert_eq!(c.step(v, &mut over, None, 60.0), 1.0, "without a pulse it does nothing");
+        assert_eq!(c.step(0.1, &mut over, Some(190), 1.0), 0.1, "it never makes a toy stronger");
     }
 
     #[test]

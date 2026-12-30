@@ -16,8 +16,13 @@ pub const MAX_DEVICE_S: u16 = 120;
 pub const MAX_VEST_S: u16 = 10;
 pub const MAX_EDGE_S: u16 = 900;
 pub const MAX_DENY_S: u16 = 300;
+pub const MAX_TUG_S: u16 = 600;
+/// The longest "How long will I last?", in minutes. A guess has two digits at most.
+pub const MAX_LAST_MIN: u8 = 60;
 /// Presets in one vote.
 pub const MAX_VOTE: usize = 4;
+/// What the best guess picks from.
+pub const MAX_PRIZES: usize = 4;
 /// Steps of the tip levels, actions on the wheel, goals in a row and sounds.
 pub const MAX_STEPS: usize = 8;
 pub const MAX_WHEEL: usize = 12;
@@ -72,7 +77,7 @@ pub enum Kind {
     Reward,
     /// A chat message that starts with `!`.
     Command,
-    /// Any other short chat message. Only votes look at it.
+    /// A number in chat. Only votes, guesses and the tug of war look at it.
     Chat,
     /// Nothing on a platform: the wearer, a goal or the wheel starts it.
     Hand,
@@ -197,6 +202,13 @@ pub enum Does {
     /// Every toy stops at once and stays still.
     Deny { secs: u16 },
     Body { what: BodyDo },
+    /// Two sides pull at a bar with their tips: let them finish, or deny them. The side ahead at the end wins.
+    /// `unit` of `kind` moves it by `step` percent.
+    Tug { kind: Kind, unit: u32, step: u8, strength: u8, deny_s: u16, secs: u16 },
+    /// Chat guesses how many minutes the wearer lasts. The closest guess picks one of `prizes`. Runs beside the others.
+    Guess { most: u8, prizes: Vec<u32> },
+    /// The highest single tip of `kind` gets the wearer's panel for some minutes. Runs beside the others.
+    Auction { kind: Kind, secs: u16, minutes: u16 },
     /// One of these actions, by chance.
     Wheel { actions: Vec<u32> },
     Vest { strength: u8, secs: u16 },
@@ -213,16 +225,21 @@ impl Default for Does {
 impl Does {
     pub fn level(&self) -> Level {
         match self {
-            // What the wheel picks and what a kick sets off have a level of their own, which the engine looks up.
-            Does::Control { .. } | Does::Preset { .. } | Does::Dice | Does::Vote { .. } | Does::Body { .. } | Does::Wheel { .. } => Level::Avatar,
-            Does::Toys { .. } | Does::Levels { .. } | Does::Edge { .. } | Does::Deny { .. } | Does::Vest { .. } | Does::Estim { .. } => Level::Devices,
+            // What the wheel or the best guess picks and what a kick sets off have a level of their own, which the engine looks up.
+            Does::Control { .. } | Does::Preset { .. } | Does::Dice | Does::Vote { .. } | Does::Body { .. } | Does::Wheel { .. } | Does::Guess { .. } | Does::Auction { .. } => Level::Avatar,
+            Does::Toys { .. } | Does::Levels { .. } | Does::Edge { .. } | Does::Deny { .. } | Does::Tug { .. } | Does::Vest { .. } | Does::Estim { .. } => Level::Devices,
             Does::Shock { .. } => Level::Shockers,
         }
     }
 
     /// NSFW whatever the wearer says about it.
     fn adult(&self) -> bool {
-        matches!(self, Does::Toys { .. } | Does::Levels { .. } | Does::Edge { .. } | Does::Deny { .. } | Does::Body { .. } | Does::Estim { .. } | Does::Shock { .. })
+        matches!(self, Does::Toys { .. } | Does::Levels { .. } | Does::Edge { .. } | Does::Deny { .. } | Does::Tug { .. } | Does::Guess { .. } | Does::Body { .. } | Does::Estim { .. } | Does::Shock { .. })
+    }
+
+    /// It never takes the turn: other actions go on meanwhile.
+    pub fn beside(&self) -> bool {
+        matches!(self, Does::Guess { .. } | Does::Auction { .. })
     }
 
     /// What it is for this amount: the tip levels become the step that fits, the lowest one for too little.
@@ -257,7 +274,7 @@ impl Does {
 
     /// It takes a while, so after a break it starts over. The others are done already.
     pub fn lasts(&self) -> bool {
-        !matches!(self, Does::Preset { .. } | Does::Dice | Does::Deny { .. } | Does::Body { .. } | Does::Shock { .. })
+        !matches!(self, Does::Preset { .. } | Does::Dice | Does::Deny { .. } | Does::Body { .. } | Does::Guess { .. } | Does::Auction { .. } | Does::Shock { .. })
     }
 
     fn clean(&mut self) {
@@ -288,6 +305,18 @@ impl Does {
                 (*strength, *rise, *deny_s, *secs) = ((*strength).min(100), (*rise).clamp(1, 100), (*deny_s).clamp(1, MAX_DENY_S), (*secs).clamp(10, MAX_EDGE_S));
             }
             Does::Deny { secs } => *secs = (*secs).clamp(1, MAX_DENY_S),
+            Does::Tug { kind, unit, step, strength, deny_s, secs } => {
+                *kind = paid(*kind);
+                (*unit, *step, *strength) = ((*unit).clamp(1, 1_000_000), (*step).clamp(1, 100), (*strength).min(100));
+                (*deny_s, *secs) = ((*deny_s).clamp(1, MAX_DENY_S), (*secs).clamp(30, MAX_TUG_S));
+            }
+            Does::Guess { most, prizes } => {
+                *most = (*most).clamp(1, MAX_LAST_MIN);
+                let mut seen = BTreeSet::new();
+                prizes.retain(|a| seen.insert(*a));
+                prizes.truncate(MAX_PRIZES);
+            }
+            Does::Auction { kind, secs, minutes } => (*kind, *secs, *minutes) = (paid(*kind), (*secs).clamp(30, 600), (*minutes).clamp(1, 60)),
             Does::Wheel { actions } => {
                 let mut seen = BTreeSet::new();
                 actions.retain(|a| seen.insert(*a));
@@ -344,6 +373,9 @@ impl StreamAction {
             Does::Edge { .. } => "Edge",
             Does::Deny { .. } => "Deny",
             Does::Body { .. } => "Body",
+            Does::Tug { .. } => "Tug of war",
+            Does::Guess { .. } => "How long will I last?",
+            Does::Auction { .. } => "Top tip",
             Does::Wheel { .. } => "Wheel",
             Does::Vest { .. } => "Haptic vest",
             Does::Estim { .. } => "E-stim",
@@ -663,6 +695,10 @@ impl PastBook {
     }
 }
 
+fn paid(k: Kind) -> Kind {
+    if k.paid() { k } else { Kind::Tip }
+}
+
 /// `!Ears ` and `ears` are the same command.
 fn command(s: &str) -> String {
     format!("!{}", s.trim().trim_start_matches('!').to_lowercase())
@@ -685,10 +721,17 @@ pub fn vote_of(text: &str, options: usize) -> Option<usize> {
     (1..=options).contains(&n).then(|| n - 1)
 }
 
-/// Whether a platform's chat message is worth passing on: commands and votes, nothing else.
+/// The minutes someone guesses: `12` or `!guess 12`, and nothing around it.
+pub fn guess_of(text: &str) -> Option<u8> {
+    let t = text.trim();
+    let t = if t.get(..6).is_some_and(|c| c.eq_ignore_ascii_case("!guess")) { t[6..].trim() } else { t };
+    t.parse::<u8>().ok().filter(|n| t.len() <= 2 && t.bytes().all(|b| b.is_ascii_digit()) && (1..=MAX_LAST_MIN).contains(n))
+}
+
+/// Whether a platform's chat message is worth passing on: commands, votes and guesses, nothing else.
 pub fn chat_kind(text: &str) -> Option<Kind> {
     let t = text.trim();
-    if vote_of(t, MAX_VOTE).is_some() {
+    if vote_of(t, MAX_VOTE).is_some() || (!t.starts_with('!') && guess_of(t).is_some()) {
         return Some(Kind::Chat);
     }
     (t.starts_with('!') && t.len() > 1).then_some(Kind::Command)
@@ -784,6 +827,8 @@ pub(crate) mod tests {
         assert_eq!(ids(&s, &say(Kind::Reward, "wiggle EARS ")), [2]);
         assert_eq!((vote_of(" 2 ", 3), vote_of("!3", 3), vote_of("4", 3), vote_of("0", 3), vote_of("2 cats", 3), vote_of("22", 3)), (Some(1), Some(2), None, None, None, None));
         assert_eq!((chat_kind("hello"), chat_kind("!hi"), chat_kind("1"), chat_kind("!")), (None, Some(Kind::Command), Some(Kind::Chat), None));
+        assert_eq!(["12", " 7 ", "!guess 12", "!GUESS 5", "!guess", "61", "0", "+5", "12 min", "123", "!guesses 4"].map(guess_of), [Some(12), Some(7), Some(12), Some(5), None, None, None, None, None, None, None]);
+        assert_eq!((chat_kind("45"), chat_kind("99"), chat_kind("!guess 45")), (Some(Kind::Chat), None, Some(Kind::Command)));
     }
 
     #[test]
@@ -794,7 +839,15 @@ pub(crate) mod tests {
         s.actions[0].does = Does::Control { param: "Hat".into(), value: f32::NAN, secs: 60_000 };
         s.actions[1].does = Does::Toys { shape: Shape::Wave, strength: 200, secs: 9999 };
         s.actions[2].does = Does::Vote { looks: vec![1, 1, 2, 3, 4, 5], secs: 0 };
+        s.actions[3].does = Does::Tug { kind: Kind::Raid, unit: 0, step: 0, strength: 255, deny_s: 9999, secs: 9999 };
+        s.actions[4].does = Does::Guess { most: 0, prizes: vec![1, 1, 2, 3, 4, 5] };
+        s.actions[5].does = Does::Auction { kind: Kind::Chat, secs: 0, minutes: 999 };
         s.clean();
+        assert_eq!(s.actions[3].does, Does::Tug { kind: Kind::Tip, unit: 1, step: 1, strength: 100, deny_s: MAX_DENY_S, secs: MAX_TUG_S });
+        assert_eq!(s.actions[4].does, Does::Guess { most: 1, prizes: vec![1, 2, 3, 4] });
+        assert_eq!(s.actions[5].does, Does::Auction { kind: Kind::Tip, secs: 30, minutes: 60 });
+        assert!(s.actions[3].adult() && s.actions[4].adult() && !s.actions[5].adult());
+        assert_eq!((s.actions[3].does.level(), s.actions[4].does.level()), (Level::Devices, Level::Avatar));
         assert_eq!((s.actions.len(), s.most_devices), (MAX_ACTIONS, 500));
         assert_eq!(s.actions.iter().map(|a| a.id).collect::<BTreeSet<_>>().len(), MAX_ACTIONS);
         assert_eq!(s.actions[0].does, Does::Control { param: "Hat".into(), value: 0.0, secs: MAX_CONTROL_S });

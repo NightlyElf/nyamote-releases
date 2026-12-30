@@ -71,6 +71,9 @@ pub(super) fn found<'a>(params: impl Iterator<Item = &'a ParamInfo> + Clone) -> 
     if let Some(name) = robot::known(params.clone().map(|p| p.name.as_str())) {
         add(&mut out, name);
     }
+    for name in crate::kink::systems(params.clone().map(|p| (p.name.as_str(), p.kind))) {
+        add(&mut out, name);
+    }
     if !crate::kink::bondage(toggles().filter(|n| !n.starts_with("Nyamote/"))).is_empty() {
         add(&mut out, "Bondage");
     }
@@ -99,6 +102,12 @@ mod tests {
             (&[("ban_emission", Float), ("ban_hue", Float)], &["BAN robot"]),
             (&[("emis_tune", Float)], &["Runa robot"]),
             (&[("HeadAcc/Blindfold", Bool)], &["Bondage"]),
+            (&[("BindSystem_Mode", Int), ("BindSystem_Enabled", Bool), ("BindSystem_Rope", Bool)], &["BindSystem"]),
+            (&[("CHIRP_collar", Bool), ("CHIRP_leash", Bool)], &["CHIRP collar"]),
+            (&[("AvatarLeash/Enable", Bool), ("AvatarLeash/Scale", Float)], &["Avatar Leash System"]),
+            (&[("GN_MilkL_Gauge", Float), ("GN_MilkR_Gauge", Float)], &["Milk Addict"]),
+            (&[("Lactating", Bool), ("AllowLactate", Bool)], &["Preg OSC milk"]),
+            (&[("MilkiesL", Float), ("MilkiesR", Float)], &["Dragon's Milk"]),
             (&[("Hat", Bool), ("Carrier", Bool), ("ban_hammer", Bool), ("Vore", Bool)], &[]),
         ] {
             assert_eq!(on(names), want, "{names:?}");

@@ -43,18 +43,20 @@ struct Uses {
     pregnancy: bool,
     stats: bool,
     effect: bool,
+    /// The wearer asked for permission, or a stream counts the minutes: their own finish matters without anyone in them.
+    waits: bool,
 }
 
 impl Uses {
     fn any(self) -> bool {
-        self.pregnancy || self.stats || self.effect
+        self.pregnancy || self.stats || self.effect || self.waits
     }
 }
 
 impl Engine {
     fn voice_uses(&self) -> Uses {
         let a = &self.integ.settings.adult;
-        Uses { pregnancy: a.pregnancy.enabled && a.pregnancy.voice, stats: a.sps.enabled && a.sps.voice, effect: a.sps.enabled && a.sps.effect.on && a.sps.effect.voice }
+        Uses { pregnancy: a.pregnancy.enabled && a.pregnancy.voice, stats: a.sps.enabled && a.sps.voice, effect: a.sps.enabled && a.sps.effect.on && a.sps.effect.voice, waits: self.integ.settings.speech.cum.mic && (self.calm_waits() || self.stream_waits()) }
     }
 
     /// Switched on, and something uses it. The avatar's zones are read for it then.
@@ -94,7 +96,7 @@ impl Engine {
             v.in_at = if into { Some(now) } else { v.in_at };
             v.out_at = if plug && cfg.plug { Some(now) } else { v.out_at };
         }
-        let near = [v.in_at, v.out_at].into_iter().flatten().any(|t| now - t <= LISTEN_FOR);
+        let near = uses.waits && on || [v.in_at, v.out_at].into_iter().flatten().any(|t| now - t <= LISTEN_FOR);
         // What the listener has no use for would only start it again.
         let settings = on.then(|| {
             let s = SpeechSettings { lang, second, plug: false, counts: false, ..cfg };
@@ -215,7 +217,16 @@ impl Engine {
                 if !self.voice_on() || (mic && !self.integ.settings.speech.cum.mic) {
                     return;
                 }
+                let since = |t: Option<i64>| t.is_some_and(|t| self.voice.now - t <= LISTEN_FOR + SAY_LATE);
+                let waits = self.voice_uses().waits;
+                // It listens only for the wearer then, so nobody else's words are looked at.
+                if waits && !mic && !since(self.voice.in_at) && !since(self.voice.out_at) {
+                    return;
+                }
                 let outcome = if kind == Kind::Count { self.voice_said(mic, out) } else { Outcome::No };
+                if waits && mic && kind == Kind::Count {
+                    self.close_came(out);
+                }
                 let list = &mut self.status.integrations.speech.heard;
                 list.insert(0, Heard { at: self.voice.now, kind, phrase: phrase.clone(), mic, outcome });
                 list.truncate(HEARD_KEPT);

@@ -97,6 +97,8 @@ impl Engine {
 
     /// The wearer finished, whatever showed it.
     pub(super) fn close_came(&mut self, out: &mut Vec<Action>) {
+        self.stream_came();
+        self.calm_came(out);
         let now = self.near_now();
         if self.close_on(|n| n.both) && !since(self.close.came_at, now, SYNC_SECS as i64 * 1000) {
             self.close.came_at = Some(now);

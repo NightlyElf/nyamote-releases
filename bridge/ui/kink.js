@@ -3,7 +3,7 @@
 'use strict';
 
 const kinkCards = (() => {
-  const PARTS = ['swell', 'milk', 'heat', 'words', 'pet', 'bonds', 'uses', 'collar'];
+  const PARTS = ['swell', 'milk', 'heat', 'words', 'pet', 'bonds', 'uses', 'collar', 'ask', 'pace', 'care'];
   const WHO = [['everyone', 'Everyone'], ['collar', 'Who holds my collar'], ['nobody', 'Nobody, they only see it']];
   const SWELLS = [['belly', 'Belly'], ['breasts', 'Breasts'], ['balls', 'Balls']];
   // The same limits as the bridge.
@@ -26,7 +26,7 @@ const kinkCards = (() => {
   }
 
   /** What changes the cards, not only their numbers. */
-  const shape = (l) => [avId(), (l.kink?.swell ?? []).map((s) => s.slider), l.kink?.marks_on, l.kink?.heat, l.kink?.unknown, l.kink?.finds, l.kink?.learning, l.kink?.learned, l.kink?.leak_milk, l.kink?.leak_heat, (l.kink?.bonds ?? []).map((b) => b.id), l.speech?.pack?.is];
+  const shape = (l) => [avId(), (l.kink?.swell ?? []).map((s) => s.slider), l.kink?.marks_on, l.kink?.heat, l.kink?.unknown, l.kink?.finds, l.kink?.learning, l.kink?.learned, l.kink?.leak_milk, l.kink?.leak_heat, l.kink?.milk_with, !!l.kink?.calm?.care, (l.kink?.bonds ?? []).map((b) => b.id), l.speech?.pack?.is];
 
   /** One entry of a list, folded to its name. */
   function entry(key, name, ...rows) {
@@ -96,7 +96,8 @@ const kinkCards = (() => {
       m.on && toggle('Breasts grow', 'As you fill up.', m.grow, set('grow')),
       m.on && m.grow && numberRow(['Biggest', 'Your breasts when full.'], m.max, 10, 100, set('max'), '%'),
       m.on && toggle('Pregnancy boost', 'Fills twice as fast while pregnant.', m.pregnant, set('pregnant')),
-      ...(m.on ? leakRows('milk', m, l.leak_milk, 'When you\'re almost full. Uses Thicc Water.') : []),
+      ...(m.on ? leakRows('milk', m, l.leak_milk, 'When you\'re almost full, on avatars that can drip.') : []),
+      m.on && l.milk_with?.length > 0 && row('Works with', el('span', {}, l.milk_with.join(', '))),
       m.on && row('Now', el('span', { id: 'live-kink-milk' }, '-')),
       m.on && el('div', { class: 'row wrap' }, btn('Milk myself', () => send({ do: 'milk' }))));
   }
@@ -117,7 +118,7 @@ const kinkCards = (() => {
         h.when !== 'cycle' && btn(l.heat ? 'End it' : 'Start now', () => send({ do: 'heat', on: !l.heat }))));
   }
 
-  const DOES = [['stop', 'Safeword: stop everything'], ['free', 'Take off what is locked on'], ['set', 'Change my avatar'], ['buzz', 'Buzz my toys'], ['break', 'Break in my stream']];
+  const DOES = [['stop', 'Safeword: stop everything'], ['free', 'Take off what is locked on'], ['set', 'Change my avatar'], ['buzz', 'Buzz my toys'], ['break', 'Break in my stream'], ['care', 'Start aftercare']];
   function wordsCard(i, k, l) {
     const w = k.words;
     const at = (n) => (x) => x.adult.kink.words.list[n];
@@ -167,7 +168,7 @@ const kinkCards = (() => {
   /** What the avatar has, and watching what the wearer's own menu does for all other systems. */
   function findRows(l) {
     const got = l.learned ?? [];
-    const found = (l.finds ?? []).map((f) => el('div', { class: 'row' }, el('span', {}, f.name, el('span', { class: 'hint any' }, f.param)), btn('Add', () => addBond(f.name, f.param))));
+    const found = (l.finds ?? []).map((f) => el('div', { class: 'row' }, el('span', {}, f.name, el('span', { class: 'hint any' }, f.more.length ? `${f.param} ${f.value}` : f.param)), btn('Add', () => addBond(f.name, f.param, f.value, f.more))));
     if (!l.learning) return [...found, el('div', { class: 'row' }, el('span', {}, 'Not in the list?', el('span', { class: 'hint' }, 'Put it on in your menu, and Nyamote remembers how.')), btn('Learn it', () => send({ do: 'learn', on: true })))];
     return [...found, el('div', { class: 'row' }, el('span', {}, 'Put it on in your avatar\'s menu now', el('span', { class: 'hint any' }, got.length ? `Changed: ${got.map((g) => g.param).join(', ')}` : 'Nothing changed yet. Take it off first if it\'s on.')),
       btn('Cancel', () => send({ do: 'learn', on: false })),
@@ -257,13 +258,57 @@ const kinkCards = (() => {
       c.on && note('Never above the limits of your toys, shockers, e-stim and locks.'));
   }
 
+  /** Asking first. The answer comes from the website; the punishment is the one of the collar. */
+  function askCard(i, k) {
+    const a = k.ask, set = (f) => put('ask', f);
+    return card(toggle('Ask first', 'You ask before you finish, and they decide.', a.on, set('on')),
+      a.on && selectRow('Who answers', a.who, WHO.slice(0, 2), set('who')),
+      a.on && textRow(['You say', 'Or press Ask here.'], a.phrase, set('phrase'), { maxlength: String(MAX.phrase), placeholder: 'Only the button' }),
+      a.on && a.phrase.trim() && !i.speech.enabled && openRow('speech', false, 'Speech recognition'),
+      a.on && numberRow(['Not yet', 'What is left of your toys.'], a.slow, 0, 100, set('slow'), '%'),
+      a.on && numberRow('For', a.slow_min, 1, 60, set('slow_min'), 'min'),
+      a.on && numberRow(['Denied', 'Your toys stop this long.'], a.deny_min, 1, 60, set('deny_min'), 'min'),
+      a.on && punishRow(a, k.collar.punish),
+      a.on && el('div', { class: 'row' }, el('span', { id: 'live-kink-ask', class: 'dim' }, '-'),
+        el('span', { class: 'num' }, btn('Ask', () => send({ do: 'ask' })), btn('I came', () => send({ do: 'came' })))));
+  }
+
+  /** The punishment can be a shocker, so there is one clear yes first. */
+  function punishRow(a, deal) {
+    const input = el('input', { type: 'checkbox', onchange: async (e) => {
+      const on = e.target.checked;
+      if (on && !await ask('It also counts when you didn\'t ask at all. Your own limits still hold.', { title: 'Punish finishing without a yes?', ok: 'Turn on', danger: true })) return renderInteg();
+      await saveInteg((n) => { n.adult.kink.ask.punish = on; });
+    } });
+    input.checked = a.punish;
+    const none = !deal.shocker && !deal.buzz && !deal.estim && !deal.lock_min;
+    return el('label', { class: 'row switch' }, el('span', {}, 'Punish me without a yes', el('span', { class: `hint${a.punish && none ? ' warn' : ''}` }, none ? 'Set the punishment under Collar first.' : 'The punishment you set under Collar.')), input, el('span', { class: 'knob' }));
+  }
+
+  function paceCard(i, k) {
+    const p = k.pace, set = (f) => put('pace', f);
+    return card(toggle('Pulse edging', 'Toys ease off when your heart races, then build up again.', p.on, set('on')),
+      p.on && numberRow(['Too fast', 'They ease off from here.'], p.line, 80, 200, set('line'), 'bpm'),
+      p.on && numberRow(['Down to', 'What is left of your toys.'], p.low, 0, 90, set('low'), '%'),
+      p.on && !i.heart_rate.enabled && openRow('heart_rate', false, 'Heart Rate'),
+      p.on && row('Toys now', el('span', { id: 'live-kink-pace' }, '-')));
+  }
+
+  function careCard(k, l) {
+    const c = k.care, set = (f) => put('care', f), now = l.calm?.care;
+    return card(toggle('Aftercare', 'Toys fade out slowly, and nothing can start for a while.', c.on, set('on')),
+      c.on && numberRow('Lasts', c.minutes, 1, 60, set('minutes'), 'min'),
+      c.on && toggle('After I finish', 'It starts by itself.', c.after, set('after')),
+      c.on && el('div', { class: 'row' }, el('span', { id: 'live-kink-care', class: 'dim' }, '-'), btn(now ? 'End it' : 'Start', () => send({ do: 'care', on: !now }))));
+  }
+
   function cards(i, l) {
     const k = i.adult.kink, now = l.kink ?? {};
     const main = card(toggle('Kinks', 'Pick what you like. Everything starts off.', k.enabled, (n, v) => { n.adult.kink.enabled = v; }),
       k.enabled && row('Last', el('span', { id: 'live-kink-last' }, '-')),
       k.enabled && note('Viewers need the Kinks switch on your panel.'));
     if (!k.enabled) return [main];
-    return [main, collarCard(i, k, now), bondsCard(i, k, now), petCard(i, k), swellCard(k, now), milkCard(k, now), heatCard(i, k, now), wordsCard(i, k, now), usesCard(k, now), realCard(i, k),
+    return [main, collarCard(i, k, now), askCard(i, k), paceCard(i, k), careCard(k, now), bondsCard(i, k, now), petCard(i, k), swellCard(k, now), milkCard(k, now), heatCard(i, k, now), wordsCard(i, k, now), usesCard(k, now), realCard(i, k),
       card(el('div', { class: 'row' }, el('span', { class: 'dim' }, 'All numbers'), btn('Reset', async () => {
         if (await ask('Marks, treats, commands and how often you were milked go back to zero.', { title: 'Reset your kink numbers?', ok: 'Reset', danger: true })) send({ do: 'reset' });
       }, 'danger')))];
@@ -286,8 +331,18 @@ const kinkCards = (() => {
     set('live-kink-ear', ear(l, all.speech));
     set('live-kink-heard', l.heard ? `"${l.heard[0]}", ${ago(l.heard[1])}` : 'Nothing yet');
     set('live-kink-pet', `${count(l.treats ?? 0, 'treat', 'treats')}, ${count(l.commands ?? 0, 'command', 'commands')}${l.doing ? `. Now: ${l.doing}` : ''}`);
+    set('live-kink-ask', asked(l.calm));
+    set('live-kink-pace', `${l.calm?.toys ?? 100}%`);
+    set('live-kink-care', l.calm?.care ? `${span(Math.max(0, l.calm.care - Date.now()))} to go` : 'Not now');
     set('live-kink-uses', `${count(l.marks ?? 0, 'mark', 'marks')}, ${num.format(l.used ?? 0)} in total`);
     for (const b of l.bonds ?? []) set(`live-kink-bond-${b.id}`, `${span(Math.max(0, b.until - Date.now()))} left`);
+  }
+
+  function asked(c) {
+    if (c?.asked) return 'Waiting for an answer';
+    if (!c?.said) return 'Not asked';
+    const [what, until] = c.said, name = { yes: 'Yes', not_yet: 'Not yet', denied: 'Denied' }[what];
+    return `${name}, ${span(Math.max(0, until - Date.now()))}`;
   }
 
   /** On the home page while something is locked on: the way out is never far. */

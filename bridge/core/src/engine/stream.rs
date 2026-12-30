@@ -11,6 +11,7 @@ use rand::seq::SliceRandom;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 
+use super::games::{Auction, AuctionLive, Guess, GuessLive, Tug, TugLive};
 use super::hold::Hold;
 use super::preg::PregCmd;
 use super::kink::KinkCmd;
@@ -173,6 +174,9 @@ pub struct StreamLive {
     pub goal_nsfw: bool,
     pub edge: Option<EdgeLive>,
     pub wheel: Option<WheelLive>,
+    pub tug: Option<TugLive>,
+    pub guess: Option<GuessLive>,
+    pub auction: Option<AuctionLive>,
     /// Who gave the most of each kind, and the last one. Empty unless the wearer lets names show.
     pub top: Vec<Gave>,
     pub latest: Option<Gave>,
@@ -202,22 +206,35 @@ pub enum StreamCmd {
     Test { kind: Kind, amount: u32, #[serde(default)] text: String },
     ResetGoal,
     Break { on: bool },
+    /// They finished: the clock of "How long will I last?" stops.
+    Came,
+    /// The one that runs beside the others ends without a winner.
+    Drop { what: Beside },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Beside {
+    Guess,
+    Auction,
 }
 
 /// An action that waits or runs, as it is this time.
 #[derive(Debug, Clone)]
-struct Job {
-    action: StreamAction,
-    does: Does,
-    amount: u32,
+pub(super) struct Job {
+    pub action: StreamAction,
+    pub does: Does,
+    pub amount: u32,
     times: u16,
     /// It may start something NSFW.
-    open: bool,
+    pub open: bool,
+    /// What the tug of war came to: no rest first, and it counted already.
+    pub won: bool,
 }
 
 impl Job {
-    fn new(action: &StreamAction, amount: u32, open: bool) -> Self {
-        Self { does: action.does.at(amount), action: action.clone(), amount, times: 1, open }
+    pub fn new(action: &StreamAction, amount: u32, open: bool) -> Self {
+        Self { does: action.does.at(amount), action: action.clone(), amount, times: 1, open, won: false }
     }
 }
 
@@ -237,18 +254,25 @@ struct Guest {
     by: (Platform, String),
     /// As the server lists them, once it does. After a restart of the server their number can be someone else's.
     name: Option<String>,
+    from: i64,
     until: i64,
     /// Their time is over, but the server doesn't know it yet.
     due: bool,
+    /// By the top tip, which works without the supporters' switch.
+    won: bool,
 }
 
 #[derive(Debug, Default)]
 pub(super) struct Show {
     pub live: StreamLive,
     queue: VecDeque<Job>,
-    now: Option<Job>,
+    pub(super) now: Option<Job>,
     /// What the wheel stops at.
     won: Option<Job>,
+    pub(super) tug: Option<Tug>,
+    /// These two run beside the others.
+    pub(super) guess: Option<Guess>,
+    pub(super) auction: Option<Auction>,
     edge: f32,
     /// Every toy stays still until then.
     denied: Option<i64>,
@@ -262,20 +286,27 @@ pub(super) struct Show {
     /// The SPS totals when the stream began.
     from: Counted,
     /// Codes of viewers who wait to be let in.
-    codes: Vec<(ViewerId, String)>,
+    pub(super) codes: Vec<(ViewerId, String)>,
     guests: Vec<Guest>,
     hold: Hold,
     seen: VecDeque<String>,
     recent: VecDeque<i64>,
     /// The same for chat commands, so they can't crowd out what someone paid for.
     chatted: VecDeque<i64>,
-    last: HashMap<u32, i64>,
+    pub(super) last: HashMap<u32, i64>,
     /// Per option the presets, and what each person picked last.
     options: Vec<i64>,
     votes: HashMap<(Platform, String), usize>,
     alerts: u64,
-    clock: i64,
+    pub(super) clock: i64,
     stepped: i64,
+}
+
+impl Show {
+    /// Chat picks a preset now.
+    pub(super) fn voting(&self) -> bool {
+        !self.options.is_empty()
+    }
 }
 
 impl Engine {
@@ -292,7 +323,13 @@ impl Engine {
 
     /// Toys stay still for now.
     pub(super) fn denied(&self) -> bool {
-        self.show.denied.is_some()
+        self.show.denied.is_some() || self.calm_denied()
+    }
+
+    /// Toys stop with the next tick.
+    #[cfg(test)]
+    pub(super) fn stops_next(&self) -> bool {
+        self.show.hush
     }
 
     /// What a kick sets off, the wearer decided for the baby; the stream needs the level for it all the same.
@@ -310,7 +347,7 @@ impl Engine {
         }
     }
 
-    fn stream_open(&self, does: &Does) -> bool {
+    pub(super) fn stream_open(&self, does: &Does) -> bool {
         self.stream_level(does) <= self.integ.settings.streaming.level
     }
 
@@ -332,13 +369,15 @@ impl Engine {
         if self.show.now.as_ref().is_some_and(|j| !(s.enabled && s.actions.contains(&j.action) && self.stream_open(&j.does))) {
             self.stream_end(out, false);
         }
+        self.games_set(&s);
         if !s.enabled {
             self.stream_over(out);
             self.show.live.links.clear();
             (self.show.denied, self.show.hush) = (None, false);
         }
         if !s.supporters.on {
-            self.stream_guests(out, |_| true);
+            self.show.guests.iter_mut().filter(|g| !g.won).for_each(|g| g.due = true);
+            self.stream_out(out, false);
         }
         let menu = s.actions.iter().filter(|a| a.on && a.when.kind != Kind::Hand && !a.name.is_empty() && self.stream_open(&a.does));
         self.show.live.menu = menu.flat_map(|a| a.menu(&s.currency).into_iter().map(|(price, name)| MenuLine { price, name, nsfw: s.adult_all(a) })).collect();
@@ -373,6 +412,7 @@ impl Engine {
         self.stream_guests(out, |_| true);
         self.show.codes.clear();
         self.show.gave.clear();
+        self.games_over();
         // Who gave something is only kept while the stream runs.
         self.show.live.top.clear();
         self.show.live.latest = None;
@@ -398,13 +438,7 @@ impl Engine {
             return;
         }
         if on {
-            let mut queue = std::mem::take(&mut self.show.queue);
-            if let Some(j) = self.show.now.clone().filter(|j| j.does.lasts()) {
-                queue.push_front(j);
-            }
-            out.extend(self.stop_toys());
-            self.show.queue = queue;
-            self.stream_listed();
+            self.stream_rest(out, true);
         }
         self.show.live.paused = on;
         self.stream_note(if on { "Break" } else { "Back from the break" }.into());
@@ -412,6 +446,19 @@ impl Engine {
         if self.avatar.as_ref().is_some_and(|a| a.params.get(BREAK).is_some_and(|p| p.access.writable()) && a.values.get(BREAK).is_some_and(|v| (v.as_f32() != 0.0) != on)) {
             out.push(Action::Osc(OscOut::Param { name: BREAK.into(), value: Value::Bool(on) }));
         }
+    }
+
+    /// Every device stops, and what waits goes on waiting. `again`: what runs starts over after it.
+    pub(super) fn stream_rest(&mut self, out: &mut Vec<Action>, again: bool) {
+        let mut queue = std::mem::take(&mut self.show.queue);
+        if let Some(j) = self.show.now.clone().filter(|j| again && j.does.lasts()) {
+            queue.push_front(j);
+        }
+        let beside = (self.show.guess.take(), self.show.auction.take());
+        out.extend(self.stop_toys());
+        self.show.queue = queue;
+        (self.show.guess, self.show.auction) = beside;
+        self.stream_listed();
     }
 
     /// The switch in the avatar's menu, or the wearer's word (`None`: the other way round).
@@ -446,6 +493,9 @@ impl Engine {
             }
             StreamCmd::Break { on } => self.stream_break(&mut out, on),
             StreamCmd::Skip => self.stream_end(&mut out, false),
+            StreamCmd::Came => self.close_came(&mut out),
+            StreamCmd::Drop { what: Beside::Guess } => self.show.guess = None,
+            StreamCmd::Drop { what: Beside::Auction } => self.show.auction = None,
             StreamCmd::Run { id } => {
                 if let Some(a) = self.integ.settings.streaming.action(id).cloned() {
                     self.stream_queue(Job::new(&a, 0, true), false);
@@ -511,6 +561,10 @@ impl Engine {
                 return;
             }
         }
+        let open = s.nsfw.contains(&ev.platform);
+        if matches!(ev.kind, Kind::Chat | Kind::Command) && self.games_chat(&ev, open) {
+            return;
+        }
         // Votes come before the flood guard: many people at once is the point of them, and they cost nothing.
         if matches!(ev.kind, Kind::Chat | Kind::Command) && !self.show.options.is_empty() {
             if let Some(n) = vote_of(&ev.text, self.show.options.len()) {
@@ -525,7 +579,7 @@ impl Engine {
             return;
         }
         let command = ev.kind == Kind::Command;
-        let join = command && s.supporters.on && ev.text.trim_start().get(..5).is_some_and(|t| t.eq_ignore_ascii_case("!join"));
+        let join = command && (s.supporters.on || self.show.auction.is_some()) && ev.text.trim_start().get(..5).is_some_and(|t| t.eq_ignore_ascii_case("!join"));
         // A command that starts nothing is just chat, and takes nobody's place.
         if command && !join && s.started_by(&ev).is_empty() {
             return;
@@ -546,7 +600,6 @@ impl Engine {
             return self.stream_join(&ev, out);
         }
         let test = ev.platform == Platform::You;
-        let open = s.nsfw.contains(&ev.platform);
         let worth = s.worth(&ev);
         if !test {
             self.stream_got(&s, &ev, worth);
@@ -563,6 +616,9 @@ impl Engine {
         let first = go.first().cloned();
         for a in &go {
             self.stream_queue(Job::new(a, worth, open), false);
+        }
+        if !test && !s.foreign(&ev) {
+            self.games_tip(&ev, open);
         }
         self.stream_alert(Alert {
             n: 0,
@@ -654,7 +710,7 @@ impl Engine {
 
     /// Someone waits to be let in: they get a code that a supporter can type in the chat.
     pub(super) fn stream_asked(&mut self, viewer: ViewerId, out: &mut Vec<Action>) {
-        if !self.show.live.running || !self.integ.settings.streaming.supporters.on {
+        if !self.show.live.running || !(self.integ.settings.streaming.supporters.on || self.show.auction.is_some()) {
             return;
         }
         let mut code = String::new();
@@ -671,24 +727,28 @@ impl Engine {
     fn stream_join(&mut self, ev: &StreamEvent, out: &mut Vec<Action>) {
         let Some(code) = join_code(&ev.text) else { return };
         let by = ev.person();
-        if by.1.is_empty() || !(ev.sub || self.show.gave.contains_key(&by)) || !self.stream_may() {
+        let won = self.show.auction.as_ref().and_then(|a| a.won_by(&by));
+        let supports = self.integ.settings.streaming.supporters.on && (ev.sub || self.show.gave.contains_key(&by));
+        if by.1.is_empty() || !(won.is_some() || supports) || !self.stream_may() {
             return;
         }
         let Some(viewer) = self.show.codes.iter().find(|c| c.1 == code).map(|c| c.0).filter(|v| self.status.asks.iter().any(|a| a.viewer == *v)) else { return };
         // Who left again makes room for the next one.
         let (now, there) = (self.show.clock, &self.status.viewers);
-        let stay = i64::from(self.integ.settings.streaming.supporters.minutes) * 60_000;
-        self.show.guests.retain(|g| g.due || there.iter().any(|v| v.id == g.viewer) || now - (g.until - stay) < 30_000);
-        if self.show.guests.iter().any(|g| g.by == by && !g.due) {
+        let minutes = won.unwrap_or(self.integ.settings.streaming.supporters.minutes);
+        self.show.guests.retain(|g| g.due || there.iter().any(|v| v.id == g.viewer) || now - g.from < 30_000);
+        if won.is_none() && self.show.guests.iter().any(|g| g.by == by && !g.due) {
             return;
         }
         self.show.codes.retain(|c| c.0 != viewer);
-        self.show.guests.push(Guest { viewer, by, name: None, until: now + stay, due: false });
+        self.show.guests.push(Guest { viewer, by, name: None, from: now, until: now + i64::from(minutes) * 60_000, due: false, won: won.is_some() });
+        if won.is_some() {
+            self.show.auction = None;
+        }
         self.status.asks.retain(|a| a.viewer != viewer);
         // The server ends it too, should this bridge be gone by then.
-        let minutes = Some(self.integ.settings.streaming.supporters.minutes.into());
-        self.server(out, BridgeMsg::AskReply { viewer, admit: true, always: false, minutes });
-        self.stream_note("A supporter came onto your panel.".into());
+        self.server(out, BridgeMsg::AskReply { viewer, admit: true, always: false, minutes: Some(minutes.into()) });
+        self.stream_note(if won.is_some() { "The top tip came onto your panel." } else { "A supporter came onto your panel." }.into());
     }
 
     /// Their time is over. They can ask again.
@@ -726,7 +786,7 @@ impl Engine {
     }
 
     /// Put it in line. `first`: before everything else, for what the wheel picked.
-    fn stream_queue(&mut self, j: Job, first: bool) {
+    pub(super) fn stream_queue(&mut self, j: Job, first: bool) {
         let name = j.action.title();
         if !self.stream_may() {
             let why = self.stream_why();
@@ -743,7 +803,14 @@ impl Engine {
             self.stream_ran(&j);
             return self.stream_note(j.action.title().into());
         }
+        if j.does.beside() {
+            return self.games_begin(j);
+        }
         let id = j.action.id;
+        // One tug of war at a time: a tip that would start it again only pulls.
+        if matches!(j.does, Does::Tug { .. }) && self.show.now.iter().chain(&self.show.queue).any(|w| w.action.id == id) {
+            return;
+        }
         if self.show.now.as_ref().is_some_and(|n| n.action.id == id) {
             if let Does::Edge { rise, deny_s, .. } = j.does {
                 self.stream_edge(rise, deny_s, &j);
@@ -787,7 +854,7 @@ impl Engine {
     }
 
     /// Every toy stops now and stays still.
-    fn stream_deny(&mut self, secs: u16) {
+    pub(super) fn stream_deny(&mut self, secs: u16) {
         let until = self.show.clock + i64::from(secs) * 1000;
         self.show.denied = Some(self.show.denied.map_or(until, |d| d.max(until)));
         self.show.hush = true;
@@ -814,7 +881,7 @@ impl Engine {
     }
 
     /// For the summary.
-    fn stream_ran(&mut self, j: &Job) {
+    pub(super) fn stream_ran(&mut self, j: &Job) {
         if !self.show.live.running {
             return;
         }
@@ -838,7 +905,7 @@ impl Engine {
         }
     }
 
-    fn stream_note(&mut self, text: String) {
+    pub(super) fn stream_note(&mut self, text: String) {
         let at = self.show.clock;
         let notes = &mut self.show.live.notes;
         if notes.last().is_some_and(|n| n.text == text && at - n.at < 5_000) {
@@ -863,6 +930,7 @@ impl Engine {
     /// Everything the stream started ends now, and what waits is forgotten. Part of [`Engine::stop_toys`].
     pub(super) fn stream_quiet(&mut self, out: &mut Vec<Action>) {
         self.show.queue.clear();
+        (self.show.guess, self.show.auction) = (None, None);
         self.stream_end(out, false);
         (self.show.denied, self.show.hush) = (None, false);
         if self.show.live.edge.is_some() {
@@ -876,7 +944,7 @@ impl Engine {
     }
 
     /// Every toy to zero, whoever moved it.
-    fn stream_still(&mut self, out: &mut Vec<Action>) {
+    pub(super) fn stream_still(&mut self, out: &mut Vec<Action>) {
         for (toy, function) in std::mem::take(&mut self.integ.toy_levels).into_keys() {
             out.push(Action::Toy { toy, function, level: 0.0 });
         }
@@ -903,6 +971,10 @@ impl Engine {
                 self.stream_still(out);
                 self.show.edge = 0.0;
                 self.stream_edge_live();
+            }
+            Does::Tug { strength, deny_s, .. } => {
+                self.stream_still(out);
+                self.tug_end(&j, *strength, *deny_s, done);
             }
             Does::Wheel { .. } => {
                 self.show.live.wheel = None;
@@ -946,6 +1018,7 @@ impl Engine {
             self.stream_quiet(out);
         }
         self.stream_guests(out, |until| now >= until);
+        self.games_tick(out, now);
         if self.show.live.running {
             let (all, from) = (self.sps_totals(), self.show.from);
             // The wearer may reset the stats meanwhile.
@@ -968,13 +1041,13 @@ impl Engine {
             }
         } else {
             self.stream_give_back(out);
-            if self.show.live.paused {
+            if self.show.live.paused || self.caring() {
                 return;
             }
-            let (last, denied) = (&self.show.last, self.show.denied.is_some());
+            let (last, denied) = (&self.show.last, self.denied());
             // Toys wait until they may move again.
             let cool = |j: &Job| {
-                last.get(&j.action.id).is_none_or(|t| !(0..i64::from(j.action.cooldown_s) * 1000).contains(&(now - t))) && !(denied && matches!(j.does, Does::Toys { .. } | Does::Edge { .. }))
+                (j.won || last.get(&j.action.id).is_none_or(|t| !(0..i64::from(j.action.cooldown_s) * 1000).contains(&(now - t)))) && !(denied && matches!(j.does, Does::Toys { .. } | Does::Edge { .. } | Does::Tug { .. }))
             };
             if let Some(a) = self.show.queue.iter().position(cool).and_then(|n| self.show.queue.remove(n)) {
                 self.stream_listed();
@@ -988,7 +1061,7 @@ impl Engine {
         if !self.stream_open(&j.does) {
             return;
         }
-        let device = self.stream_level(&j.does) > Level::Avatar;
+        let device = self.stream_level(&j.does) > Level::Avatar && !j.won;
         let name = j.action.title().to_owned();
         if device && self.show.live.devices >= self.integ.settings.streaming.most_devices {
             return self.stream_note(format!("{name}: devices ran as often as you allow for one stream."));
@@ -1001,8 +1074,10 @@ impl Engine {
                 self.show.stepped = now;
                 let nsfw = self.integ.settings.streaming.adult_all(&j.action);
                 self.show.live.now = Some(Doing { id: j.action.id, name: name.clone(), nsfw, started: now, ends: now + ms, times: j.times });
-                self.stream_note(if j.times > 1 { format!("{name} ×{}", j.times) } else { name });
-                self.stream_ran(&j);
+                if !j.won {
+                    self.stream_note(if j.times > 1 { format!("{name} ×{}", j.times) } else { name });
+                    self.stream_ran(&j);
+                }
                 self.show.now = Some(j);
             }
         }
@@ -1067,7 +1142,14 @@ impl Engine {
                 Ok(secs(*s))
             }
             // At once, see `stream_queue`.
-            Does::Deny { .. } => Err("not now."),
+            Does::Deny { .. } | Does::Guess { .. } | Does::Auction { .. } => Err("not now."),
+            Does::Tug { secs: s, .. } => {
+                if self.status.integrations.toys.is_empty() {
+                    return Err("no toy is connected.");
+                }
+                self.show.tug = Some(Tug::default());
+                Ok(secs(*s))
+            }
             Does::Body { what } => {
                 self.stream_body(out, *what)?;
                 Ok(SHORT)
@@ -1154,6 +1236,13 @@ impl Engine {
                 self.stream_edge_live();
                 self.stream_toys(out, Shape::Steady, (f32::from(strength) * self.show.edge / 100.0) as u8, t, 1.0);
             }
+            Does::Tug { strength, .. } => {
+                if self.show.tug.as_ref().is_some_and(Tug::over) {
+                    return self.stream_end(out, true);
+                }
+                let part = self.show.tug.as_ref().map_or(0.0, Tug::part);
+                self.stream_toys(out, Shape::Steady, (f32::from(strength) * part) as u8, t, 1.0);
+            }
             // A touch fades by itself, so it is made again.
             Does::Vest { strength, .. } => out.extend(self.stream_vest(strength)),
             _ => {}
@@ -1200,7 +1289,7 @@ impl Engine {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::tests::{desc_with, ready, AV};
     use super::*;
     use crate::engine::OscOut;
@@ -1212,20 +1301,20 @@ mod tests {
     use crate::engine::Link;
     use nyamote_protocol::bridge::{EstimLive, LookInfo, ServerMsg, ShockAction, StopReason, Toy, ViewerInfo};
 
-    struct Rig {
-        e: Engine,
-        now: i64,
+    pub struct Rig {
+        pub e: Engine,
+        pub now: i64,
     }
 
-    fn act(id: u32, kind: Kind, does: Does) -> StreamAction {
+    pub fn act(id: u32, kind: Kind, does: Does) -> StreamAction {
         StreamAction { id, name: format!("Act {id}"), when: When { kind, min: 1, ..When::default() }, does, cooldown_s: 0, ..StreamAction::default() }
     }
 
-    fn hat(id: u32, kind: Kind) -> StreamAction {
+    pub fn hat(id: u32, kind: Kind) -> StreamAction {
         act(id, kind, Does::Control { param: "Hat".into(), value: 1.0, secs: 10 })
     }
 
-    const TOYS: Does = Does::Toys { shape: Shape::Steady, strength: 100, secs: 10 };
+    pub const TOYS: Does = Does::Toys { shape: Shape::Steady, strength: 100, secs: 10 };
 
     fn zap() -> Does {
         Does::Shock { shocker: "sh1".into(), action: ShockAction::Shock, intensity: 100, ms: 30_000 }
@@ -1233,7 +1322,7 @@ mod tests {
 
     impl Rig {
         /// Everything is connected and the stream runs.
-        fn new(level: Level, actions: Vec<StreamAction>) -> Self {
+        pub fn new(level: Level, actions: Vec<StreamAction>) -> Self {
             let mut e = ready();
             let mut s = IntegrationSettings::default();
             s.adult.openshock.enabled = true;
@@ -1263,11 +1352,11 @@ mod tests {
             r
         }
 
-        fn live(&self) -> &StreamLive {
+        pub fn live(&self) -> &StreamLive {
             &self.e.show.live
         }
 
-        fn wait(&mut self, ms: i64) -> Vec<Action> {
+        pub fn wait(&mut self, ms: i64) -> Vec<Action> {
             let mut out = Vec::new();
             let until = self.now + ms;
             while self.now < until {
@@ -1277,12 +1366,12 @@ mod tests {
             out
         }
 
-        fn say(&mut self, ev: StreamEvent) -> Vec<Action> {
+        pub fn say(&mut self, ev: StreamEvent) -> Vec<Action> {
             self.e.on_integration(Event::Stream(ev), Instant::now());
             self.wait(100)
         }
 
-        fn hat(&self) -> bool {
+        pub fn hat(&self) -> bool {
             self.e.avatar_value("Hat") == Some(Value::Bool(true))
         }
     }
@@ -1291,7 +1380,7 @@ mod tests {
         out.iter().filter_map(|a| if let Action::Osc(OscOut::Param { name: n, value }) = a { (n == name).then_some(*value) } else { None }).collect()
     }
 
-    fn toy(out: &[Action]) -> Vec<f32> {
+    pub fn toy(out: &[Action]) -> Vec<f32> {
         out.iter().filter_map(|a| if let Action::Toy { level, .. } = a { Some(*level) } else { None }).collect()
     }
 
@@ -1502,7 +1591,7 @@ mod tests {
         crate::stream::Goal { on: true, kind: Kind::Tip, steps: steps.iter().map(|(target, title, action)| crate::stream::GoalStep { target: *target, title: (*title).into(), action: *action }).collect() }
     }
 
-    fn change(r: &mut Rig, f: impl FnOnce(&mut StreamSettings)) -> Vec<Action> {
+    pub fn change(r: &mut Rig, f: impl FnOnce(&mut StreamSettings)) -> Vec<Action> {
         let mut s = r.e.integrations().clone();
         f(&mut s.streaming);
         r.e.set_integrations(s)

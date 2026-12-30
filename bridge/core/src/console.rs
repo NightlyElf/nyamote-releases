@@ -313,6 +313,7 @@ fn kink_act(act: &KinkAct) -> String {
         KinkAct::Free { id } => format!("frees bond {id}"),
         KinkAct::Reward => "rewards".into(),
         KinkAct::Punish => "punishes".into(),
+        KinkAct::Answer { say } => format!("answers {say:?}"),
         KinkAct::Left => "left".into(),
     }
 }

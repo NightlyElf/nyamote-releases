@@ -73,6 +73,11 @@ pub struct KinkStatus {
     pub uses: Option<Uses>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub collar: Option<Collar>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ask: Option<Ask>,
+    /// Aftercare: nothing can start until then, in unix seconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub care: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,6 +160,35 @@ pub struct Collar {
     pub punish: bool,
 }
 
+/// The wearer asks before they finish.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ask {
+    /// Who may answer.
+    pub who: KinkWho,
+    /// `None`: they haven't asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now: Option<AskNow>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskNow {
+    /// The answer, or `None` while they wait for one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<Answer>,
+    /// Over by then, in unix seconds.
+    pub until: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Answer {
+    Yes,
+    /// The toys get weaker for a while.
+    NotYet,
+    /// The toys stop for a while.
+    Denied,
+}
+
 /// One thing a viewer does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
@@ -169,6 +203,8 @@ pub enum KinkAct {
     /// Only for who holds the collar.
     Reward,
     Punish,
+    /// Only while the wearer asks, or to change the answer.
+    Answer { say: Answer },
     /// Only from the server: the holder left, so what they started on a toy ends.
     Left,
 }
@@ -190,6 +226,7 @@ impl KinkStatus {
             KinkAct::Free { id } => self.bonds.as_ref().is_some_and(|b| b.who.lets(collar) && b.list.iter().any(|b| b.id == id && b.until.is_some())),
             KinkAct::Reward => collar && self.collar.is_some_and(|c| c.reward),
             KinkAct::Punish => collar && self.collar.is_some_and(|c| c.punish),
+            KinkAct::Answer { .. } => self.ask.is_some_and(|a| a.who.lets(collar) && a.now.is_some()),
             KinkAct::Left => false,
         }
     }
@@ -260,6 +297,12 @@ mod tests {
         assert!(!s.allows(KinkAct::Reward, false) && s.allows(KinkAct::Reward, true) && !s.allows(KinkAct::Punish, true));
         assert!(!s.allows(KinkAct::Left, true), "only the server says that");
         assert!(!KinkWho::Nobody.lets(true));
+        let yes = KinkAct::Answer { say: Answer::Yes };
+        assert!(!s.allows(yes, true), "off");
+        let asks = |who, now| KinkStatus { ask: Some(Ask { who, now }), ..Default::default() };
+        let now = Some(AskNow { said: None, until: 1 });
+        assert!(!asks(KinkWho::Collar, None).allows(yes, true), "nobody asked");
+        assert!(asks(KinkWho::Collar, now).allows(yes, true) && !asks(KinkWho::Collar, now).allows(yes, false));
     }
 
     #[test]
@@ -273,6 +316,7 @@ mod tests {
         assert!(json.contains(r#""holder":true"#) && !json.contains("milk"), "{json}");
         assert_eq!(serde_json::from_str::<KinkView>(&json).unwrap(), v);
         assert_eq!(serde_json::to_string(&KinkAct::Inflate { part: SwellPart::Belly }).unwrap(), r#"{"do":"inflate","part":"belly"}"#);
+        assert_eq!(serde_json::to_string(&KinkAct::Answer { say: Answer::NotYet }).unwrap(), r#"{"do":"answer","say":"not_yet"}"#);
         // Walking the wearer from the panel was removed: an older bridge still offers it, and nobody can ask for it.
         assert_eq!(serde_json::from_str::<Collar>(r#"{"reward":true,"punish":false,"leash":true}"#).unwrap(), Collar { reward: true, punish: false });
         assert!(serde_json::from_str::<KinkAct>(r#"{"do":"tug","way":"back"}"#).is_err());

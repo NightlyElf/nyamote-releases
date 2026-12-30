@@ -913,6 +913,7 @@ function counterState(cfg, live, kind) {
 /** What XSOverlay can tell, for the integrations that are on. `quiet`: off until the wearer wants it. Same ids as `Topic` in the bridge. */
 const XS_TOPICS = [
   { id: 'join', name: 'Join requests', hint: 'Someone asks to use your panel', when: () => true },
+  { id: 'visit', name: 'Visitors', hint: 'Someone opens your panel', quiet: true, when: () => true },
   { id: 'pregnancy', name: 'Pregnancy', hint: 'Pregnant, week 12 and 28, labor, birth', when: (i) => i.adult.pregnancy.enabled },
   { id: 'kicks', name: 'Kicks', hint: 'Every time the belly moves', quiet: true, when: (i) => i.adult.pregnancy.enabled },
   { id: 'speech', name: 'Cumming', hint: 'A phrase that counted, or why not', when: (i) => i.speech.enabled && cumUsed(i) },

@@ -20,20 +20,27 @@ const streamPage = (() => {
     edge: ['Edge', 'devices', () => ({ do: 'edge', strength: 80, rise: 15, deny_s: 30, secs: 600 })],
     deny: ['Deny', 'devices', () => ({ do: 'deny', secs: 30 })],
     vest: ['Haptic vest', 'devices', () => ({ do: 'vest', strength: 50, secs: 3 })],
+    tug: ['Tug of war', 'devices', () => ({ do: 'tug', kind: money(), unit: money() === 'tip' ? 5 : 50, step: 10, strength: 80, deny_s: 60, secs: 180 })],
+    guess: ['How long will I last?', 'avatar', () => ({ do: 'guess', most: 30, prizes: prizesOf(open).slice(0, 4).map((a) => a.id) })],
+    auction: ['Top tip gets control', 'avatar', () => ({ do: 'auction', kind: money(), secs: 120, minutes: 5 })],
     estim: ['E-stim', 'devices', () => ({ do: 'estim', channel: 0, strength: 5, secs: 10 })],
     shock: ['Shocker', 'shockers', () => ({ do: 'shock', shocker: shockers()[0]?.[0] ?? '', action: 'vibrate', intensity: 20, ms: 1000 })],
   };
   const PLATFORMS = { twitch: 'Twitch', joystick: 'Joystick.tv', youtube: 'YouTube', kick: 'Kick', tips: 'Tip pages', address: 'Other tools' };
-  const WIDGETS = [['alert', 'Alert'], ['menu', 'Menu'], ['goal', 'Goal'], ['now', 'Running now'], ['queue', 'Queue'], ['vote', 'Vote'], ['wheel', 'Wheel'], ['top', 'Top supporters'], ['latest', 'Latest supporter'], ['heart', 'Heart rate'], ['music', 'Music'],
-    ['edge', 'Edge'], ['counts', 'Thrusts and more'], ['belly', 'Pregnancy'], ['prey', 'Vore']];
+  const WIDGETS = [['alert', 'Alert'], ['menu', 'Menu'], ['goal', 'Goal'], ['now', 'Running now'], ['queue', 'Queue'], ['vote', 'Vote'], ['wheel', 'Wheel'], ['auction', 'Top tip'], ['top', 'Top supporters'], ['latest', 'Latest supporter'], ['heart', 'Heart rate'], ['music', 'Music'],
+    ['tug', 'Tug of war'], ['guess', 'How long'], ['edge', 'Edge'], ['counts', 'Thrusts and more'], ['belly', 'Pregnancy'], ['prey', 'Vore']];
   /** These are never on an SFW widget. */
-  const ADULT = ['edge', 'counts', 'belly', 'prey'];
+  const ADULT = ['tug', 'guess', 'edge', 'counts', 'belly', 'prey'];
   const SHAPES = [['steady', 'Steady'], ['pulse', 'Pulse'], ['wave', 'Wave'], ['climb', 'Climb']];
   const LADDER = [[10, 'steady', 20, 5], [50, 'pulse', 40, 10], [100, 'wave', 60, 20], [500, 'climb', 100, 60]];
   const BODY = [['kick', 'The baby kicks'], ['belly', 'Belly swells'], ['breasts', 'Breasts swell'], ['balls', 'Balls swell'], ['milk', 'Milk me']];
   /** What a combo makes longer. */
   const LASTS = ['control', 'toys', 'levels', 'vest', 'estim'];
-  const ALWAYS = ['toys', 'levels', 'edge', 'deny', 'body', 'estim', 'shock'];
+  const ALWAYS = ['toys', 'levels', 'edge', 'deny', 'tug', 'guess', 'body', 'estim', 'shock'];
+  /** What people pay with, and which of these the best guess can pick. */
+  const PAID = KINDS.slice(0, 4);
+  const BESIDE = ['guess', 'auction'];
+  const prizesOf = (id) => (cfg()?.actions ?? []).filter((a) => a.id !== id && !BESIDE.includes(a.does.do));
   const order = (l) => LEVELS.findIndex(([id]) => id === l);
 
   let view = 'live';
@@ -99,6 +106,20 @@ const streamPage = (() => {
       best.length > 0 && el('span', { class: 'hint' }, `Earned most: ${best.map((r) => `${r.name}, ${got(r.kind, r.amount, p.currency)}`).join(' · ')}`)));
   }
 
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+  function guessRows(g) {
+    const b = g.best, drop = btn('End', () => run({ do: 'drop', what: 'guess' }));
+    if (b) return [el('div', { class: 'row head' }, 'How long will I last?'), el('div', { class: 'row' }, el('span', {}, `You lasted ${clock(b.lasted)}`, el('span', { class: 'hint' }, `Best guess: ${b.min} min${b.who ? `, ${b.who}` : ''}`)), el('span', { class: 'dim' }, b.picked ?? (b.prizes.length ? 'They pick now' : '')))];
+    return [el('div', { class: 'row head' }, 'How long will I last?'),
+      el('div', { class: 'row' }, el('span', {}, clock(Math.max(0, Date.now() - g.from) / 1000), el('span', { class: 'hint' }, plural(g.guesses, 'guess', 'guesses'))), el('span', { class: 'num' }, btn('I came', () => run({ do: 'came' }), 'primary'), drop))];
+  }
+
+  function auctionRows(a) {
+    const best = a.best ? `${num.format(a.best)} ${unitOf(a.kind, a.currency)}${a.who ? `, ${a.who}` : ''}` : 'No tip yet';
+    return [el('div', { class: 'row head' }, 'Top tip'), el('div', { class: 'row' }, el('span', {}, best, el('span', { class: 'hint' }, a.won ? 'They type !join and a code to come in.' : `${secs(a.until - Date.now())} left`)), btn('End', () => run({ do: 'drop', what: 'auction' })))];
+  }
+
   function liveView(l, s) {
     const off = !l.running && !status?.sharing;
     const notes = [...(l.notes ?? [])].reverse();
@@ -113,8 +134,11 @@ const streamPage = (() => {
         l.target != null && el('div', { class: 'row' }, el('span', { class: 'dim' }, l.title || 'Goal'), el('span', { class: 'num' }, `${num.format(l.goal ?? 0)} of ${num.format(l.target)}`, btn('Reset', () => run({ do: 'reset_goal' }))))),
       card(el('div', { class: 'row head' }, 'Now'),
         l.now ? el('div', { class: 'row' }, el('span', {}, times(l.now.name, l.now.times), el('span', { class: 'hint' }, `${secs(l.now.ends - Date.now())} left`)), btn('Skip', () => run({ do: 'skip' }))) : el('div', { class: 'row dim' }, 'Nothing'),
+        l.tug && el('div', { class: 'row' }, el('span', { class: 'dim' }, l.tug.pull > 0 ? 'Let them finish' : l.tug.pull < 0 ? 'Deny' : 'Nobody ahead'), el('span', {}, `${Math.abs(l.tug.pull)}%`)),
         ...(l.vote ?? []).map((o, n) => el('div', { class: 'row' }, el('span', {}, `${n + 1}  ${o.name}`), el('span', {}, plural(o.votes, 'vote', 'votes')))),
         l.queue?.length > 0 && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Next'), el('span', { class: 'ellipsis' }, l.queue.map((q) => times(q.name, q.times)).join(', ')))),
+      l.guess && card(...guessRows(l.guess)),
+      l.auction && card(...auctionRows(l.auction)),
       card(el('div', { class: 'row head' }, 'Recent'),
         ...(notes.length ? notes.slice(0, 12).map((n) => el('div', { class: 'row' }, el('span', {}, n.text), el('span', { class: 'dim' }, hm(n.at)))) : [el('div', { class: 'row dim' }, 'Nothing yet.')])),
       l.past?.length > 0 && card(el('div', { class: 'row head' }, 'Last streams'), ...l.past.slice(0, 5).map(pastRow)),
@@ -191,6 +215,21 @@ const streamPage = (() => {
           numberRow(['Denied for', 'At 100% every toy stops this long.'], d.deny_s, 1, 300, f('deny_s'), 's'), time(900)];
       case 'deny':
         return [numberRow(['Lasts', 'Every toy stops at once, also for viewers.'], d.secs, 1, 300, f('secs'), 's')];
+      case 'tug':
+        return [selectRow('They pull with', d.kind, PAID, f('kind')), numberRow(['Each', `${d.step}% to their side.`], d.unit, 1, 1000000, f('unit'), unitOf(d.kind, s.currency)), numberRow('Moves it', d.step, 1, 100, f('step'), '%'),
+          numberRow('Strongest', d.strength, 1, 100, f('strength'), '%'), numberRow('Denied for', d.deny_s, 1, 300, f('deny_s'), 's'), time(600),
+          el('p', { class: 'hint foot-note' }, 'Chat types 1 to let you finish or 2 to deny you.')];
+      case 'guess': {
+        const can = prizesOf(a.id), speech = integ.speech;
+        return [numberRow('At most', d.most, 1, 60, f('most'), 'min'),
+          can.length > 0 && el('div', { class: 'row dim' }, 'The best guess picks from'),
+          ...can.map((x) => toggle(nameOf(x), order(DOES[x.does.do][1]) > order(s.level) ? 'Not allowed yet' : '', d.prizes.includes(x.id), (n, v) => put(n, (y) => { y.does.prizes = v ? [...d.prizes, x.id].slice(-4) : d.prizes.filter((z) => z !== x.id); }))),
+          el('p', { class: 'hint foot-note' }, speech.enabled && speech.cum.enabled && speech.cum.mic ? 'Your voice stops the clock, or press "I came" on Live.' : 'Press "I came" on Live to stop the clock.'),
+          !(speech.enabled && speech.cum.enabled && speech.cum.mic) && openRow('speech', speech.enabled, 'Speech recognition', 'With your microphone, your voice stops it.')];
+      }
+      case 'auction':
+        return [selectRow('Counts', d.kind, PAID, f('kind')), time(600), numberRow('They stay', d.minutes, 1, 60, f('minutes'), 'min'),
+          el('p', { class: 'hint foot-note' }, 'They come in through a panel that asks you first.')];
       case 'body':
         return [selectRow('What', d.what, BODY, f('what')), el('p', { class: 'hint foot-note' }, d.what === 'kick' ? 'Kicks on toys or shockers need those allowed above.' : 'Uses your settings under Kinks.')];
       case 'wheel': {
@@ -470,7 +509,7 @@ const streamPage = (() => {
   }
 
   // Count the seconds down.
-  const wire = () => setInterval(() => { if (view === 'live' && (live().now || live().edge?.denied) && !$('tab-stream').hidden) draw(); }, 1000);
+  const wire = () => setInterval(() => { if (view === 'live' && (live().now || live().guess || live().auction || live().edge?.denied) && !$('tab-stream').hidden) draw(); }, 1000);
 
   return { state, cards, draw, open: show, wire };
 })();

@@ -20,6 +20,19 @@ const LATELY: i64 = 30_000;
 const IN: f32 = 0.05;
 /// The longest it stays on.
 const MOST: i64 = 60;
+/// Packs that play coming once, for this long, by another name they have: cut short, it jumps. Some switch it off themselves.
+const PLAYS: &[(&str, &str, i64)] = &[("Cock_Cum", "Cock_SPS", 19_000), (EF_OUT, EF_HARD, 27_000), (EF_IN, EF_HARD, 27_000)];
+/// EFPenis has a whole act for it, fully hard only, and another one inside of someone: there it stops its Thicc Water.
+const EF_SHOOT: &str = "EFPenis/ThiccWater/Shoot";
+const EF_OUT: &str = "EFPenis/Cum_NotOrifice";
+const EF_IN: &str = "EFPenis/Cum_Orifice";
+const EF_HARD: &str = "EFPenis/Erection";
+/// The plug was in someone this long ago at most, to be in them now.
+const NOW: i64 = 2_000;
+/// One with a number for it: to come, and all that are a finish.
+const STATE: &str = "particle.state";
+const STATE_ON: i32 = 2;
+const STATES: &[i32] = &[2, 3];
 
 /// Thicc Water's effects that are a finish, the usual one first. Its toggles are called `<group>_<effect>`.
 const FINISH: &[&str] = &["Shoot", "Stream", "ThickStream", "ThinStream", "WhiteStream"];
@@ -239,12 +252,14 @@ impl Engine {
         };
         self.cum.finish.extend(self.cum.each.iter().flat_map(|o| o.finish.iter().cloned()));
         // A cock pack's own toggles, for coming with a condom and without.
-        if let Some(c) = self.cum_cfg() {
+        if let Some(auto) = self.cum_cfg().map(|c| c.param.trim().is_empty()) {
             let parts = &self.react.parts;
-            let own = parts.cum.clone().filter(|_| self.cum.effect.is_none() && c.param.trim().is_empty());
+            let own = parts.cum.clone().filter(|_| self.cum.effect.is_none() && auto);
             let more = [own.clone(), parts.cum_in.clone()];
             self.cum.effect = self.cum.effect.take().or(own);
-            self.cum.finish.extend(more.into_iter().flatten());
+            // Thicc Water's own toggle there is only a part of it.
+            let acts = auto.then(|| [self.cum_named(EF_OUT), self.cum_named(EF_IN)]);
+            self.cum.finish.extend(more.into_iter().chain(acts.into_iter().flatten()).flatten());
         }
     }
 
@@ -255,7 +270,8 @@ impl Engine {
     /// A parameter from VRChat. What we or a viewer set never comes by here as a change.
     pub(super) fn cum_param(&mut self, name: &str, value: Value) {
         let c = &self.cum;
-        if value.as_f32() > 0.5 && c.finish.contains(name) && c.loaded_at.is_some_and(|t| c.now - t >= LOAD_GRACE) {
+        let on = if plain(name) == STATE { STATES.contains(&(value.as_f32() as i32)) } else { value.as_f32() > 0.5 };
+        if on && c.finish.contains(name) && c.loaded_at.is_some_and(|t| c.now - t >= LOAD_GRACE) {
             self.cum.menu.push(name.to_owned());
         }
     }
@@ -274,7 +290,22 @@ impl Engine {
         let on = self.all_at_once();
         let off = |n: &String| cock.is_none() && self.cum.each.iter().any(|o| o.start == *n && o.cock.is_some_and(|i| !on.contains(&i)));
         let names: Vec<String> = names.into_iter().filter(|n| !off(n)).collect();
-        names.into_iter().fold(false, |new, name| self.cum_one(out, name, now + secs * 1000) || new)
+        if names.is_empty() && self.cum_by_arousal() {
+            return self.arousal_shoots(out, now, secs * 1000);
+        }
+        names.into_iter().fold(false, |new, name| {
+            let act = self.cum_act(&name).filter(|a| *a != name);
+            // Both are one finish.
+            if act.is_some() && self.cum.started.insert(name.clone(), now).is_some_and(|t| now - t < ONCE) {
+                return new;
+            }
+            self.cum_one(out, act.unwrap_or(name), now + secs * 1000) || new
+        })
+    }
+
+    /// Nothing starts it but the arousal framework, at its top.
+    pub(super) fn cum_by_arousal(&self) -> bool {
+        self.cum_cfg().is_some_and(|c| c.param.trim().is_empty()) && self.cum.effect.is_none() && self.cum.each.is_empty() && self.avatar.is_some()
     }
 
     fn cum_one(&mut self, out: &mut Vec<Action>, name: String, until: i64) -> bool {
@@ -293,14 +324,34 @@ impl Engine {
         if a.values.get(&name).is_some_and(|v| v.as_f32() > 0.5) {
             return true;
         }
+        let until = self.cum_plays(&name).map_or(until, |ms| until.max(now + ms));
         self.cum.ours.push((a.id.clone(), name.clone(), until));
         self.cum_set(out, &name, true);
         true
     }
 
+    fn cum_plays(&self, name: &str) -> Option<i64> {
+        PLAYS.iter().find(|(n, with, _)| plain(name) == *n && self.cum_named(with).is_some()).map(|p| p.2)
+    }
+
+    /// What it is called on this avatar.
+    fn cum_named(&self, name: &str) -> Option<String> {
+        self.avatar.as_ref()?.params.keys().find(|p| plain(p) == name).cloned()
+    }
+
+    /// The act of a pack that goes with this toggle right now.
+    fn cum_act(&self, name: &str) -> Option<String> {
+        if ![EF_SHOOT, EF_OUT].contains(&plain(name)) || !self.cum_cfg()?.param.trim().is_empty() {
+            return None;
+        }
+        let hard = self.cum_named(EF_HARD).and_then(|n| self.avatar_value(&n)).is_some_and(|v| v.as_f32() > 0.99);
+        let inside = self.cum.plug_at.is_some_and(|t| self.cum.now - t <= NOW);
+        self.cum_named(if inside { EF_IN } else { EF_OUT }).filter(|_| hard)
+    }
+
     fn cum_set(&mut self, out: &mut Vec<Action>, name: &str, on: bool) {
         let Some(a) = self.avatar.as_mut().filter(|a| a.params.contains_key(name)) else { return };
-        let value = Value::Bool(on);
+        let value = if a.params[name].kind == ParamKind::Int { Value::Int(if on { STATE_ON } else { 0 }) } else { Value::Bool(on) };
         // VRChat's echo is then not a change.
         a.values.insert(name.to_owned(), value);
         out.push(Action::Osc(OscOut::Param { name: name.to_owned(), value }));
@@ -317,8 +368,18 @@ impl Engine {
             self.cum.plug_at = Some(now);
         }
         let stop = self.safe_mode || self.safety != 0 || self.cum_cfg().is_none();
-        let known = |n: &String| self.cum.effect.as_ref() == Some(n) || self.react.parts.cum_in.as_ref() == Some(n) || self.cum.each.iter().any(|o| o.start == *n);
+        let known = |n: &String| self.cum.effect.as_ref() == Some(n) || self.react.parts.cum_in.as_ref() == Some(n) || self.cum.each.iter().any(|o| o.start == *n) || [EF_OUT, EF_IN].contains(&plain(n));
         let (stays, over): (Vec<_>, Vec<_>) = self.cum.ours.iter().cloned().partition(|o| !stop && now < o.2 && known(&o.1));
+        // The pack is done, or the wearer picked something else: nothing left to switch off.
+        let done = |o: &(String, String, i64)| {
+            let v = self.avatar.as_ref().filter(|a| a.id == o.0).and_then(|a| a.values.get(&o.1)).copied();
+            match v {
+                Some(Value::Int(v)) => v != STATE_ON,
+                Some(v) => v.as_f32() < 0.5 && self.cum_plays(&o.1).is_some(),
+                None => false,
+            }
+        };
+        let (stays, over): (Vec<_>, Vec<_>) = (stays.into_iter().filter(|o| !done(o)).collect(), over.into_iter().filter(|o| !done(o)).collect());
         self.cum.ours = stays;
         self.cum_off(out, over);
         let menu = std::mem::take(&mut self.cum.menu);
@@ -408,6 +469,164 @@ mod tests {
 
     fn sent(out: &[Action]) -> Vec<bool> {
         out.iter().filter_map(|a| match a { Action::Osc(OscOut::Param { name, value }) if name == "Cock_Shoot" => Some(value.as_f32() > 0.5), _ => None }).collect()
+    }
+
+    /// A cock pack, with what it calls coming.
+    fn pack(names: &[(&str, ParamKind)]) -> Rig {
+        let mut s = IntegrationSettings::default();
+        (s.adult.sps.enabled, s.adult.sps.effect.on, s.adult.sps.effect.voice) = (true, true, true);
+        super::super::tests::male(&mut s);
+        let mut e = ready();
+        e.set_integrations(s);
+        e.on_avatar(desc_with(names));
+        let mut r = Rig { e, now: 1_790_000_000_000 };
+        r.run(6);
+        r
+    }
+
+    /// Seconds until it is off again.
+    fn lasts(r: &mut Rig, name: &str) -> i64 {
+        r.start(true, false);
+        assert!(r.e.avatar_value(name).unwrap().as_f32() > 0.5);
+        (0..60).find(|_| { r.run(1); r.e.avatar_value(name).unwrap().as_f32() < 0.5 }).unwrap() + 1
+    }
+
+    #[test]
+    fn a_pack_that_plays_it_once_may_finish_and_still_stops_for_safety() {
+        let banana = [(PLUG, Float), ("Cock_Cum", Bool), ("Cock_SPS", Bool), ("Cock_Throb", Bool)];
+        assert_eq!(lasts(&mut pack(&banana), "Cock_Cum"), 19);
+        assert_eq!(lasts(&mut pack(&[(PLUG, Float), ("Cock_Cum", Bool), ("Cock_Throb", Bool)]), "Cock_Cum"), 5, "any other");
+        let mut r = pack(&banana);
+        r.start(true, false);
+        r.e.set_safe_mode(true);
+        r.run(1);
+        assert_eq!(r.e.avatar_value("Cock_Cum"), Some(Value::Bool(false)));
+        // It switched itself off, and the wearer started it again: theirs.
+        let mut r = pack(&banana);
+        r.start(true, false);
+        r.e.on_param("Cock_Cum", Value::Bool(false));
+        r.run(1);
+        r.e.on_param("Cock_Cum", Value::Bool(true));
+        r.run(30);
+        assert_eq!(r.e.avatar_value("Cock_Cum"), Some(Value::Bool(true)));
+    }
+
+    #[test]
+    fn efpenis_plays_its_own_act_outside_and_inside_when_fully_hard() {
+        const E: &[(&str, ParamKind)] = &[(PLUG, Float), (EF_SHOOT, Bool), ("EFPenis/ThiccWater/Drip", Bool), (EF_OUT, Bool), (EF_IN, Bool), (EF_HARD, Float)];
+        let on = |r: &Rig| [EF_SHOOT, EF_OUT, EF_IN].map(|n| r.e.avatar_value(n) == Some(Value::Bool(true)));
+        let new = |hard: f32| {
+            let mut r = pack(E);
+            r.e.on_param(EF_HARD, Value::Float(hard));
+            r
+        };
+        let mut r = new(0.5);
+        r.start(true, false);
+        assert_eq!(on(&r), [true, false, false], "it does nothing until fully hard");
+        // Hard by now: still the same finish.
+        r.e.on_param(EF_HARD, Value::Float(1.0));
+        r.run(6);
+        r.start(true, false);
+        assert_eq!(on(&r), [false; 3]);
+        assert_eq!(lasts(&mut new(1.0), EF_OUT), 27);
+        let mut r = new(1.0);
+        r.e.on_param(PLUG, Value::Float(0.8));
+        r.run(1);
+        r.start(true, false);
+        assert_eq!(on(&r), [false, false, true]);
+        r.e.set_safe_mode(true);
+        r.run(1);
+        assert_eq!(on(&r), [false; 3]);
+        // From the menu it is a finish, and we don't start another one with it.
+        let mut r = new(1.0);
+        r.e.on_param(PLUG, Value::Float(0.8));
+        r.run(1);
+        assert_eq!(r.menu(EF_IN), 1);
+        r.start(true, false);
+        assert_eq!(on(&r), [false; 3]);
+        // The one they picked stays the one.
+        let mut r = new(1.0);
+        let mut s = r.e.integrations().clone();
+        s.adult.sps.effect.param = EF_SHOOT.into();
+        r.e.set_integrations(s);
+        r.start(true, false);
+        assert_eq!(on(&r), [true, false, false]);
+    }
+
+    #[test]
+    fn a_pack_with_a_number_for_it_only_leaves_from_nothing() {
+        const P: &[(&str, ParamKind)] = &[(PLUG, Float), ("particle.state", ParamKind::Int), ("penis.out", Bool), ("penis.hard", Bool)];
+        let is = |r: &Rig| r.e.avatar_value("particle.state").unwrap();
+        let mut r = pack(P);
+        r.start(true, false);
+        assert_eq!(is(&r), Value::Int(2));
+        r.run(6);
+        assert_eq!(is(&r), Value::Int(0));
+        // Something else is on: theirs, and it stays. The same when they pick it while ours runs.
+        let mut r = pack(P);
+        r.e.on_param("particle.state", Value::Int(1));
+        r.start(true, false);
+        r.run(6);
+        assert_eq!(is(&r), Value::Int(1));
+        let mut r = pack(P);
+        r.start(true, false);
+        r.e.on_param("particle.state", Value::Int(3));
+        r.run(6);
+        assert_eq!(is(&r), Value::Int(3));
+        for (state, came) in [(1, 0), (2, 1), (3, 1)] {
+            let mut r = pack(P);
+            r.e.on_param(PLUG, Value::Float(0.8));
+            r.run(1);
+            r.e.on_param("particle.state", Value::Int(state));
+            r.run(1);
+            assert_eq!(u64::from(r.e.sps_view(r.now).total.came), came, "{state}");
+        }
+        assert_eq!(pack(&[(PLUG, Float), ("particle.state", ParamKind::Int)]).e.cum.effect, None, "another's");
+    }
+
+    #[test]
+    fn a_pack_that_comes_by_its_arousal_alone_goes_up_and_back() {
+        const Z: &[(&str, ParamKind)] = &[(PLUG, Float), ("ZArousal", Float), ("ZLockArousal", Bool), ("SoftCap", Bool)];
+        let up = |r: &Rig| r.e.avatar_value("ZArousal").unwrap().as_f32();
+        let mut r = pack(Z);
+        r.e.on_param("ZArousal", Value::Float(0.4));
+        r.start(true, false);
+        assert_eq!(up(&r), 1.0);
+        r.run(6);
+        assert_eq!(up(&r), 0.4);
+        r.start(true, false);
+        assert_eq!(up(&r), 0.4, "one finish");
+        for no in ["ZLockArousal", "SoftCap"] {
+            let mut r = pack(Z);
+            r.e.on_param(no, Value::Bool(true));
+            r.start(true, false);
+            assert_eq!(up(&r), 0.0, "{no}");
+        }
+        let mut r = pack(Z);
+        r.e.set_safe_mode(true);
+        r.start(true, false);
+        assert_eq!(up(&r), 0.0);
+        r.e.set_safe_mode(false);
+        r.start(true, false);
+        r.e.set_safe_mode(true);
+        r.run(1);
+        assert_eq!(up(&r), 0.0, "Safety mode ends it at once");
+        // With the bridge closing too.
+        let mut r = pack(Z);
+        r.start(true, false);
+        r.e.arousal_end(&mut Vec::new());
+        assert_eq!(up(&r), 0.0);
+        // It has its own effect, or the integration says no.
+        let own: Vec<_> = Z.iter().copied().chain([("Cock_Shoot", Bool), ("Cock_Stream", Bool)]).collect();
+        let mut r = pack(&own);
+        r.start(true, false);
+        assert_eq!(up(&r), 0.0);
+        let mut r = pack(Z);
+        let mut s = r.e.integrations().clone();
+        (s.adult.arousal.enabled, s.adult.arousal.finish) = (true, false);
+        r.e.set_integrations(s);
+        r.start(true, false);
+        assert_eq!(up(&r), 0.0);
     }
 
     fn effect(names: &[&str], picked: &str) -> Option<String> {

@@ -728,7 +728,7 @@ impl Runtime {
                 Action::Shock { shocker, action, intensity, duration_ms } => {
                     self.running.shock(ShockCmd { shocker, action, intensity, duration_ms });
                 }
-                Action::Toy { toy, function, level } => self.running.toy(&toy, function, level),
+                Action::Toy { toy, function, level } => self.running.toy(&toy, function, self.engine.toy_out(level)),
                 Action::Haptic(level) => self.haptics.level(level),
                 Action::Ogb(level) => {
                     if let Some(port) = self.ogb_port {

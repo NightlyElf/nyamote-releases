@@ -14,6 +14,7 @@ use crate::engine::UiEvent;
 #[serde(rename_all = "snake_case")]
 pub enum Topic {
     Join,
+    Visit,
     Pregnancy,
     Kicks,
     Speech,
@@ -35,7 +36,7 @@ pub enum Topic {
 impl Topic {
     /// The ones that come often start switched off.
     pub fn usual(self) -> bool {
-        !matches!(self, Topic::Kicks | Topic::Music | Topic::Leash)
+        !matches!(self, Topic::Visit | Topic::Kicks | Topic::Music | Topic::Leash)
     }
 }
 

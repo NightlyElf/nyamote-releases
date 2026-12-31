@@ -7,6 +7,8 @@ pub const MAX_PET_COMMANDS: usize = 12;
 pub const MAX_BONDS: usize = 8;
 /// The longest a viewer can lock something on, in minutes.
 pub const MAX_BOND_MIN: u16 = 240;
+/// The longest worship, in minutes.
+pub const MAX_WORSHIP_MIN: u8 = 30;
 /// The longest name of a command or a bond, in characters.
 pub const MAX_KINK_NAME: usize = 24;
 
@@ -78,6 +80,38 @@ pub struct KinkStatus {
     /// Aftercare: nothing can start until then, in unix seconds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub care: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worship: Option<Worship>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feet: Option<Feet>,
+}
+
+/// The holder of the collar can tell the wearer to worship someone's feet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Worship {
+    pub max_min: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now: Option<WorshipNow>,
+    /// How much of the last one they did, in percent, until the holder decided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done: Option<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorshipNow {
+    /// Over by then, in unix seconds.
+    pub until: i64,
+    /// How much of the whole time they did so far.
+    pub pct: u8,
+}
+
+/// Feet of others on the wearer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Feet {
+    pub stomped: u32,
+    /// Someone stands on them now.
+    #[serde(default, skip_serializing_if = "no")]
+    pub trapped: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -205,6 +239,9 @@ pub enum KinkAct {
     Punish,
     /// Only while the wearer asks, or to change the answer.
     Answer { say: Answer },
+    /// Only for who holds the collar, both.
+    Worship { mins: u8 },
+    EndWorship,
     /// Only from the server: the holder left, so what they started on a toy ends.
     Left,
 }
@@ -227,6 +264,8 @@ impl KinkStatus {
             KinkAct::Reward => collar && self.collar.is_some_and(|c| c.reward),
             KinkAct::Punish => collar && self.collar.is_some_and(|c| c.punish),
             KinkAct::Answer { .. } => self.ask.is_some_and(|a| a.who.lets(collar) && a.now.is_some()),
+            KinkAct::Worship { .. } => collar && self.worship.is_some_and(|w| w.now.is_none()),
+            KinkAct::EndWorship => collar && self.worship.is_some_and(|w| w.now.is_some()),
             KinkAct::Left => false,
         }
     }
@@ -248,6 +287,11 @@ impl KinkStatus {
             name(&mut p.name);
             p.commands.truncate(MAX_PET_COMMANDS);
             p.commands.iter_mut().for_each(|c| name(&mut c.name));
+        }
+        if let Some(w) = &mut self.worship {
+            w.max_min = w.max_min.clamp(1, MAX_WORSHIP_MIN);
+            w.done = w.done.map(|d| d.min(100));
+            w.now = w.now.map(|n| WorshipNow { pct: n.pct.min(100), ..n });
         }
         if let Some(b) = &mut self.bonds {
             b.list.truncate(MAX_BONDS);
@@ -303,6 +347,11 @@ mod tests {
         let now = Some(AskNow { said: None, until: 1 });
         assert!(!asks(KinkWho::Collar, None).allows(yes, true), "nobody asked");
         assert!(asks(KinkWho::Collar, now).allows(yes, true) && !asks(KinkWho::Collar, now).allows(yes, false));
+        let w = |now| KinkStatus { worship: Some(Worship { max_min: 200, now, done: Some(200) }), ..Default::default() };
+        let (start, end, on) = (KinkAct::Worship { mins: 5 }, KinkAct::EndWorship, w(Some(WorshipNow { until: 1, pct: 200 })));
+        assert!(w(None).allows(start, true) && !w(None).allows(start, false) && !w(None).allows(end, true) && !s.allows(start, true));
+        assert!(on.allows(end, true) && !on.allows(end, false) && !on.allows(start, true), "one at a time");
+        assert_eq!(on.tidy().worship, Some(Worship { max_min: MAX_WORSHIP_MIN, now: Some(WorshipNow { until: 1, pct: 100 }), done: Some(100) }));
     }
 
     #[test]

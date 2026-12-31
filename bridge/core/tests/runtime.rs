@@ -234,6 +234,66 @@ async fn a_stream_action_comes_and_goes() {
     assert!(at.widgets != new.widgets && at.inbox != new.inbox && at.inbox != at.widgets);
 }
 
+/// A foot walks up in the game and stands on the wearer: the panel sees it until it lifts. A stream action makes them taller.
+#[tokio::test]
+async fn a_foot_comes_down_and_a_stream_makes_them_grow() {
+    use nyamote_bridge::engine::stream::StreamCmd;
+    use nyamote_bridge::stream::{Does, StreamAction};
+    let (vrc, query, tree) = fake_vrchat().await;
+    let sensors = [("Near", Value::Float(0.0)), ("On", Value::Bool(false)), ("Giant", Value::Bool(false))].map(|(n, v)| (format!("Nyamote/Feet/{n}"), v));
+    *tree.lock().unwrap() = build_tree(AV1, &sensors);
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut opts = Options {
+        server_url: Some(format!("http://{}", server.local_addr().unwrap())),
+        token: Some(TOKEN.into()),
+        vrchat_osc: vrc.local_addr().unwrap(),
+        advertise: false,
+        discover: false,
+        vrchat_query: Some(query),
+        osc_dir: None,
+        vrchat_log_dir: None,
+        ..Options::default()
+    };
+    let k = &mut opts.integrations.adult.kink;
+    (k.enabled, k.steps.on, k.steps.bigger, k.steps.show) = (true, true, false, true);
+    opts.integrations.height.enabled = true;
+    opts.integrations.streaming.enabled = true;
+    opts.integrations.streaming.actions = vec![StreamAction { id: 1, does: Does::Grow { smaller: false, steps: 1, per: 0 }, ..StreamAction::default() }];
+    let handle = start(opts).await.unwrap();
+    let osc_in: SocketAddr = ([127, 0, 0, 1], handle.ports.osc_in).into();
+    let mut status = handle.watch_status();
+    let mut ws = accept(&server).await.unwrap();
+    send(&mut ws, ServerMsg::Welcome { user: "wearer".into(), device: "Desk".into(), latest: None }).await;
+    send(&mut ws, ServerMsg::Config { blocklist: vec![], safety_names: vec![] }).await;
+    wait_status(&mut status, "ready", |s| s.link == Link::Connected && s.integrations.kink.feet.found).await;
+    handle.send(Command::SetSharing(true));
+    wait_status(&mut status, "sharing", |s| s.sharing).await;
+
+    let game = |name: &str, v: OscType| (format!("/avatar/parameters/{name}"), v);
+    for near in [0.2, 0.35, 0.5, 0.65, 0.8, 0.9] {
+        let (a, v) = game("Nyamote/Feet/Near", OscType::Float(near));
+        osc_to(&vrc, osc_in, &a, v).await;
+        tokio::time::sleep(Duration::from_millis(60)).await;
+    }
+    let (on, down) = game("Nyamote/Feet/On", OscType::Bool(true));
+    osc_to(&vrc, osc_in, &on, down).await;
+    let feet = |m: BridgeMsg| match m {
+        BridgeMsg::Kinks { status: Some(s) } => s.feet,
+        _ => None,
+    };
+    expect(&mut ws, |m| feet(m).filter(|f| f.stomped == 1 && f.trapped)).await;
+    osc_to(&vrc, osc_in, &on, OscType::Bool(false)).await;
+    expect(&mut ws, |m| feet(m).filter(|f| f.stomped == 1 && !f.trapped)).await;
+
+    let (a, v) = game("EyeHeightAsMeters", OscType::Float(1.6));
+    osc_to(&vrc, osc_in, &a, v).await;
+    wait_status(&mut status, "height", |s| s.integrations.height.meters.is_some()).await;
+    handle.send(Command::Stream(StreamCmd::Run { id: 1 }));
+    let m = osc_from(&vrc).await;
+    assert_eq!(m.addr, "/avatar/eyeheight");
+    assert!(matches!(m.args[..], [OscType::Float(h)] if h > 1.6 && h < 2.0), "{m:?}");
+}
+
 #[tokio::test]
 async fn refused_token_stops_retrying() {
     let server = TcpListener::bind("127.0.0.1:0").await.unwrap();

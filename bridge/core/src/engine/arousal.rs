@@ -217,7 +217,7 @@ impl Engine {
         let hot = cfg.enabled && self.kink_arousal().is_some_and(below);
         // Not while it calms down after a finish.
         let stop = self.safe_mode || self.safety != 0;
-        let want = !stop && !self.arousal_locked() && self.arousal.calm_at.is_none() && (toy || hard || hot || cfg.enabled && cfg.depth && deepest > IN);
+        let want = !stop && !self.arousal_locked() && self.arousal.calm_at.is_none() && (toy || hard || hot || cfg.enabled && edge && self.feet_arouse() || cfg.enabled && cfg.depth && deepest > IN);
         let is = self.avatar_value(&name).is_some_and(|v| v.as_f32() > 0.5);
         if want {
             // One of its own sensors letting go takes ours away too.

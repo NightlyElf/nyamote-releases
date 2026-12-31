@@ -15,6 +15,7 @@ use super::games::{Auction, AuctionLive, Guess, GuessLive, Tug, TugLive};
 use super::hold::Hold;
 use super::preg::PregCmd;
 use super::kink::KinkCmd;
+use crate::speech::size::Way;
 use super::{Action, Engine, OscOut};
 use crate::stream::{clean_text, join_code, vote_of, BodyDo, Does, Kind, Level, Past, PastBook, Platform, Ran, Shape, StreamAction, StreamEvent, StreamSettings, MAX_QUEUE};
 use nyamote_protocol::kink::SwellPart;
@@ -172,6 +173,8 @@ pub struct StreamLive {
     pub target: Option<u32>,
     pub title: String,
     pub goal_nsfw: bool,
+    /// Reaching it makes them bigger or smaller.
+    pub goal_grows: bool,
     pub edge: Option<EdgeLive>,
     pub wheel: Option<WheelLive>,
     pub tug: Option<TugLive>,
@@ -400,7 +403,9 @@ impl Engine {
         let l = &mut self.show.live;
         l.target = g.map(|g| g.target);
         l.title = g.map(|g| g.title.clone()).unwrap_or_default();
-        l.goal_nsfw = g.and_then(|g| s.action(g.action?)).is_some_and(|a| s.adult_all(a));
+        let a = g.and_then(|g| s.action(g.action?));
+        l.goal_nsfw = a.is_some_and(|a| s.adult_all(a));
+        l.goal_grows = a.is_some_and(|a| matches!(a.does, Does::Grow { .. }));
     }
 
     /// The stream stops. What it came to is kept, without names.
@@ -1154,6 +1159,13 @@ impl Engine {
                 self.stream_body(out, *what)?;
                 Ok(SHORT)
             }
+            Does::Grow { smaller, steps, .. } => {
+                if !self.integ.settings.height.enabled {
+                    return Err("turn on Height first.");
+                }
+                let way = if *smaller { Way::Smaller } else { Way::Bigger };
+                if self.grow_by(out, *steps, way, true) { Ok(SHORT) } else { Err("your height can't go further that way.") }
+            }
             Does::Wheel { .. } => {
                 let all = self.slices(does, j.open);
                 if all.len() < 2 {
@@ -1386,6 +1398,44 @@ pub(super) mod tests {
 
     fn shocks(out: &[Action]) -> Vec<(u8, u16)> {
         out.iter().filter_map(|a| if let Action::Shock { intensity, duration_ms, .. } = a { Some((*intensity, *duration_ms)) } else { None }).collect()
+    }
+
+    #[test]
+    fn tips_make_them_grow_and_it_waits_with_going_back() {
+        let grow = |id, kind, smaller, steps, per| act(id, kind, Does::Grow { smaller, steps, per });
+        let mut r = Rig::new(Level::Avatar, vec![grow(1, Kind::Bits, false, 1, 100), grow(2, Kind::Follow, true, 50, 0)]);
+        // SFW, so it works from any platform.
+        assert!(!r.e.integrations().streaming.actions[0].adult());
+        let say = |r: &mut Rig, kind, amount| {
+            r.say(StreamEvent { platform: Platform::Tips, ..event(kind, amount) });
+            let out = r.wait(4_000);
+            out
+        };
+        say(&mut r, Kind::Bits, 100);
+        assert!(r.live().notes.iter().any(|n| n.text.contains("turn on Height first")), "{:?}", r.live().notes);
+        let mut s = r.e.integrations().clone();
+        (s.height.enabled, s.height.step, s.height.max, s.height.back_after, s.height.back_over) = (true, 10, 4.0, 1, 1);
+        r.e.set_integrations(s);
+        r.e.on_param(nyamote_protocol::rules::HEIGHT_PARAM, Value::Float(2.0));
+        r.e.sps_tick(r.now);
+        let tall = |r: &mut Rig, secs: i64| {
+            for _ in 0..secs * 20 {
+                r.now += 50;
+                for a in r.e.sps_tick(r.now).0 {
+                    if let Action::Osc(OscOut::Height(h)) = a {
+                        r.e.on_param(nyamote_protocol::rules::HEIGHT_PARAM, Value::Float(h));
+                    }
+                }
+            }
+            (r.e.tall().unwrap() * 100.0).round() / 100.0
+        };
+        r.e.on_integration(Event::Stream(StreamEvent { id: "x1".into(), ..event(Kind::Bits, 350) }), Instant::now());
+        assert_eq!(tall(&mut r, 5), 2.66, "three steps for 350");
+        assert_eq!(tall(&mut r, 180), 2.66, "the stream still runs");
+        r.e.on_integration(Event::Stream(StreamEvent { id: "x2".into(), ..event(Kind::Bits, 1_000_000) }), Instant::now());
+        assert_eq!(tall(&mut r, 5), 4.0, "never past their limit");
+        r.e.stream_command(StreamCmd::Stop);
+        assert_eq!(tall(&mut r, 130), 2.0);
     }
 
     #[test]

@@ -10,6 +10,7 @@ pub mod dns;
 pub mod diary;
 pub mod family;
 pub mod engine;
+pub mod feet;
 pub mod finish;
 pub mod integrations;
 pub mod kink;

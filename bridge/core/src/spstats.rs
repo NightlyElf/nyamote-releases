@@ -708,6 +708,8 @@ pub struct View {
     pub cocks: Vec<(String, Part)>,
     pub synced: u32,
     pub synced_most: u8,
+    /// How big and small they were, when something in Kinks counts that.
+    pub size: Option<crate::kink::SizeView>,
 }
 
 impl View {
@@ -727,6 +729,7 @@ impl View {
             b.zones.iter().map(|z| ZoneRow { kind: z.kind, name: z.name.clone(), today: since(z, 1), week: since(z, 7), total: z.sum.clone() }).collect();
         zones.sort_by_key(|z| std::cmp::Reverse((z.total.thrusts, z.total.ms)));
         Self {
+            size: None,
             today: b.last_days(1, now),
             week: b.last_days(7, now),
             average: b.total.average(),

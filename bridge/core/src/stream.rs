@@ -28,6 +28,8 @@ pub const MAX_STEPS: usize = 8;
 pub const MAX_WHEEL: usize = 12;
 pub const MAX_GOALS: usize = 10;
 pub const MAX_SOUNDS: usize = 20;
+/// Steps of the Height integration one tip can grow.
+pub const MAX_GROW: u8 = 20;
 const NAME_CHARS: usize = 40;
 /// How much stronger the same again makes toys and the vest, in percent.
 const COMBO: u8 = 10;
@@ -193,6 +195,8 @@ pub enum Does {
     Dice,
     /// Chat picks one of these presets.
     Vote { looks: Vec<i64>, secs: u16 },
+    /// Bigger or smaller, by `steps` of the Height integration, for each `per` of the amount. 0: whatever the amount is.
+    Grow { smaller: bool, steps: u8, per: u32 },
     /// Every connected toy. Strength in percent, under the wearer's own maximum.
     Toys { shape: Shape, strength: u8, secs: u16 },
     /// Toys again, stronger and longer for a bigger amount.
@@ -226,7 +230,7 @@ impl Does {
     pub fn level(&self) -> Level {
         match self {
             // What the wheel or the best guess picks and what a kick sets off have a level of their own, which the engine looks up.
-            Does::Control { .. } | Does::Preset { .. } | Does::Dice | Does::Vote { .. } | Does::Body { .. } | Does::Wheel { .. } | Does::Guess { .. } | Does::Auction { .. } => Level::Avatar,
+            Does::Control { .. } | Does::Preset { .. } | Does::Dice | Does::Vote { .. } | Does::Grow { .. } | Does::Body { .. } | Does::Wheel { .. } | Does::Guess { .. } | Does::Auction { .. } => Level::Avatar,
             Does::Toys { .. } | Does::Levels { .. } | Does::Edge { .. } | Does::Deny { .. } | Does::Tug { .. } | Does::Vest { .. } | Does::Estim { .. } => Level::Devices,
             Does::Shock { .. } => Level::Shockers,
         }
@@ -249,6 +253,10 @@ impl Does {
                 Some(s) => Does::Toys { shape: s.shape, strength: s.strength, secs: s.secs },
                 None => self.clone(),
             },
+            Does::Grow { smaller, steps, per: per @ 1.. } => {
+                let times = u8::try_from((amount / per).max(1)).unwrap_or(u8::MAX);
+                Does::Grow { smaller: *smaller, steps: steps.saturating_mul(times).min(MAX_GROW), per: 0 }
+            }
             _ => self.clone(),
         }
     }
@@ -274,7 +282,7 @@ impl Does {
 
     /// It takes a while, so after a break it starts over. The others are done already.
     pub fn lasts(&self) -> bool {
-        !matches!(self, Does::Preset { .. } | Does::Dice | Does::Deny { .. } | Does::Body { .. } | Does::Guess { .. } | Does::Auction { .. } | Does::Shock { .. })
+        !matches!(self, Does::Preset { .. } | Does::Dice | Does::Grow { .. } | Does::Deny { .. } | Does::Body { .. } | Does::Guess { .. } | Does::Auction { .. } | Does::Shock { .. })
     }
 
     fn clean(&mut self) {
@@ -325,6 +333,7 @@ impl Does {
             Does::Vest { strength, secs } => (*strength, *secs) = ((*strength).min(100), (*secs).clamp(1, MAX_VEST_S)),
             Does::Estim { channel, secs, .. } => (*channel, *secs) = ((*channel).min(1), (*secs).clamp(1, MAX_DEVICE_S)),
             Does::Shock { intensity, .. } => *intensity = (*intensity).min(100),
+            Does::Grow { steps, per, .. } => (*steps, *per) = ((*steps).clamp(1, MAX_GROW), (*per).min(1_000_000)),
             Does::Preset { .. } | Does::Dice | Does::Body { .. } => {}
         }
     }
@@ -368,6 +377,7 @@ impl StreamAction {
             Does::Control { .. } => "Avatar",
             Does::Preset { .. } => "Preset",
             Does::Dice => "Dice",
+            Does::Grow { smaller, .. } => if smaller { "Shrink" } else { "Grow" },
             Does::Vote { .. } => "Vote",
             Does::Toys { .. } | Does::Levels { .. } => "Toys",
             Does::Edge { .. } => "Edge",

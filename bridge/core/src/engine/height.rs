@@ -15,6 +15,9 @@ use crate::integrations::{HeightSettings, JackalStep, StepBy};
 use crate::speech::size::{Want, Way};
 use crate::speech::State;
 
+mod grow;
+pub(super) use grow::Grew;
+
 /// VRChat takes a moment to tell the new height, in ms; until then the next step starts from what was sent.
 const SETTLE: i64 = 2_000;
 /// Heights VRChat takes, in metres.
@@ -74,6 +77,9 @@ pub enum Paused {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct HeightLive {
     pub meters: Option<f32>,
+    /// The wearer's limits.
+    pub min: f32,
+    pub max: f32,
     /// Where it is growing or shrinking to, while that takes time.
     pub goal: Option<f32>,
     /// What one step more would make it. None: at the limit, or not known.
@@ -161,6 +167,9 @@ pub(super) struct Size {
     /// Milliseconds the bridge ran, whatever happens to the PC's clock, and that clock at the last tick.
     clock: i64,
     wall: i64,
+    grow: grow::Grow,
+    /// Steps grown by themselves that the stats don't have yet.
+    steps: u32,
 }
 
 impl Size {
@@ -182,6 +191,7 @@ impl Size {
     pub fn forget(&mut self) {
         (self.meters, self.sent, self.ramp) = (None, None, None);
         self.jackal = Jackal { at: self.clock, ..Jackal::default() };
+        self.grow.forget();
     }
 
     /// Without Jackal.
@@ -309,10 +319,13 @@ impl Engine {
     pub(super) fn size_watch(&mut self, out: &mut Vec<Action>, now: i64) {
         let z = &mut self.size;
         // A PC that slept, or a clock that was set, moves nothing.
-        z.clock += (now - z.wall).clamp(0, 1000);
+        let ms = (now - z.wall).clamp(0, 1000);
+        z.clock += ms;
         z.wall = now;
         self.size_grow(out);
         self.jackal_tick(out);
+        self.grow_tick(out);
+        self.size_count(ms);
 
         let s = &self.integ.settings;
         let (mine, others) = (self.size_voice() && s.height.mic, self.others_heard());
@@ -331,6 +344,9 @@ impl Engine {
             return;
         }
         let did = self.resize(way, mine, out);
+        if did == Did::Moved {
+            self.size.grow.forget();
+        }
         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
         self.status.integrations.height.last = Some(Said { at, way, mine, loud, did });
     }
@@ -339,6 +355,7 @@ impl Engine {
     pub fn size_pressed(&mut self, way: Way) -> Vec<Action> {
         let mut out = Vec::new();
         if self.integ.settings.height.enabled {
+            self.size.grow.forget();
             self.resize(way, true, &mut out);
         }
         out
@@ -420,6 +437,7 @@ impl Engine {
         let (due, least) = (clock - r.sent_at >= RAMP_EVERY, (h / r.cur - 1.0).abs() >= RAMP_LEAST);
         if stop || over || !h.is_finite() {
             self.size.ramp = None;
+            self.size.grow.cut();
         } else if t >= 1.0 || (due && least) {
             if let Some(r) = &mut self.size.ramp {
                 (r.cur, r.sent_at) = (h, clock);
@@ -539,6 +557,7 @@ impl Engine {
     /// already goes on to its end.
     pub(super) fn size_stop(&mut self, out: &mut Vec<Action>) {
         self.size.ramp = None;
+        self.size.grow.cut();
         self.size.jackal.queue.clear();
         if self.size.jackal.held {
             self.jackal_send(Send::Fine(0), out);
@@ -553,6 +572,7 @@ impl Engine {
     /// The bridge closes: no button stays down, and the wearer's own speed is back.
     pub fn size_end(&mut self, out: &mut Vec<Action>) {
         self.size_stop(out);
+        self.grow_end(out);
         self.jackal_restore(out);
     }
 
@@ -577,6 +597,8 @@ impl Engine {
         let to = |way| self.step(way).ok().map(|s| round(s.to()));
         HeightLive {
             meters,
+            min: self.integ.settings.height.min,
+            max: self.integ.settings.height.max,
             goal: goal.map(round).filter(|g| Some(*g) != meters),
             up: to(Way::Bigger),
             down: to(Way::Smaller),
@@ -601,7 +623,7 @@ mod tests {
     use nyamote_protocol::rules::{jackal_index, HEIGHT_PARAM};
     use nyamote_protocol::ParamKind;
 
-    fn rig(f: impl FnOnce(&mut HeightSettings)) -> Engine {
+    pub(super) fn rig(f: impl FnOnce(&mut HeightSettings)) -> Engine {
         let mut e = ready();
         let mut s = e.integrations().clone();
         s.height.enabled = true;
@@ -612,7 +634,7 @@ mod tests {
         e
     }
 
-    fn say(e: &mut Engine, way: Way, mine: bool) -> Vec<OscOut> {
+    pub(super) fn say(e: &mut Engine, way: Way, mine: bool) -> Vec<OscOut> {
         let out = e.on_integration(Event::Speech(SpeechEvent::Size { way, mine, loud: 60 }), Instant::now());
         out.into_iter().filter_map(|a| if let Action::Osc(o) = a { Some(o) } else { None }).collect()
     }
@@ -676,7 +698,7 @@ mod tests {
     const T0: i64 = 1_790_000_000_000;
 
     /// Seconds go by. The heights VRChat was told, and what went to Jackal.
-    fn run(e: &mut Engine, ms: i64) -> (Vec<f32>, Vec<(String, i32)>) {
+    pub(super) fn run(e: &mut Engine, ms: i64) -> (Vec<f32>, Vec<(String, i32)>) {
         let (mut eye, mut jackal) = (Vec::new(), Vec::new());
         for _ in 0..ms / 50 {
             let now = e.size.wall.max(T0) + 50;
@@ -695,14 +717,14 @@ mod tests {
         }
     }
 
-    fn with_jackal(f: impl FnOnce(&mut HeightSettings)) -> Engine {
+    pub(super) fn with_jackal(f: impl FnOnce(&mut HeightSettings)) -> Engine {
         let mut e = rig(f);
         e.on_avatar(desc_with(&[(JACKAL_SCALE, ParamKind::Int), (JACKAL_SPEED, ParamKind::Int), (JACKAL_FINE, ParamKind::Int), (HEIGHT_PARAM, ParamKind::Float)]));
         run(&mut e, 100);
         e
     }
 
-    fn told(list: &[(&str, i32)]) -> Vec<(String, i32)> {
+    pub(super) fn told(list: &[(&str, i32)]) -> Vec<(String, i32)> {
         list.iter().map(|(n, v)| ((*n).to_owned(), *v)).collect()
     }
 

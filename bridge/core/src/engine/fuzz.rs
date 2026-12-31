@@ -33,7 +33,9 @@ const NAMES: &[&str] = &[
     "Nyamote/Vore/Oral/Struggle", "Nyamote/Vore/Oral/Count", "Nyamote/Vore/Cock/In", "Nyamote/Vore/Cock/Size", "Nyamote/Vore/Breast/In",
     "Nyamote/Vore/Breast/Size", "BV_On", "Vore", "Chair2_On", "L_BreastPreyDetected", "Rev CV/Enable", "Rev CV/A/Enable", "Rev CV/B/Enable", "Seat1/Toggle", "VF12_Poseball", "StartDigestion", "MidDigestion", "LateDigestion", "Digested", "AllowDigestion", "AllowFatal", "Rev CV/A/Into Ball.L", "Rev CV/B/Into Ball.R", "Colon/Toggle", "Seat1/Location", "InStation",
     "Nyamote/Vore/Eaten", "Nyamote/Vore/Open", "Nyamote/Near/Out", "Nyamote/Near/In", "Nyamote/Near/Mouth",
-    "Nyamote/Near/Yes", "Nyamote/Near/Share", "Nyamote/Near/Partner", "Nyamote/Near/Auto", "Nyamote/Near/Linked", "Nyamote/Near/Pattern", "Nyamote/Womb/Species", "VF12_Prey", "VF12_Carrier", "VF12_Squirm",
+    "Nyamote/Near/Yes", "Nyamote/Near/Share", "Nyamote/Near/Partner", "Nyamote/Near/Auto", "Nyamote/Near/Linked", "Nyamote/Near/Pattern",
+    "Nyamote/Feet/Near", "Nyamote/Feet/Giant", "Nyamote/Feet/On", "Nyamote/Feet/Cock", "Nyamote/Feet/StepL", "Nyamote/Feet/RubL", "Nyamote/Feet/KissR", "Nyamote/Feet/JobL",
+    "Nyamote/Feet/HandL", "Nyamote/Feet/Mouth", "OGB/Orf/Steppies/PenOthers", "VelocityMagnitude", "Nyamote/Womb/Species", "VF12_Prey", "VF12_Carrier", "VF12_Squirm",
     "VF12_Churn", "GetVored", "ZArousal", "Zlockarousal", "ZisStimulated", "ZisStimulatedDick", "SoftCap", "ZLockErection", "ShaftErection", "THROB", "DickState", "Chonker", "OGB/Pen/Shaft/TouchOthers", "Cock_Cum", "Cock_Throb", "Condom_Toggle", "Condom_Cum", "Condom_Fill", "Condom_Fill_Toggle", "Emission", "Emission_Hue", "VF31_Cock_Stream", "VF31_Cock_Shoot", "TWEmergencyStop", "Pregnancy/Stage", "Pregnancy/Active",
     "Pregnancy/AppActive", "Pregnancy/AppHeartbeat", "Pregnancy/BellyExtra", "Pregnancy/BabyCount", "Pregnancy/Labor", "Pregnancy/Fertile",
     "Pregnancy/FertileLevel", "Pregnancy/FetalMovement", "Pregnancy/HideBelly", "Pregnancy/Visibility", "Pregnancy/Waiting",
@@ -130,6 +132,12 @@ impl Fuzz {
         s.adult.kink.enabled = true;
         s.adult.kink.collar.punish = crate::kink::Deal { buzz: 100, buzz_s: 30, shocker: "sh1".into(), act: ShockAction::Shock, power: 100, ms: 60_000, lock_min: 300, estim: 100, estim_s: 255 };
         (s.adult.kink.ask.who, s.adult.kink.ask.slow, s.adult.kink.care.minutes) = (KinkWho::Everyone, 150, 0);
+        let k = &mut s.adult.kink;
+        k.steps = crate::kink::StepCfg {
+            on: true, bigger: false, vest: true, toys: true, toys_power: 255, estim: true, estim_power: 255, shock: true, shocker: "sh1".into(), act: ShockAction::Shock, power: 255, ms: 60_000, ..Default::default()
+        };
+        (k.feet.on, k.feet.toys, k.feet.power) = (true, true, 255);
+        (k.collar.on, k.worship.on, k.worship.auto, k.worship.max_min) = (true, true, true, 255);
         s.adult.kink.words.list = [crate::kink::WordDoes::Set, crate::kink::WordDoes::Buzz, crate::kink::WordDoes::Free, crate::kink::WordDoes::Stop]
             .map(|does| crate::kink::Word { phrase: "word".into(), does, set: crate::kink::Set { param: f.name(), value: 1.0, secs: 3 }, power: 255, secs: 255 })
             .to_vec();
@@ -181,9 +189,9 @@ impl Fuzz {
     /// Actions of every kind, right to the limits and over them.
     fn streaming(&mut self) -> crate::stream::StreamSettings {
         use crate::stream::{BodyDo, Does, Goal, GoalStep, Kind, Level, Platform, Shape, StreamAction, Supporters, ToyStep, When};
-        let actions = (0..19)
+        let actions = (0..20)
             .map(|id| {
-                let does = match if id > 15 { id } else { id % 13 } {
+                let does = match if id > 15 { id } else { id % 14 } {
                     0 | 1 => Does::Control { param: self.name(), value: self.float(), secs: self.r.gen_range(0..30) },
                     2 => Does::Toys { shape: *[Shape::Steady, Shape::Pulse, Shape::Wave, Shape::Climb].choose(&mut self.r).unwrap(), strength: self.r.gen(), secs: self.r.gen_range(0..30) },
                     3 => Does::Vest { strength: self.r.gen(), secs: 3 },
@@ -193,6 +201,7 @@ impl Fuzz {
                     7 | 8 => Does::Edge { strength: self.r.gen(), rise: self.r.gen(), deny_s: self.r.gen_range(0..20), secs: self.r.gen_range(0..60) },
                     9 => Does::Deny { secs: self.r.gen_range(0..20) },
                     10 => Does::Body { what: *[BodyDo::Kick, BodyDo::Kick, BodyDo::Belly, BodyDo::Milk].choose(&mut self.r).unwrap() },
+                    12 => Does::Grow { smaller: self.r.gen(), steps: self.r.gen(), per: self.r.gen_range(0..3) },
                     11 => Does::Wheel { actions: (1..16).collect() },
                     16 => Does::Tug { kind: Kind::Tip, unit: self.r.gen_range(0..3), step: self.r.gen(), strength: self.r.gen(), deny_s: 5, secs: 0 },
                     17 => Does::Guess { most: self.r.gen_range(0..2), prizes: vec![2, 5, 9, 17] },
@@ -215,7 +224,7 @@ impl Fuzz {
             0 => StreamCmd::Start,
             1 if self.r.gen() => StreamCmd::Stop,
             2 => StreamCmd::Skip,
-            3 | 4 => StreamCmd::Run { id: self.r.gen_range(0..21) },
+            3 | 4 => StreamCmd::Run { id: self.r.gen_range(0..22) },
             6 => StreamCmd::Break { on: self.r.gen() },
             7 if self.r.gen() => StreamCmd::ResetGoal,
             7 => StreamCmd::Came,
@@ -289,7 +298,7 @@ impl Fuzz {
             if !self.r.gen_bool(many) {
                 continue;
             }
-            let float = n.contains("Size") || n.starts_with("OGB") || n.contains("Extra") || n.contains("Near/In") || n.contains("Stretch") || n.starts_with("Emission") || *n == "Condom_Fill" || ["ZArousal", "ShaftErection", "THROB", "Chonker"].contains(n);
+            let float = n.contains("Size") || n.starts_with("OGB") || n.contains("Extra") || n.contains("Near/In") || n.contains("Feet/Near") || n.starts_with("Velocity") || n.contains("Stretch") || n.starts_with("Emission") || *n == "Condom_Fill" || ["ZArousal", "ShaftErection", "THROB", "Chonker"].contains(n);
             let kind = match self.r.gen_range(0..10) {
                 0 => ParamKind::Int,
                 1 => ParamKind::Float,
@@ -442,7 +451,7 @@ impl Fuzz {
 
     fn kink_act(&mut self) -> KinkAct {
         let id = self.r.gen_range(0..9);
-        match self.r.gen_range(0..10) {
+        match self.r.gen_range(0..13) {
             0 => KinkAct::Inflate { part: *SwellPart::ALL.choose(&mut self.r).unwrap() },
             1 => KinkAct::Milk,
             2 => KinkAct::Command { id },
@@ -452,6 +461,8 @@ impl Fuzz {
             6 => KinkAct::Reward,
             7 => KinkAct::Punish,
             8 => KinkAct::Answer { say: *[Answer::Yes, Answer::NotYet, Answer::Denied].choose(&mut self.r).unwrap() },
+            9 | 10 => KinkAct::Worship { mins: self.r.gen() },
+            11 => KinkAct::EndWorship,
             _ => KinkAct::Left,
         }
     }
@@ -469,6 +480,7 @@ impl Fuzz {
             10 | 11 => KinkCmd::Ask,
             12 => KinkCmd::Came,
             13 => KinkCmd::Care { on: self.r.gen_bool(0.3) },
+            14 => KinkCmd::EndWorship,
             _ => KinkCmd::Reset,
         }
     }
@@ -532,6 +544,40 @@ impl Fuzz {
         }
     }
 
+    fn rehearse(&mut self) -> Vec<Action> {
+        use super::rehearse::{Act, Foot, Hear, Partner};
+        let act = match self.r.gen_range(0..20) {
+            0 => Act::Touch,
+            1 => Act::Throb,
+            2 => Act::Condom,
+            3 => Act::Inside { finish: self.r.gen() },
+            4 => Act::Taken { hole: String::new(), finish: self.r.gen() },
+            5 => Act::Pulse { bpm: self.r.gen() },
+            6 => Act::Set { name: self.name(), value: self.float() },
+            7 => Act::Told { name: self.name(), value: self.float() },
+            8 => Act::Toys { level: self.r.gen() },
+            9 => Act::Estim { level: self.r.gen() },
+            10 => Act::Cum,
+            11 => Act::Say { close: self.r.gen() },
+            12 => Act::Hear { say: *[Hear::Finish, Hear::Eat, Hear::Digest, Hear::Out, Hear::Struggle, Hear::Milk, Hear::Treat, Hear::Share].choose(&mut self.r).unwrap() },
+            13 => Act::Partner { say: *[Partner::Heat, Partner::Together, Partner::Finish, Partner::Pat].choose(&mut self.r).unwrap() },
+            14 => Act::Viewer { act: self.kink_act() },
+            15 => Act::Buzz,
+            16 => Act::Vest,
+            17 | 18 => Act::Feet { foot: *[Foot::Walk, Foot::Stand, Foot::Rub, Foot::Job, Foot::Kneel, Foot::Stomp].choose(&mut self.r).unwrap() },
+            _ => Act::Speak,
+        };
+        let cmd = match self.r.gen_range(0..14) {
+            0 | 1 => RehearseCmd::Start,
+            2 | 3 => RehearseCmd::Devices { on: self.r.gen_bool(0.7) },
+            4 => RehearseCmd::Rest,
+            5 => RehearseCmd::End,
+            _ => RehearseCmd::Play { act, secs: self.r.gen_range(0..90) },
+        };
+        self.log.push(format!("rehearse {cmd:?}"));
+        self.e.rehearse_command(cmd).0
+    }
+
     fn step(&mut self) {
         let was = self.log.len();
         let mut quiet = false;
@@ -593,6 +639,7 @@ impl Fuzz {
                 self.e.near_heard(&mut out, &cfg, s);
                 out
             }
+            64 | 65 if self.r.gen_bool(0.6) => self.rehearse(),
             63..=67 => {
                 let c = self.preg();
                 self.log.push(format!("preg {c:?}").chars().take(300).collect());

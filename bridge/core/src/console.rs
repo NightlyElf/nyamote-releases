@@ -300,6 +300,8 @@ fn kinks(s: &KinkStatus) -> String {
     out.extend(s.bonds.as_ref().map(|b| format!("{} of {} locked on", b.list.iter().filter(|b| b.until.is_some()).count(), b.list.len())));
     out.extend(s.uses.map(|u| many(u.marks as usize, "mark", "marks")));
     out.extend(s.collar.map(|_| "collar".into()));
+    out.extend(s.worship.and_then(|w| w.now).map(|n| format!("worship {}%", n.pct)));
+    out.extend(s.feet.filter(|f| f.trapped).map(|_| "trapped".into()));
     if out.is_empty() { "nothing now".into() } else { list(out.iter().map(String::as_str)) }
 }
 
@@ -314,6 +316,8 @@ fn kink_act(act: &KinkAct) -> String {
         KinkAct::Reward => "rewards".into(),
         KinkAct::Punish => "punishes".into(),
         KinkAct::Answer { say } => format!("answers {say:?}"),
+        KinkAct::Worship { mins } => format!("wants worship for {mins} min"),
+        KinkAct::EndWorship => "ends the worship".into(),
         KinkAct::Left => "left".into(),
     }
 }

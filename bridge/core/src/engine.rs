@@ -42,6 +42,7 @@ mod vest;
 mod cum;
 mod hold;
 mod react;
+mod rehearse;
 mod arousal;
 mod calm;
 mod kink;
@@ -72,6 +73,7 @@ pub use close::CloseLive;
 pub use cum::CumEffect;
 pub(crate) use cum::plain;
 pub use react::CockReacts;
+pub use rehearse::{RehearseCmd, RehearseLive};
 pub use arousal::{ArousalLive, ArousalSettings};
 pub use kink::{KinkCmd, KinkLive};
 pub use robot::{RobotLive, RobotSettings};
@@ -253,6 +255,8 @@ pub struct Status {
     pub sync: crate::sync::View,
     /// Whether the page for the wrist is up; `Some(false)` when another program uses its port. The running bridge fills it in.
     pub wrist: Option<bool>,
+    /// What a rehearsal does, while one goes on.
+    pub rehearsal: Option<RehearseLive>,
     /// The connections of the Streaming page. The running bridge fills it in; never the addresses, which a stream could show.
     pub stream: StreamSide,
 }
@@ -384,6 +388,7 @@ pub struct Engine {
     carry: carry::Carrying,
     cum: cum::Cum,
     react: react::React,
+    rehearse: rehearse::Rehearse,
     arousal: arousal::Arousal,
     robot: robot::Robot,
     kink: kink::Kink,
@@ -436,6 +441,7 @@ impl Engine {
             carry: Default::default(),
             cum: cum::Cum::default(),
             react: react::React::default(),
+            rehearse: Default::default(),
             arousal: arousal::Arousal::default(),
             robot: robot::Robot::default(),
             kink: kink::Kink::default(),
@@ -454,6 +460,7 @@ impl Engine {
         s.safe_mode = self.safe_mode;
         s.panel_lock = self.panel_lock;
         s.record = self.rec.view();
+        s.rehearsal = self.rehearse_live();
         s.integrations.counters = self.counters_live();
         s.integrations.preg = self.preg_view();
         s.integrations.speech = self.speech_view();
@@ -622,6 +629,7 @@ impl Engine {
         if vrc == Vrc::NotFound {
             self.preg_vrc_safe(false);
             self.size_gone();
+            self.feet_gone();
         }
         self.status.vrchat = vrc;
     }

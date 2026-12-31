@@ -14,6 +14,7 @@ const streamPage = (() => {
     vote: ['Vote in chat', 'avatar', () => ({ do: 'vote', looks: (status?.looks ?? []).slice(0, 4).map((l) => l.id), secs: 60 })],
     control: ['Change a control', 'avatar', () => ({ do: 'control', param: '', value: 1, secs: 30 })],
     wheel: ['Spin the wheel', 'avatar', () => ({ do: 'wheel', actions: (cfg()?.actions ?? []).filter((a) => a.does.do !== 'wheel' && a.id !== open).slice(0, 12).map((a) => a.id) })],
+    grow: ['Grow', 'avatar', () => ({ do: 'grow', smaller: false, steps: 1, per: 0 })],
     body: ['Body', 'avatar', () => ({ do: 'body', what: 'kick' })],
     toys: ['Toys', 'devices', () => ({ do: 'toys', shape: 'wave', strength: 50, secs: 10 })],
     levels: ['Tip levels for toys', 'devices', () => ({ do: 'levels', steps: LADDER.map(([min, shape, strength, secs]) => ({ min, shape, strength, secs })) })],
@@ -27,7 +28,7 @@ const streamPage = (() => {
     shock: ['Shocker', 'shockers', () => ({ do: 'shock', shocker: shockers()[0]?.[0] ?? '', action: 'vibrate', intensity: 20, ms: 1000 })],
   };
   const PLATFORMS = { twitch: 'Twitch', joystick: 'Joystick.tv', youtube: 'YouTube', kick: 'Kick', tips: 'Tip pages', address: 'Other tools' };
-  const WIDGETS = [['alert', 'Alert'], ['menu', 'Menu'], ['goal', 'Goal'], ['now', 'Running now'], ['queue', 'Queue'], ['vote', 'Vote'], ['wheel', 'Wheel'], ['auction', 'Top tip'], ['top', 'Top supporters'], ['latest', 'Latest supporter'], ['heart', 'Heart rate'], ['music', 'Music'],
+  const WIDGETS = [['alert', 'Alert'], ['menu', 'Menu'], ['goal', 'Goal'], ['now', 'Running now'], ['queue', 'Queue'], ['vote', 'Vote'], ['wheel', 'Wheel'], ['auction', 'Top tip'], ['top', 'Top supporters'], ['latest', 'Latest supporter'], ['height', 'Height'], ['heart', 'Heart rate'], ['music', 'Music'],
     ['tug', 'Tug of war'], ['guess', 'How long'], ['edge', 'Edge'], ['counts', 'Thrusts and more'], ['belly', 'Pregnancy'], ['prey', 'Vore']];
   /** These are never on an SFW widget. */
   const ADULT = ['tug', 'guess', 'edge', 'counts', 'belly', 'prey'];
@@ -232,6 +233,11 @@ const streamPage = (() => {
           el('p', { class: 'hint foot-note' }, 'They come in through a panel that asks you first.')];
       case 'body':
         return [selectRow('What', d.what, BODY, f('what')), el('p', { class: 'hint foot-note' }, d.what === 'kick' ? 'Kicks on toys or shockers need those allowed above.' : 'Uses your settings under Kinks.')];
+      case 'grow':
+        return [selectRow('Way', d.smaller ? '1' : '0', [['0', 'Bigger'], ['1', 'Smaller']], (n, v) => put(n, (x) => { x.does.smaller = v === '1'; })),
+          numberRow('Steps', d.steps, 1, 20, f('steps')),
+          UNITS[a.when.kind] !== undefined && numberRow(['For each', '0: the same for any amount.'], d.per, 0, 1000000, f('per'), unitOf(a.when.kind, s.currency)),
+          openRow('height', integ.height.enabled, 'Height', 'Turn on Height, or nothing grows.')];
       case 'wheel': {
         const can = s.actions.filter((x) => x.does.do !== 'wheel');
         return [...can.map((x) => toggle(nameOf(x), order(DOES[x.does.do][1]) > order(s.level) ? 'Not allowed yet' : '', d.actions.includes(x.id), (n, v) => put(n, (y) => { y.does.actions = v ? [...d.actions, x.id].slice(-12) : d.actions.filter((z) => z !== x.id); }))),
@@ -299,6 +305,13 @@ const streamPage = (() => {
       { name: 'Edge me', when: { kind: 'sub' }, does: DOES.edge[2](), cooldown_s: 0 },
       { name: 'Deny me', when: { kind: 'command', text: 'deny' }, does: DOES.deny[2](), cooldown_s: 300 },
     ]],
+    giant: ['Giant stream', 'Tips make you grow, and one shrinks you. Needs Height.', () => {
+      const unit = money() === 'tip' ? 5 : 100;
+      return [{ name: 'Grow', when: { min: money() === 'tip' ? unit : unit / 20 }, does: { do: 'grow', smaller: false, steps: 1, per: unit }, cooldown_s: 0 },
+        { name: 'Grow a bit', when: { kind: 'follow' }, does: { do: 'grow', smaller: false, steps: 1, per: 0 }, cooldown_s: 30 },
+        { name: 'Growth spurt', when: { kind: 'sub' }, does: { do: 'grow', smaller: false, steps: 3, per: 0 }, cooldown_s: 0 },
+        { name: 'Shrink', when: { kind: 'command', text: 'shrink' }, does: { do: 'grow', smaller: true, steps: 1, per: 0 }, cooldown_s: 60 }];
+    }],
     pet: ['Pet play', 'Headpats, ears, tail and a treat.', () => [
       { name: 'Headpat', when: { kind: 'follow' }, does: { do: 'vest', strength: 40, secs: 3 }, cooldown_s: 10 },
       ...parts(/ear|tail|paw|collar|leash|muzzle/i, 3),

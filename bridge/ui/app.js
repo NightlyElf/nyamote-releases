@@ -279,12 +279,12 @@ function render() {
   const words = s.integrations?.kink?.ear?.is === 'listening' && el('div', { class: 'card join' },
     el('span', { class: 'grow' }, el('b', {}, 'Listening for your trigger words'), ' Your microphone. Only on this PC.'),
     el('button', { class: 'small', onclick: () => saveInteg((n) => { n.adult.kink.words.on = false; }) }, 'Turn off'));
-  fill($('asks'), [...[came, mine, parent, hears, sizes, words, caps].filter(Boolean), ...met, ...kinkCards.held(), ...vorePage.asks(), ...s.asks.map((a) => el('div', { class: 'card join' },
+  fill($('asks'), [...[came, mine, parent, hears, sizes, words, caps].filter(Boolean), ...met, ...kinkCards.held(), ...kinkCards.feet(), ...vorePage.asks(), ...s.asks.map((a) => el('div', { class: 'card join' },
     el('span', { class: 'grow' }, el('b', {}, pregBook.who(a.name)), ` wants to join ${a.panel}`),
     el('button', { class: 'small primary', onclick: () => invoke('answer_ask', { viewer: a.viewer, admit: true }) }, 'Let in'),
     el('button', { class: 'small', title: 'Next time they come in without asking', onclick: () => invoke('answer_ask', { viewer: a.viewer, admit: true, always: true }) }, 'Always'),
     el('button', { class: 'small', onclick: () => invoke('answer_ask', { viewer: a.viewer, admit: false }) }, 'No')))],
-  [s.asks, s.integrations?.vore?.asks, s.integrations?.vore?.waits, s.integrations?.meet?.near, s.integrations?.meet?.asks, s.integrations?.patterns?.by, crowd, s.integrations?.kink?.bonds]);
+  [s.asks, s.integrations?.vore?.asks, s.integrations?.vore?.waits, s.integrations?.meet?.near, s.integrations?.meet?.asks, s.integrations?.patterns?.by, crowd, s.integrations?.kink?.bonds, kinkCards.feetSeen()]);
 
   // notices, newest first
   const nkeys = s.notices.map((x) => `${x.level}|${x.title}|${x.body}`);
@@ -1425,7 +1425,7 @@ function drawInteg() {
   // An integration that isn't listed doesn't keep its settings on the page.
   const sel = INTEGS.find((x) => x.id === integSel && integShown(x, live));
   $('integ-detail').replaceChildren(...(sel ? clashes.into(sel.id, sel.cards(integ, live)) : []));
-  $('stats-tab').hidden = !integ.adult.sps.enabled;
+  $('stats-tab').hidden = !integ.adult.sps.enabled && !statsSized();
   $('preg-tab').hidden = !integ.adult.pregnancy.enabled;
   $('start-steamvr').checked = integ.steamvr.enabled;
   $('sleep-row').hidden = LINUX || !integ.sleep.enabled;
@@ -1736,7 +1736,9 @@ async function loadStats() {
 
 const spsKey = () => { const s = status?.integrations?.sps ?? {}; return JSON.stringify([s.rev, s.session]); };
 
-const STATS_VIEWS = [['overview', 'Overview'], ['parts', 'Parts'], ['sessions', 'Sessions'], ['records', 'Records']];
+const STATS_VIEWS = [['overview', 'Overview'], ['parts', 'Parts'], ['sessions', 'Sessions'], ['records', 'Records'], ['size', 'Size']];
+/** The Kinks that count something for the Size view. */
+const statsSized = () => !!integ?.adult.kink?.enabled && ['grow', 'steps', 'feet', 'worship'].some((p) => integ.adult.kink[p].on);
 const STATS_TIMES = [['today', 'Today', 1], ['week', '7 days', 7], ['total', 'All time', 14]];
 let statsView = 'overview';
 let statsTime = 'total';
@@ -1744,13 +1746,14 @@ let statsOpen = null;
 let statsBook = null;
 
 function renderStatsLive() {
-  const on = !!integ?.adult.sps.enabled;
+  const sps = !!integ?.adult.sps.enabled, on = sps || statsSized();
   $('stats-tab').hidden = !on;
   if ($('tab-stats').hidden) return;
   if (!on) return showTab('integrations');
+  $('stats-title').textContent = sps ? 'SPS stats' : 'Size stats';
   const s = status?.integrations?.sps ?? {};
   // Only while there is a session.
-  $('stats-live').hidden = !s.session || statsView !== 'overview';
+  $('stats-live').hidden = !sps || !s.session || statsView !== 'overview';
   if (s.session) {
     const [thrusts, secs] = s.session, part = (x, unit) => el('span', {}, el('b', {}, x), unit && el('span', { class: 'hint' }, unit));
     $('stats-live').classList.toggle('on', !!s.active);
@@ -1760,10 +1763,11 @@ function renderStatsLive() {
       part(String(s.pace ?? 0), 'a minute'), part(`${s.depth ?? 0}%`, 'deep'));
   }
   const zones = s.zones ? `${plural(s.zones, 'zone', 'zones')} on ${status.avatar_id ? 'this avatar' : 'the avatar you wore last'}.` : `${unworn('No SPS on this avatar')}.`;
-  $('stats-foot').textContent = { overview: zones, parts: `${zones} Depth is a share of the plug's length.`, sessions: 'The last 100 are kept.', records: '' }[statsView];
+  $('stats-foot').textContent = { overview: zones, parts: `${zones} Depth is a share of the plug's length.`, sessions: 'The last 100 are kept.', records: '', size: 'A giant is 3 m or more, tiny is 50 cm or less.' }[statsView];
   const shot = $('stats-shot');
   if (shot) shot.textContent = s.shot ? `${shotText(s)} ${s.cocks?.length ? 'at once' : 'each time'} as you are now (${SPECIES[status.integrations.body?.species ?? 'humanoid'][0].toLowerCase()})` : '';
-  if (spsKey() !== statsKey && Date.now() - statsAt > 2000) loadStats();
+  // Time as a giant goes on without anything new happening.
+  if (spsKey() !== statsKey && Date.now() - statsAt > 2000 || statsView === 'size' && Date.now() - statsAt > 5000) loadStats();
 }
 
 function statsTable(at, head, rows, empty) {
@@ -1778,12 +1782,14 @@ function drawStats(v) {
   const held = document.activeElement?.closest('#tab-stats') && document.activeElement.dataset.key;
   const pick = (id, list, now, set) => $(id).replaceChildren(...list.map(([key, name]) => el('button', { class: key === now ? 'on' : '', 'aria-pressed': String(key === now), 'data-key': key,
     onclick: () => { set(key); drawStats(statsBook); renderStatsLive(); } }, name)));
-  pick('stats-views', STATS_VIEWS, statsView, (x) => { statsView = x; });
+  const views = STATS_VIEWS.filter(([k]) => k === 'size' ? v.size : integ?.adult.sps.enabled);
+  if (views.length && !views.some(([k]) => k === statsView)) statsView = views[0][0];
+  pick('stats-views', views, statsView, (x) => { statsView = x; });
   pick('stats-time', STATS_TIMES, statsTime, (x) => { statsTime = x; });
   // Sessions and records are always of all time.
   $('stats-time').hidden = !['overview', 'parts'].includes(statsView);
-  $('stats-reset').hidden = statsView !== 'records';
-  $('stats-view').replaceChildren(...{ overview: statsOverview, parts: statsParts, sessions: statsSessions, records: statsRecords }[statsView](v).filter(Boolean));
+  $('stats-reset').hidden = !['records', 'size'].includes(statsView);
+  $('stats-view').replaceChildren(...{ overview: statsOverview, parts: statsParts, sessions: statsSessions, records: statsRecords, size: statsSize }[statsView](v).filter(Boolean));
   if (held) document.querySelector(`#tab-stats [data-key="${CSS.escape(held)}"]`)?.focus();
 }
 
@@ -1857,7 +1863,28 @@ function statsRecords(v) {
   ].filter(Boolean).map(([k, x]) => el('div', { class: 'stat-line' }, el('span', { class: 'dim' }, k), el('span', {}, x))))];
 }
 
+/** How big and small they were, and what feet did. */
+function statsSize(v) {
+  const s = v.size;
+  if (!s) return [];
+  const m = (x) => !x ? '-' : x < 1 ? `${Math.round(x * 100)} cm` : `${x.toFixed(2)} m`;
+  return [el('section', { class: 'card pad stats-records' }, ...[
+    ['Tallest', m(s.tallest)], ['Smallest', m(s.smallest)], ['As a giant', span(s.giant_ms)], ['Tiny', span(s.tiny_ms)], ['Steps grown', num.format(s.grown)],
+    s.steps > 0 && ['Footsteps felt', num.format(s.steps)], s.stomped > 0 && ['Got stomped', count(s.stomped, 'time', 'times')], s.trapped_ms > 0 && ['Longest under a foot', span(s.trapped_ms)],
+    s.stomping > 0 && ['Stomped others', count(s.stomping, 'time', 'times')], s.feet_ms > 0 && ['Your feet rubbed', span(s.feet_ms)], s.footjob_ms > 0 && ['Footjobs', span(s.footjob_ms)], s.worship_ms > 0 && ['Worshipping', span(s.worship_ms)],
+  ].filter(Boolean).map(([k, x]) => el('div', { class: 'stat-line' }, el('span', { class: 'dim' }, k), el('span', {}, x)))),
+  el('div', { class: 'awards' }, ...[...s.list].sort((a, b) => !!b.at - !!a.at).map((a) => el('div', { class: a.at ? 'got' : '' },
+    el('img', { src: `awards/size_${a.id}.webp`, width: '64', height: '64', alt: '', loading: 'lazy' }),
+    el('div', {}, el('b', {}, a.name), el('span', { class: 'hint' }, a.hint), awardStep(a) ?? el('span', { class: 'hint' }, a.at ? new Date(a.at).toLocaleDateString(undefined, { dateStyle: 'medium' }) : 'Not yet')))))];
+}
+
 $('stats-reset').addEventListener('click', async () => {
+  if (statsView === 'size') {
+    if (await ask('Every number and achievement here is deleted for good.', { title: 'Reset your size stats?', ok: 'Reset', danger: true })) {
+      try { await invoke('kink', { cmd: { do: 'reset_size' } }); await loadStats(); } catch (err) { showError('stats-error', err); }
+    }
+    return;
+  }
   if (await ask('Every session, total and record is deleted for good.', { title: 'Reset your SPS stats?', ok: 'Reset', danger: true })) {
     try { await invoke('reset_sps'); await loadStats(); } catch (err) { showError('stats-error', err); }
   }
@@ -2482,6 +2509,11 @@ function heightCards(i) {
     on && liveRow('Step', 'live-height-step'),
     on && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Try it'), el('span', { class: 'num' }, press('smaller', 'Smaller'), press('bigger', 'Bigger'))))];
   if (!on) return cards;
+  if (i.adult.kink?.enabled && i.adult.kink.grow.on || i.streaming?.actions.some((a) => a.does.do === 'grow')) {
+    cards.push(card(toggle('Shrink back', 'After you grew from Kinks or a stream.', h.back, (n, v) => { n.height.back = v; }),
+      h.back && numberRow(['After', 'With nothing new that makes you grow.'], h.back_after, 1, 600, (n, v) => { n.height.back_after = v; }, 'min'),
+      h.back && numberRow('It takes', h.back_over, 1, 60, (n, v) => { n.height.back_over = v; }, 'min')));
+  }
   if (!i.speech.enabled || !h.voice) {
     cards.push(card(el('div', { class: 'row' }, el('span', {}, 'Change it with your voice', el('span', { class: 'hint' }, 'Turn on Speech recognition and its Height switch.')),
       el('button', { class: 'small', onclick: () => goTo('speech') }, 'Open'))));

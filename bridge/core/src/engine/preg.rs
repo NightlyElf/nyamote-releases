@@ -20,7 +20,7 @@ use crate::depth::{Zone, ZoneKind};
 use crate::finish::{Came, Finish, Heard, AGAIN, IN, NEAR_MS};
 use crate::integrations::xsoverlay::Topic;
 use crate::integrations::ToySource;
-use crate::pregnancy::{vaginal, Book, Chance, Happened, Kin, Mood, Moves, Now, Past, Plan, Slot, BORN, LABOR_FROM};
+use crate::pregnancy::{feet, vaginal, Book, Chance, Happened, Kin, Mood, Moves, Now, Past, Plan, Slot, BORN, LABOR_FROM};
 use crate::species::{Body, Species};
 use crate::vrclog::Instance;
 
@@ -900,7 +900,7 @@ impl Engine {
 
     /// A socket that counts.
     pub(super) fn counts(&self, z: &Zone) -> bool {
-        z.kind == ZoneKind::Socket && self.hole_pick(z).unwrap_or(self.plan().any_socket || vaginal(&z.name))
+        z.kind == ZoneKind::Socket && !feet(&z.name) && self.hole_pick(z).unwrap_or(self.plan().any_socket || vaginal(&z.name))
     }
 
     /// Called every ~50 ms with the depth of every zone: did someone finish inside?

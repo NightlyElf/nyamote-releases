@@ -108,7 +108,7 @@ impl Engine {
     /// New integration settings from the window.
     pub fn set_integrations(&mut self, settings: IntegrationSettings) -> Vec<Action> {
         let mut out = Vec::new();
-        self.integ.settings = settings;
+        self.integ.settings = self.rehearse_settings(settings);
         self.integ.settings.adult.pregnancy.plan.nums = self.tune().into();
         self.set_streaming();
         self.stream_set(&mut out);
@@ -415,7 +415,7 @@ impl Engine {
 
     /// A viewer changed a lock's timer. Every rule is checked again here, on the wearer's PC.
     pub(super) fn on_lock_time(&mut self, lock: &str, seconds: i32, now: Instant) -> Vec<Action> {
-        if !self.devices_allowed() {
+        if !self.devices_allowed() || self.rehearsing() {
             return Vec::new();
         }
         let Some(info) = self.locks_listed().into_iter().find(|l| l.id == lock) else { return Vec::new() };

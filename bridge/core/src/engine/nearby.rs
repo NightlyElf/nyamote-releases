@@ -107,14 +107,22 @@ impl Engine {
     }
 
     pub(super) fn near_say(&mut self, signal: Signal) {
+        if self.rehearse_mutes(signal) {
+            return;
+        }
         if self.nearby.live.ready && !self.safe_mode && self.safety == 0 {
             self.nearby.voice.say(signal);
         }
     }
 
+    /// Something harmless, to see that it can speak.
+    pub(super) fn near_try(&mut self) {
+        self.nearby.voice.say(Signal::Struggle);
+    }
+
     /// Something that is said again and again, and only when nothing else is.
     pub(super) fn near_say_once(&mut self, signal: Signal) {
-        if self.nearby.live.ready && !self.safe_mode && self.safety == 0 {
+        if !self.rehearse_mutes(signal) && self.nearby.live.ready && !self.safe_mode && self.safety == 0 {
             self.nearby.voice.say_once(signal);
         }
     }
@@ -1137,7 +1145,9 @@ mod tests {
         }
         for d in [0.9, 0.0] {
             t.b.e.on_param(SOCKET, Value::Float(d));
-            t.a.e.on_param(PLUG, Value::Float(d));
+            if say {
+                t.a.e.on_param(PLUG, Value::Float(d));
+            }
             t.ms(6_000);
         }
     }

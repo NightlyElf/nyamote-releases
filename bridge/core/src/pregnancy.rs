@@ -1274,9 +1274,22 @@ pub fn oral(socket: &str) -> bool {
         || words(socket).iter().any(|w| ["oral", "bj", "maw", "muzzle", "jaw", "tongue"].contains(&w.as_str()))
 }
 
+/// Whether a socket's name says feet. Nobody gets pregnant there.
+pub fn feet(socket: &str) -> bool {
+    let s = socket.to_lowercase();
+    ["footjob", "feetjob", "steppies", "足コキ", "足"].iter().any(|w| s.contains(w))
+        || words(socket).iter().any(|w| ["foot", "feet", "sole", "soles", "toe", "toes", "arches", "steppy", "footpussy"].contains(&w.as_str()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn which_sockets_are_feet() {
+        assert!(["Steppies", "Footjob", "Soles", "Feet", "Left Foot", "FootJob L", "Toes", "足コキ"].iter().all(|n| feet(n)));
+        assert!(!["Pussy", "Anal", "Football", "Console", "Mouth", "Handjob", "Tiptoeing"].iter().any(|n| feet(n)));
+    }
 
     #[test]
     fn which_sockets_are_a_mouth() {

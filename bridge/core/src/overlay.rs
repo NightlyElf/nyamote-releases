@@ -114,6 +114,7 @@ fn view(s: &Status, adult: bool) -> Json_ {
         "auction": l.auction.as_ref().filter(|a| ok(a.nsfw)),
         "top": l.top.iter().map(gave).collect::<Vec<_>>(),
         "latest": l.latest.as_ref().map(gave),
+        "height": i.height.meters.map(|m| json!({ "now": m, "to": i.height.goal, "min": i.height.min, "max": i.height.max, "next": l.goal_grows && ok(l.goal_nsfw) })),
         "heart": i.heart_rate,
         "music": i.track.as_ref().map(|t| json!({ "title": t.title, "artist": t.artist })),
     });

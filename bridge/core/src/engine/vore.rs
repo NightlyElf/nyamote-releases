@@ -416,6 +416,7 @@ impl Engine {
             return false;
         }
         self.vore_save(out);
+        self.grow_for(out, super::height::Grew::Ate);
         true
     }
 
@@ -767,6 +768,9 @@ impl Engine {
 
         let (gone, changed) = self.vore.book.step(&cfg, now);
         save |= changed;
+        if !gone.is_empty() {
+            self.grow_for(out, super::height::Grew::Ate);
+        }
         let times = self.tune().boost_times;
         for p in &gone {
             if p.kind == VoreKind::Cock {

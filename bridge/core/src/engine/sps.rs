@@ -199,7 +199,7 @@ impl Engine {
     pub fn sps_view(&self, now: i64) -> View {
         // The stats go by the names of the holes, over all avatars.
         let picked = self.integ.settings.adult.bodies.values().flat_map(|b| b.pussy.iter().cloned()).collect();
-        View::of(&self.sps.book, now, &picked)
+        View { size: self.size_view(), ..View::of(&self.sps.book, now, &picked) }
     }
 
     /// Another PC's stats in place of these. The session going on here is over.
@@ -274,6 +274,7 @@ impl Engine {
     /// Called every ~50 ms. True when the window has something new to show.
     pub fn sps_tick(&mut self, now: i64) -> (Vec<Action>, bool) {
         let mut out = Vec::new();
+        self.rehearse_tick(&mut out, now);
         let cfg = self.integ.settings.adult.sps.clone();
         let due = self.sps.shown_at == 0 || !(0..SHOW_EVERY).contains(&(now - self.sps.shown_at));
         if due && !self.sps.zones.is_empty() && (cfg.enabled || self.integ.settings.adult.thrust.enabled || (self.voice_on() && !self.preg.loading)) {
@@ -281,10 +282,11 @@ impl Engine {
         }
         // One reading for everyone: a zone learns a plug's length from one reading to the next.
         let mut zones = std::mem::take(&mut self.sps.zones);
-        let depths: Vec<[f32; 2]> = match &self.avatar {
+        let mut depths: Vec<[f32; 2]> = match &self.avatar {
             Some(a) => zones.iter_mut().map(|z| z.read(|n| a.values.get(n).map(|v| v.as_f32()))).collect(),
             None => Vec::new(),
         };
+        self.rehearse_depths(&zones, &mut depths, now);
         let deepest = depths.iter().flatten().copied().fold(0.0, f32::max);
         self.count_depth(deepest, Instant::now());
         self.cocks_watch(&zones, &depths, now);

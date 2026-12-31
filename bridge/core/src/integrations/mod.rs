@@ -329,11 +329,15 @@ pub struct HeightSettings {
     pub others: bool,
     /// How loud someone else has to be, 0–100. VRChat makes far voices quieter.
     pub loud: u8,
+    /// What grew by itself goes back after so many minutes without a trigger, over so many minutes.
+    pub back: bool,
+    pub back_after: u16,
+    pub back_over: u16,
 }
 
 impl Default for HeightSettings {
     fn default() -> Self {
-        Self { enabled: false, min: 0.2, max: 5.0, by: StepBy::Percent, step: 10, add: 0.1, grow_s: 0, jackal_by: JackalStep::Next, jackal_speed: None, voice: false, mic: true, others: false, loud: 50 }
+        Self { enabled: false, min: 0.2, max: 5.0, by: StepBy::Percent, step: 10, add: 0.1, grow_s: 0, jackal_by: JackalStep::Next, jackal_speed: None, voice: false, mic: true, others: false, loud: 50, back: true, back_after: 10, back_over: 5 }
     }
 }
 

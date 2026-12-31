@@ -26,6 +26,7 @@ use crate::speech::State;
 use crate::spstats::day_of;
 use crate::vore::clean_name;
 
+mod feet;
 mod milk;
 
 const SEND_EVERY: i64 = 1_000;
@@ -101,8 +102,10 @@ pub enum KinkCmd {
     Wash,
     /// Feel what a button of the holder does, without the time on a lock.
     Try { punish: bool },
-    /// All numbers back to zero.
+    /// All numbers back to zero, but not those of the sizes.
     Reset,
+    /// Those too.
+    ResetSize,
     /// Watch what the wearer's own menu changes, to add it to the bondage list; or stop watching.
     Learn { on: bool },
     /// Do something to whoever stands close, as the avatar's menu does.
@@ -112,6 +115,8 @@ pub enum KinkCmd {
     /// They finished. For when nothing else notices it.
     Came,
     Care { on: bool },
+    /// The wearer gets up, whatever the holder said.
+    EndWorship,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -152,6 +157,7 @@ pub struct KinkLive {
     /// The last thing someone did.
     pub last: Option<(String, i64)>,
     pub calm: super::calm::CalmLive,
+    pub feet: feet::FeetLive,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -213,8 +219,9 @@ struct Buzz {
 
 #[derive(Debug, Default)]
 pub(super) struct Kink {
-    book: Book,
+    pub(super) book: Book,
     tie: milk::Tie,
+    feet: feet::Feet,
     pub live: KinkLive,
     /// In heat now.
     heat: bool,
@@ -285,6 +292,7 @@ fn gap(act: KinkAct) -> (&'static str, i64) {
         KinkAct::Bond { .. } | KinkAct::Free { .. } => ("bond", 500),
         KinkAct::Reward | KinkAct::Punish => ("deal", 10_000),
         KinkAct::Answer { .. } => ("answer", 1_000),
+        KinkAct::Worship { .. } | KinkAct::EndWorship => ("worship", 500),
         KinkAct::Left => ("left", 0),
     }
 }
@@ -300,7 +308,7 @@ impl Engine {
     }
 
     pub(super) fn kink_wants_zones(&self) -> bool {
-        self.kink_cfg().is(|c| c.uses.on || c.swell.on && c.swell.filled)
+        self.kink_cfg().is(|c| c.uses.on || c.swell.on && c.swell.filled || c.feet.on)
     }
 
     /// A parameter the wearer picked, as this avatar calls it. `None`: we couldn't set it and give it back.
@@ -353,6 +361,7 @@ impl Engine {
         self.kink.marked = None;
         self.kink.worn = None;
         self.milk_loaded();
+        self.feet_loaded();
     }
 
     /// This one is ours for now, so viewers can't move it.
@@ -455,8 +464,16 @@ impl Engine {
         if c.enabled { c.pulse.faster(self.status.integrations.heart_rate) } else { 1.0 }
     }
 
+    /// Something the wearer hears about, on Home too.
+    pub(super) fn kink_news(&mut self, out: &mut Vec<Action>, pause: u64, title: &'static str, text: String) {
+        self.kink.live.last = Some((text.clone(), self.kink.now));
+        self.kink.shown_at = 0;
+        self.vr(out, Topic::Kinks, pause, title, text);
+    }
+
     /// Headpats from other avatars.
     pub(super) fn kink_patted(&mut self, n: u32) {
+        self.grow_patted(n);
         if self.kink_cfg().is(|c| c.pet.on && c.pet.pats) {
             self.kink.book.treats = self.kink.book.treats.saturating_add(n);
             self.kink.changed = true;
@@ -491,6 +508,7 @@ impl Engine {
         if act == KinkAct::Left {
             self.kink_let_go(&mut out);
             self.calm_left();
+            self.worship_over(&mut out, false);
             return out;
         }
         if self.devices_allowed() && self.kink_status().is_some_and(|s| s.allows(act, collar)) {
@@ -621,6 +639,7 @@ impl Engine {
             KinkAct::Reward | KinkAct::Punish => {
                 let (deal, what) = if act == KinkAct::Reward { (&cfg.collar.reward, "rewarded") } else { (&cfg.collar.punish, "punished") };
                 self.kink_deal(out, deal, true, inst);
+                self.worship_judged();
                 format!("{name} {what} you")
             }
             KinkAct::Answer { say } => {
@@ -631,6 +650,7 @@ impl Engine {
                     Answer::Denied => "Denied",
                 })
             }
+            KinkAct::Worship { .. } | KinkAct::EndWorship => self.worship_act(out, &cfg, &name, act),
             KinkAct::Left => return,
         };
         self.kink.did.insert(what, now);
@@ -645,6 +665,7 @@ impl Engine {
             KinkAct::Treat => ("Good pet", 5),
             KinkAct::Bond { .. } | KinkAct::Free { .. } => ("Bondage", 0),
             KinkAct::Answer { .. } => ("You asked", 0),
+            KinkAct::Worship { .. } | KinkAct::EndWorship => ("Worship", 0),
             _ => ("Your collar", 0),
         };
         self.vr(out, Topic::Kinks, pause, title, text);
@@ -731,6 +752,15 @@ impl Engine {
     /// One of them still plays.
     pub(super) fn kink_deals(&self) -> bool {
         self.kink.buzz.is_some() || self.kink.estim.is_some()
+    }
+
+    /// Something of the kinks goes by size.
+    pub(super) fn sizes_count(&self) -> bool {
+        self.kink_cfg().is(|k| k.grow.on || k.steps.on || k.feet.on || k.worship.on)
+    }
+
+    pub(super) fn size_view(&self) -> Option<crate::kink::SizeView> {
+        self.sizes_count().then(|| crate::kink::SizeView::of(&self.kink.book.size))
     }
 
     /// Something changed that the window and the panels should see.
@@ -881,6 +911,7 @@ impl Engine {
         self.kink_let_go(out);
         self.kink.held.retain(|h| matches!(h.by, By::Word(_)));
         self.kink.doing = None;
+        self.worship_over(out, false);
         self.calm_quiet();
         self.kink_params(out);
     }
@@ -985,6 +1016,10 @@ impl Engine {
                 self.kink.shown_at = 0;
                 return out;
             }
+            KinkCmd::EndWorship => {
+                self.worship_over(&mut out, false);
+                return out;
+            }
             KinkCmd::Ask => {
                 self.calm_ask(&mut out);
                 return out;
@@ -1012,6 +1047,7 @@ impl Engine {
             KinkCmd::Free { id } => self.kink_free_self(|b| id.is_none_or(|i| i == b)),
             KinkCmd::Use if cfg.uses.on => self.kink.book.used(day_of(now)),
             KinkCmd::Use => return out,
+            KinkCmd::ResetSize => self.kink.book.size = Default::default(),
             KinkCmd::Wash => self.kink.book.marks = 0,
             KinkCmd::Try { punish } => {
                 let deal = if punish { &cfg.collar.punish } else { &cfg.collar.reward };
@@ -1019,7 +1055,7 @@ impl Engine {
             }
             KinkCmd::Reset => {
                 let b = &self.kink.book;
-                self.kink.book = Book { at: b.at, swell: b.swell.clone(), milk: b.milk, heat_from: b.heat_from, heat_over: b.heat_over, ..Book::default() };
+                self.kink.book = Book { size: b.size.clone(), at: b.at, swell: b.swell.clone(), milk: b.milk, heat_from: b.heat_from, heat_over: b.heat_over, ..Book::default() };
             }
         }
         self.kink.changed = true;
@@ -1072,6 +1108,7 @@ impl Engine {
         }
         self.kink_leak(&cfg, now);
         self.milk_tick(out, &cfg);
+        self.feet_tick(out, &cfg, zones, depths);
         self.kink_wear(out, &cfg);
         if self.kink.learn.as_ref().is_some_and(|l| !(0..=LEARN).contains(&(l.0 - now)) || !cfg.is(|c| c.bonds.on)) {
             self.kink.learn = None;
@@ -1097,6 +1134,12 @@ impl Engine {
         self.kink.freed.retain(|_, t| (0..FREED).contains(&(now - *t)));
         self.kink_params(out);
         self.kink_mark(out, &cfg);
+        if cfg.enabled && self.kink.book.size.would_earn() {
+            for a in self.kink.book.size.earn(now) {
+                self.vr(out, Topic::Kinks, 0, "Achievement", a.name);
+            }
+            self.kink.changed = true;
+        }
         if cfg.enabled && (self.kink.changed && now - self.kink.saved_at >= SEND_EVERY || !(0..SAVE_EVERY).contains(&(now - self.kink.saved_at))) {
             self.kink_save(out);
         }
@@ -1227,13 +1270,14 @@ impl Engine {
     }
 
     /// What panels get. `None`: nothing is on.
-    fn kink_status(&self) -> Option<KinkStatus> {
+    pub(super) fn kink_status(&self) -> Option<KinkStatus> {
         let c = self.kink_cfg();
         if !c.shown() {
             return None;
         }
         let (k, b) = (&self.kink, &self.kink.book);
         let (ask, care) = self.calm_status();
+        let (worship, feet) = self.feet_status(c);
         let secs = |ms: i64| ms.div_euclid(1000);
         Some(KinkStatus {
             swell: c.swell.on.then(|| Swell {
@@ -1263,6 +1307,8 @@ impl Engine {
             collar: c.collar.on.then(|| Collar { reward: c.collar.reward.any(), punish: c.collar.punish.any() }),
             ask,
             care,
+            worship,
+            feet,
         })
     }
 
@@ -1323,6 +1369,7 @@ impl Engine {
                 heard: k.live.heard.clone(),
                 last: k.live.last.clone(),
                 calm: self.calm_live(),
+                feet: k.feet.live.clone(),
             }
         } else {
             KinkLive { ear: k.live.ear.clone(), ..KinkLive::default() }
@@ -1407,6 +1454,15 @@ pub(super) mod tests {
                     self.e.sps_tick(self.now).0
                 })
                 .collect()
+        }
+
+        pub fn tick(&mut self) -> Vec<Action> {
+            self.now += 50;
+            self.e.sps_tick(self.now).0
+        }
+
+        pub fn ticks(&mut self, n: usize) -> Vec<Action> {
+            (0..n).flat_map(|_| self.tick()).collect()
         }
 
         pub fn skip(&mut self, secs: i64) -> Vec<Action> {

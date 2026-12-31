@@ -7,7 +7,7 @@ use nyamote_protocol::bridge::{PregnancySource, VoreKind};
 use super::{plain, Action, Engine};
 use crate::depth::{self, Zone, ZoneKind};
 use crate::seen::{Book, Seen};
-use crate::pregnancy::{anal, vaginal};
+use crate::pregnancy::{anal, feet, vaginal};
 use crate::shape::{is_cock, Build, Part, PartSize};
 use crate::species::{self, Body, Hint, Species, Wear};
 
@@ -73,7 +73,7 @@ pub struct SeenBody {
 /// What is kept of the avatars.
 #[derive(Debug, Default)]
 pub(super) struct Keep {
-    book: Book,
+    pub(super) book: Book,
     /// The one worn at the last look.
     worn: Option<String>,
     dirty: bool,
@@ -227,7 +227,7 @@ impl Engine {
     }
 
     fn odd_holes(&self, body: Option<&Body>) -> Vec<(String, bool)> {
-        let odd = |z: &&Zone| z.kind == ZoneKind::Socket && !vaginal(&z.name) && !anal(&z.name);
+        let odd = |z: &&Zone| z.kind == ZoneKind::Socket && !vaginal(&z.name) && !anal(&z.name) && !feet(&z.name);
         self.sps.zones.iter().filter(odd).map(|z| (z.name.clone(), body.is_some_and(|b| b.pussy.contains(&z.name)))).collect()
     }
 

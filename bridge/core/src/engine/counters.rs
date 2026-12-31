@@ -235,6 +235,15 @@ impl Engine {
         Some(Action::Server(BridgeMsg::Counted { counts }))
     }
 
+    /// This session's counts, and what the server doesn't know yet.
+    pub(super) fn tally(&self) -> [[u32; 3]; 2] {
+        [self.counters.session, self.counters.unsent]
+    }
+
+    pub(super) fn set_tally(&mut self, t: [[u32; 3]; 2]) {
+        [self.counters.session, self.counters.unsent] = t;
+    }
+
     /// The wearer reset a counter: this session's count and the total on the server.
     pub fn reset_counter(&mut self, kind: CounterKind) -> Vec<Action> {
         let c = &mut self.counters;

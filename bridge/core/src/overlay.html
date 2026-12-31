@@ -120,6 +120,16 @@
     counts: (s) => s.counted && card(row('Thrusts', s.counted.thrusts.toLocaleString('en')), row('Finished', s.counted.came), row('Filled', s.counted.inside), row('Full', `${s.counted.full}%`), bar(s.counted.full / 100)),
     belly: (s) => s.belly && card(row(s.belly.week == null ? 'Pregnant' : `Week ${s.belly.week}`, many(s.belly.babies, 'baby', 'babies')), bar(s.belly.progress / 100)),
     prey: (s) => s.prey != null && card(row('Inside', s.prey)),
+    height: (s) => {
+      if (!s.height) return;
+      const { now, to, min, max, next } = s.height, inches = Math.round(now / .0254);
+      const size = now < 1 ? `${Math.round(now * 100)} cm` : `${now.toFixed(now < 10 ? 2 : 1)} m`;
+      // Each doubling is as long on the bar.
+      const c = card(row(el('span', 'big', size), `${Math.floor(inches / 12)}′${inches % 12}″`), bar(Math.log(now / min) / Math.log(max / min)));
+      if (to) c.append(el('div', 'small', to > now ? 'Growing' : 'Shrinking'));
+      if (next && s.goal && s.goal.now < s.goal.target) c.append(row(el('span', 'small', s.goal.title || 'Next'), `${s.goal.now} / ${s.goal.target}`));
+      return c;
+    },
     heart: (s) => {
       if (!s.heart) return;
       const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS('http://www.w3.org/2000/svg', 'path');

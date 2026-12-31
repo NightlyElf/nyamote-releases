@@ -455,6 +455,9 @@ impl Engine {
         let close = known.unwrap_or((r.close + if busy { secs * (0.25 + pace / 60.0 * 0.75) / RISE } else { -secs / FALL }).clamp(0.0, 1.0));
         r.spent &= close >= CLOSE;
         r.close = if r.spent { 0.0 } else { close };
+        if self.rehearse_throb() {
+            (self.react.close, self.react.spent, self.react.enough) = (1.0, false, false);
+        }
 
         // Throbbing.
         let id = self.avatar.as_ref().map(|a| a.id.clone());
@@ -489,6 +492,7 @@ impl Engine {
         let used = |t: Option<i64>| t.is_some_and(|t| now - t <= STILL);
         let touch = |n: &str| (n.starts_with("OGB/Pen/") || n.starts_with("VFH/Zone/Pen/")) && ["/TouchOthers", "/TouchSelf", "/FrotOthers"].iter().any(|e| n.ends_with(e));
         used(self.cum.plug_at())
+            || self.rehearse_touch()
             || self.sps.tracker_depth() > 0.0
             || self.viewer_toys() > 0.0
             || self.avatar.as_ref().is_some_and(|a| a.values.iter().any(|(n, v)| v.as_f32() > 0.0 && touch(n)))
@@ -726,6 +730,19 @@ impl Engine {
         if let Some(a) = self.avatar.as_mut() {
             self.react.hold.back(a, out, |_| true);
         }
+    }
+
+    /// Soft again at once, as if nobody had touched them.
+    pub(super) fn react_rest(&mut self) {
+        (self.react.stiff, self.react.stirred, self.react.leave) = (0.0, None, false);
+    }
+
+    /// The condom is what it was; or it came off now, and empties.
+    pub(super) fn react_unfill(&mut self, out: &mut Vec<Action>, off: bool) {
+        if off {
+            self.react_fill(out, self.react.at, false);
+        }
+        self.react.fill = None;
     }
 
     fn throb_end(&mut self, out: &mut Vec<Action>) {

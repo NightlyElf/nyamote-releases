@@ -216,6 +216,7 @@ fn blank(files: &Map<String, Value>) -> bool {
         && preg.others.is_empty()
         && preg.kids.is_empty()
         && preg.persons.is_empty()
+        && kink.size == Default::default()
         && kink.milkings + kink.treats + kink.commands + kink.marks + kink.used == 0
         && close.patters.is_empty()
         && close.total == Default::default()

@@ -197,6 +197,8 @@ pub enum Command {
     StreamAddresses(bool, oneshot::Sender<StreamAddresses>),
     /// Read the locks of a service again, after the wearer opened one.
     ReadLocks(crate::integrations::locks::LockService),
+    /// Try things without anyone else (`engine/rehearse.rs`). Answers why nothing happens.
+    Rehearse(crate::engine::RehearseCmd, oneshot::Sender<Result<(), &'static str>>),
     /// The wearer changed the Integrations page.
     SetIntegrations(Box<IntegrationSettings>),
     /// Tell the server sharing stopped, release everything, then end.
@@ -291,6 +293,12 @@ impl Handle {
         let (tx, rx) = oneshot::channel();
         self.send(Command::PregBook(tx));
         rx.await.ok()
+    }
+
+    pub async fn rehearse(&self, cmd: crate::engine::RehearseCmd) -> Result<(), &'static str> {
+        let (tx, rx) = oneshot::channel();
+        self.send(Command::Rehearse(cmd, tx));
+        rx.await.unwrap_or(Err("The bridge is closing."))
     }
 
     /// Each part a pregnancy needs, and how it is.
@@ -622,6 +630,10 @@ impl Runtime {
                     let actions = self.engine.on_clock((unix_ms() / 1000) as i64);
                     self.look_at_copy();
                     self.apply(actions);
+                    if self.engine.rehearse_forgotten() {
+                        let actions = self.engine.rehearse_end();
+                        self.apply(actions);
+                    }
                     if *self.engine.vrchat() == Vrc::NotFound && self.query.is_some() && !self.fetching {
                         self.start_fetch(None);
                     }
@@ -661,6 +673,10 @@ impl Runtime {
 
     /// The copy on the website: look whether it is time.
     fn look_at_copy(&mut self) {
+        // The stats of a rehearsal are none.
+        if self.engine.rehearsing() {
+            return;
+        }
         let Some((server, token)) = self.account.clone().filter(|_| self.engine.link() == Link::Connected) else { return };
         let now = unix_ms() as i64;
         let Some(pick) = self.sync.begin(now) else { return };
@@ -686,6 +702,8 @@ impl Runtime {
                     tracing::warn!("taking over the stats from the website: {e:#}");
                     return self.sync.failed("Couldn't save the stats from the website.".into());
                 }
+                let actions = self.engine.rehearse_end();
+                self.perform(actions);
                 // Read again as at a start, so everything is checked the same way.
                 let of = |key: &str| self.sync.paths.iter().find(|(k, _)| *k == key).map(|(_, p)| p.clone()).unwrap_or_default();
                 self.engine.take_books(crate::engine::Books {
@@ -704,6 +722,9 @@ impl Runtime {
 
     fn perform(&mut self, actions: Vec<Action>) {
         for a in actions {
+            if !self.engine.rehearse_lets(&a) {
+                continue;
+            }
             if matches!(a, Action::SaveSps(_) | Action::SaveVore(_) | Action::SaveKink(_) | Action::SaveClose(_) | Action::SaveBodies(_) | Action::SavePregnancy(_)) {
                 self.sync.saved(unix_ms() as i64, *self.engine.vrchat() != Vrc::NotFound, false);
             }
@@ -819,7 +840,7 @@ impl Runtime {
     }
 
     fn command(&mut self, cmd: Command) {
-        let meant = matches!(cmd, Command::ForgetBody(_) | Command::ResetSps | Command::Vore(_) | Command::Kink(_) | Command::Pregnancy(_));
+        let meant = matches!(cmd, Command::ForgetBody(_) | Command::ResetSps | Command::Vore(_) | Command::Kink(_) | Command::Pregnancy(_)) && !self.engine.rehearsing();
         let actions = match cmd {
             Command::SetSharing(on) => self.engine.set_sharing(on, StopReason::Wearer),
             Command::SetSafeMode(on) => self.engine.set_safe_mode(on),
@@ -930,6 +951,11 @@ impl Runtime {
             Command::ReadLocks(service) => {
                 self.running.lock(crate::integrations::locks::LockCmd { service, id: String::new(), seconds: 0 });
                 Vec::new()
+            }
+            Command::Rehearse(cmd, tx) => {
+                let (actions, went) = self.engine.rehearse_command(cmd);
+                let _ = tx.send(went);
+                actions
             }
             Command::SetIntegrations(s) => {
                 self.set_integrations(*s);
@@ -1201,7 +1227,8 @@ impl Runtime {
     }
 
     async fn shutdown(&mut self) {
-        let mut actions = self.engine.set_sharing(false, StopReason::AppClosing);
+        let mut actions = self.engine.rehearse_end();
+        actions.extend(self.engine.set_sharing(false, StopReason::AppClosing));
         actions.extend(self.engine.stop_toys());
         // Before everything on the avatar goes back.
         actions.extend(self.engine.bodies_end(unix_ms() as i64));

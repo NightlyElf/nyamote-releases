@@ -40,6 +40,10 @@ pub struct KinkSettings {
     pub ask: AskCfg,
     pub pace: PaceCfg,
     pub care: CareCfg,
+    pub grow: GrowCfg,
+    pub steps: StepCfg,
+    pub feet: FeetCfg,
+    pub worship: WorshipCfg,
 }
 
 impl KinkSettings {
@@ -50,7 +54,100 @@ impl KinkSettings {
 
     /// Something that a panel could show.
     pub fn shown(&self) -> bool {
-        self.is(|s| s.swell.on || s.milk.on || s.heat.on && s.heat.show || s.pet.on || s.bonds.on || s.uses.on && s.uses.show || s.collar.on || s.ask.on || s.care.on)
+        self.is(|s| s.swell.on || s.milk.on || s.heat.on && s.heat.show || s.pet.on || s.bonds.on || s.uses.on && s.uses.show || s.collar.on || s.ask.on || s.care.on || s.steps.on && s.steps.show || s.collar.on && s.worship.on)
+    }
+}
+
+/// Footsteps around the wearer, and feet on them. Every device has its own switch, as anyone close can set it off.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StepCfg {
+    pub on: bool,
+    /// Only of people who are bigger than the wearer.
+    pub bigger: bool,
+    /// Feet on them too.
+    pub stomps: bool,
+    /// Panels see it.
+    pub show: bool,
+    pub vest: bool,
+    pub toys: bool,
+    /// Percent of the wearer's maximum.
+    pub toys_power: u8,
+    pub estim: bool,
+    pub estim_power: u8,
+    pub shock: bool,
+    /// As in [`Deal`].
+    pub shocker: String,
+    pub act: ShockAction,
+    pub power: u8,
+    pub ms: u16,
+}
+
+impl Default for StepCfg {
+    fn default() -> Self {
+        Self {
+            on: false, bigger: true, stomps: true, show: false, vest: false, toys: false, toys_power: 50, estim: false, estim_power: 20,
+            shock: false, shocker: String::new(), act: ShockAction::Vibrate, power: 20, ms: 500,
+        }
+    }
+}
+
+/// Hands and mouths at the wearer's feet, and feet at a cock.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FeetCfg {
+    pub on: bool,
+    /// It arouses, on avatars with Z Arousal.
+    pub arousal: bool,
+    pub toys: bool,
+    pub power: u8,
+}
+
+impl Default for FeetCfg {
+    fn default() -> Self {
+        Self { on: false, arousal: true, toys: false, power: 50 }
+    }
+}
+
+/// The holder of the collar tells the wearer to worship someone's feet.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WorshipCfg {
+    pub on: bool,
+    pub max_min: u8,
+    /// The reward or the punishment comes by itself at the end.
+    pub auto: bool,
+}
+
+impl Default for WorshipCfg {
+    fn default() -> Self {
+        Self { on: false, max_min: 10, auto: false }
+    }
+}
+
+/// What makes the wearer grow, by how many steps of the Height integration. 0: it doesn't.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GrowCfg {
+    pub on: bool,
+    /// They finish.
+    pub came: u8,
+    /// They eat or digest someone.
+    pub eat: u8,
+    /// Every ten headpats.
+    pub pats: u8,
+    /// Their heart beats faster than `pulse_at`.
+    pub pulse: u8,
+    pub pulse_at: u16,
+    /// A minute of worship at their feet.
+    pub worship: u8,
+    /// They stomp someone.
+    pub stomp: u8,
+}
+
+impl Default for GrowCfg {
+    fn default() -> Self {
+        Self { on: false, came: 1, eat: 1, pats: 1, pulse: 0, pulse_at: 130, worship: 1, stomp: 0 }
     }
 }
 
@@ -182,6 +279,9 @@ pub enum Felt {
     Command,
     Pump,
     Milk,
+    /// A footstep, and a foot that stays.
+    Step,
+    Foot,
 }
 
 /// How long a toy with air or suction squeezes.
@@ -194,6 +294,8 @@ impl Felt {
             Self::Treat => &[(200, 1.0), (150, 0.0), (200, 1.0)],
             Self::Command => &[(800, 1.0)],
             Self::Pump => &[(250, 0.4), (250, 0.7), (300, 1.0)],
+            Self::Step => &[(300, 1.0)],
+            Self::Foot => &[(600, 1.0), (400, 0.5)],
             Self::Milk => &[(300, 1.0), (200, 0.3), (300, 1.0), (200, 0.3), (300, 1.0)],
         }
     }
@@ -583,6 +685,132 @@ pub struct Book {
     pub used: u32,
     /// The day the marks are from.
     pub marks_day: i32,
+    pub size: SizeStats,
+}
+
+/// From this tall on they are a giant, and up to this they are tiny, in metres.
+pub const GIANT: f32 = 3.0;
+pub const TINY: f32 = 0.5;
+
+/// How big and small they were, and what feet did.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SizeStats {
+    /// In metres; 0 before VRChat told any.
+    pub tallest: f32,
+    pub smallest: f32,
+    pub giant_ms: i64,
+    pub tiny_ms: i64,
+    /// Steps they grew by themselves.
+    pub grown: u32,
+    /// Footsteps felt, stomps they got and gave, and how long they were under a foot at most.
+    pub steps: u32,
+    pub stomped: u32,
+    pub stomping: u32,
+    pub trapped_ms: i64,
+    /// Someone at their feet, and a foot at a cock, whoever's.
+    pub feet_ms: i64,
+    pub footjob_ms: i64,
+    /// Time at someone's feet while they were told to.
+    pub worship_ms: i64,
+    /// What was reached, and when.
+    pub awards: BTreeMap<String, i64>,
+}
+
+impl SizeStats {
+    /// They are this tall for so long.
+    pub fn tall(&mut self, m: f32, ms: i64) {
+        if !m.is_finite() || m <= 0.0 {
+            return;
+        }
+        self.tallest = self.tallest.max(m);
+        self.smallest = if self.smallest > 0.0 { self.smallest.min(m) } else { m };
+        if m >= GIANT {
+            self.giant_ms += ms;
+        } else if m <= TINY {
+            self.tiny_ms += ms;
+        }
+    }
+
+    fn reached(&self) -> impl Iterator<Item = &'static SizeAward> + '_ {
+        SIZE_AWARDS.iter().filter(|a| !self.awards.contains_key(a.id) && (a.have)(self) >= a.need)
+    }
+
+    pub fn would_earn(&self) -> bool {
+        self.reached().next().is_some()
+    }
+
+    /// Awards reached now that weren't before.
+    pub fn earn(&mut self, now: i64) -> Vec<&'static SizeAward> {
+        let new: Vec<_> = self.reached().collect();
+        self.awards.extend(new.iter().map(|a| (a.id.to_owned(), now)));
+        new
+    }
+
+    /// Nothing sensible is lost when a file was changed by hand.
+    fn mend(&mut self) {
+        for m in [&mut self.tallest, &mut self.smallest] {
+            *m = if m.is_finite() { m.max(0.0) } else { 0.0 };
+        }
+    }
+}
+
+/// Something to reach. `have` counts the same thing as `need`.
+pub struct SizeAward {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub hint: &'static str,
+    need: u64,
+    unit: &'static str,
+    have: fn(&SizeStats) -> u64,
+}
+
+const fn award(id: &'static str, name: &'static str, hint: &'static str, need: u64, unit: &'static str, have: fn(&SizeStats) -> u64) -> SizeAward {
+    SizeAward { id, name, hint, need, unit, have }
+}
+
+/// Most of them need our Unity package.
+pub const SIZE_AWARDS: [SizeAward; 11] = [
+    award("growth", "Growth spurt", "Grow 10 steps by yourself.", 10, "", |s| s.grown.into()),
+    award("giant", "Above the clouds", "Be 10 m tall.", 10, "m", |s| (s.tallest + 0.005) as u64),
+    award("giant_hour", "Skyscraper", "Spend an hour as a giant.", 60, "min", |s| secs(s.giant_ms) / 60),
+    award("tiny", "Pocket size", "Be 20 cm or smaller.", 1, "", |s| u64::from(s.smallest > 0.0 && s.smallest < 0.205)),
+    award("tiny_hour", "Small world", "Spend an hour tiny.", 60, "min", |s| secs(s.tiny_ms) / 60),
+    award("steps", "The ground shakes", "Feel 100 footsteps.", 100, "", |s| s.steps.into()),
+    award("stomped", "Flat", "Get stomped 10 times.", 10, "", |s| s.stomped.into()),
+    award("trapped", "Under the sole", "Stay under a foot for a minute.", 60, "s", |s| secs(s.trapped_ms)),
+    award("stomping", "Watch your step", "Stomp on 10 people.", 10, "", |s| s.stomping.into()),
+    award("feet", "Pampered", "Have your feet rubbed for 10 minutes.", 10, "min", |s| secs(s.feet_ms) / 60),
+    award("worship", "Devoted", "Worship for 30 minutes.", 30, "min", |s| secs(s.worship_ms) / 60),
+];
+
+/// The sizes as the Stats page shows them.
+#[derive(Debug, Clone, Serialize)]
+pub struct SizeView {
+    #[serde(flatten)]
+    pub stats: SizeStats,
+    pub list: Vec<SizeAwardView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SizeAwardView {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub hint: &'static str,
+    /// When; `None`: not yet.
+    pub at: Option<i64>,
+    pub step: Option<crate::diary::Step>,
+}
+
+impl SizeView {
+    pub fn of(s: &SizeStats) -> Self {
+        let list = SIZE_AWARDS.iter().map(|a| SizeAwardView { id: a.id, name: a.name, hint: a.hint, at: s.awards.get(a.id).copied(), step: crate::diary::Step::of((a.have)(s), a.need, a.unit) }).collect();
+        Self { stats: s.clone(), list }
+    }
+}
+
+fn secs(ms: i64) -> u64 {
+    ms.max(0) as u64 / 1000
 }
 
 impl Book {
@@ -597,6 +825,7 @@ impl Book {
         for v in b.swell.values_mut().chain([&mut b.milk, &mut b.milked_ml]) {
             *v = if v.is_finite() { v.max(0.0) } else { 0.0 };
         }
+        b.size.mend();
         b
     }
 

@@ -3,7 +3,7 @@
 'use strict';
 
 const kinkCards = (() => {
-  const PARTS = ['swell', 'milk', 'heat', 'words', 'pet', 'bonds', 'uses', 'collar', 'ask', 'pace', 'care'];
+  const PARTS = ['swell', 'milk', 'heat', 'words', 'pet', 'bonds', 'uses', 'collar', 'ask', 'pace', 'care', 'grow', 'steps', 'feet', 'worship'];
   const WHO = [['everyone', 'Everyone'], ['collar', 'Who holds my collar'], ['nobody', 'Nobody, they only see it']];
   const SWELLS = [['belly', 'Belly'], ['breasts', 'Breasts'], ['balls', 'Balls']];
   // The same limits as the bridge.
@@ -26,7 +26,7 @@ const kinkCards = (() => {
   }
 
   /** What changes the cards, not only their numbers. */
-  const shape = (l) => [avId(), (l.kink?.swell ?? []).map((s) => s.slider), l.kink?.marks_on, l.kink?.heat, l.kink?.unknown, l.kink?.finds, l.kink?.learning, l.kink?.learned, l.kink?.leak_milk, l.kink?.leak_heat, l.kink?.milk_with, !!l.kink?.calm?.care, (l.kink?.bonds ?? []).map((b) => b.id), l.speech?.pack?.is];
+  const shape = (l) => [avId(), (l.kink?.swell ?? []).map((s) => s.slider), l.kink?.marks_on, l.kink?.heat, l.kink?.unknown, l.kink?.finds, l.kink?.learning, l.kink?.learned, l.kink?.leak_milk, l.kink?.leak_heat, l.kink?.milk_with, !!l.kink?.calm?.care, l.kink?.feet?.found, !!l.kink?.feet?.worship, (l.kink?.bonds ?? []).map((b) => b.id), l.speech?.pack?.is];
 
   /** One entry of a list, folded to its name. */
   function entry(key, name, ...rows) {
@@ -234,13 +234,18 @@ const kinkCards = (() => {
         note('For numbered toggles, pick the first one.')));
   }
 
+  /** The shockers viewers may see, and the one that was picked. */
+  function shockerList(i, picked) {
+    const list = [['', 'None'], ...Object.entries(i.adult.openshock.enabled ? i.adult.openshock.shockers : {}).filter(([, s]) => s.exposed).map(([id, s]) => [id, s.name || id]),
+      ...Object.entries(i.adult.pishock.enabled ? i.adult.pishock.shockers : {}).filter(([, s]) => s.caps.exposed).map(([id, s]) => [id, s.caps.name || `PiShock ${id}`])];
+    return picked && !list.some(([id]) => id === picked) ? [...list, [picked, 'Not shown on panels']] : list;
+  }
+
   function collarCard(i, k, live) {
     const c = k.collar;
-    const shockers = [['', 'None'], ...Object.entries(i.adult.openshock.enabled ? i.adult.openshock.shockers : {}).filter(([, s]) => s.exposed).map(([id, s]) => [id, s.name || id]),
-      ...Object.entries(i.adult.pishock.enabled ? i.adult.pishock.shockers : {}).filter(([, s]) => s.caps.exposed).map(([id, s]) => [id, s.caps.name || `PiShock ${id}`])];
     const deal = (f, title, punish) => {
       const d = c[f], set = (key) => (n, v) => { n.adult.kink.collar[f][key] = v; };
-      const list = d.shocker && !shockers.some(([id]) => id === d.shocker) ? [...shockers, [d.shocker, 'Not shown on panels']] : shockers;
+      const list = shockerList(i, d.shocker);
       return [el('div', { class: 'row head' }, title, btn('Try it', () => send({ do: 'try', punish }))),
         numberRow(['Toys', 'How strong they buzz.'], d.buzz, 0, 100, set('buzz'), '%'),
         d.buzz > 0 && numberRow('For', d.buzz_s, 1, MAX.buzz, set('buzz_s'), 's'),
@@ -302,13 +307,86 @@ const kinkCards = (() => {
       c.on && el('div', { class: 'row' }, el('span', { id: 'live-kink-care', class: 'dim' }, '-'), btn(now ? 'End it' : 'Start', () => send({ do: 'care', on: !now }))));
   }
 
+  /** A switch with one clear yes first. */
+  function askedRow(name, hint, on, title, text, save) {
+    const input = el('input', { type: 'checkbox', onchange: async (e) => {
+      const to = e.target.checked;
+      if (to && !await ask(text, { title, ok: 'Turn on', danger: true })) return renderInteg();
+      await saveInteg((n) => save(n, to));
+    } });
+    input.checked = on;
+    return el('label', { class: 'row switch' }, el('span', {}, name, hint && el('span', { class: 'hint' }, hint)), input, el('span', { class: 'knob' }));
+  }
+  const ANYONE = 'Anyone near you can set this off. Your own limits still hold.';
+  const needsFeet = (l) => avId() && !l.feet?.found && note('This avatar has no foot sensors. Add Feet with our Unity package.', true);
+
+  function stepsCard(i, k, l) {
+    const s = k.steps, set = (f) => put('steps', f), list = shockerList(i, s.shocker);
+    const device = (name, f, title) => askedRow(name, '', s[f], title, ANYONE, set(f));
+    return card(toggle('Footsteps', 'Feel people walk near you and stand on you.', s.on, set('on')),
+      s.on && needsFeet(l),
+      s.on && toggle('Only bigger people', 'Giants need our Unity package too.', s.bigger, set('bigger')),
+      s.on && toggle('Stomps', 'A foot on you counts, and can trap you.', s.stomps, set('stomps')),
+      s.on && toggle('Show on panels', 'Viewers see when you are under a foot.', s.show, set('show')),
+      s.on && toggle('Vest', i.vest.enabled ? '' : 'Needs Haptic vest.', s.vest, set('vest')),
+      s.on && device('Toys', 'toys', 'Let footsteps run your toys?'),
+      s.on && s.toys && numberRow('Strength', s.toys_power, 1, 100, set('toys_power'), '%'),
+      s.on && (i.adult.coyote.enabled || s.estim) && device('Coyote', 'estim', 'Let footsteps run your Coyote?'),
+      s.on && s.estim && numberRow('Strength', s.estim_power, 1, 100, set('estim_power'), '%'),
+      s.on && (list.length > 1 || s.shock) && device('Shocker', 'shock', 'Let footsteps set off your shocker?'),
+      s.on && s.shock && selectRow('Which', s.shocker, list, set('shocker')),
+      s.on && s.shock && selectRow('It does', s.act, [['vibrate', 'Vibrate'], ['beep', 'Beep'], ['shock', 'Shock']], set('act')),
+      s.on && s.shock && s.act !== 'beep' && numberRow('Strength', s.power, 1, 100, set('power'), '%'),
+      s.on && s.shock && numberRow('Length', s.ms, 300, 15000, set('ms'), 'ms'),
+      s.on && s.shock && note('Once in 10 seconds and 20 times an hour at most.'),
+      s.on && (s.toys || s.estim || s.shock) && note('Toys, Coyote and shocker only work while you share.'),
+      s.on && row('Now', el('span', { id: 'live-kink-steps' }, '-')));
+  }
+
+  function feetCard(i, k, l) {
+    const f = k.feet, set = (x) => put('feet', x);
+    return card(toggle('Foot play', 'Foot rubs, kisses and footjobs.', f.on, set('on')),
+      f.on && needsFeet(l),
+      f.on && toggle('Arousal', `They turn you on.${i.adult.arousal?.enabled ? '' : ' Needs Z Arousal.'}`, f.arousal, set('arousal')),
+      f.on && askedRow('Toys', '', f.toys, 'Let foot play run your toys?', ANYONE, set('toys')),
+      f.on && f.toys && numberRow('Strength', f.power, 1, 100, set('power'), '%'),
+      f.on && f.toys && note('Only while you share.'),
+      f.on && row('Now', el('span', { id: 'live-kink-feet' }, '-')));
+  }
+
+  function worshipCard(k, l) {
+    const w = k.worship, set = (f) => put('worship', f), now = l.feet?.worship;
+    return card(toggle('Foot worship', 'Your holder sends you to someone\'s feet for a while.', w.on, set('on')),
+      w.on && !k.collar.on && note('Turn on Collar first.', true),
+      w.on && needsFeet(l),
+      w.on && numberRow(['At most', 'The longest they can ask for.'], w.max_min, 1, 30, set('max_min'), 'min'),
+      w.on && askedRow('By itself', 'Your reward from 50% done, the punishment below.', w.auto, 'Reward or punish by itself?', 'What you set under Collar comes at the end without your holder.', set('auto')),
+      w.on && el('div', { class: 'row' }, el('span', { id: 'live-kink-worship', class: 'dim' }, '-'), now && btn('End it', () => send({ do: 'end_worship' }))),
+      w.on && note('It counts your hands and mouth at anyone\'s feet. VRChat can\'t tell whose.'));
+  }
+
+  /** What makes the wearer grow. How much a step is, and how far, is the Height integration's. */
+  function growCard(i, k) {
+    const g = k.grow, set = (f) => put('grow', f), steps = [['0', 'Off'], ...[1, 2, 3, 5, 10].map((n) => [String(n), plural(n, 'step', 'steps')])];
+    const row_ = (label, f) => selectRow(label, String(g[f]), steps.some(([n]) => n === String(g[f])) ? steps : [...steps, [String(g[f]), plural(g[f], 'step', 'steps')]], (n, v) => set(f)(n, Number(v)));
+    return card(toggle('Growing', 'What you do makes you bigger, and later you shrink back.', g.on, set('on')),
+      g.on && openRow('height', i.height.enabled, 'Height', 'Turn on Height, or nothing grows.'),
+      g.on && row_('You finish', 'came'),
+      g.on && row_(['Eating', `Someone goes in, or is digested.${i.adult.vore.enabled ? '' : ' Needs Vore.'}`], 'eat'),
+      g.on && row_(['Headpats', `Every 10.${i.counters.headpat.enabled ? '' : ' Needs the headpat counter.'}`], 'pats'),
+      g.on && row_(['Fast pulse', i.heart_rate.enabled ? '' : 'Needs Heart Rate.'].filter(Boolean), 'pulse'),
+      g.on && g.pulse > 0 && numberRow('From', g.pulse_at, 80, 200, set('pulse_at'), 'bpm'),
+      g.on && row_(['Being worshipped', `Every minute.${k.feet.on ? '' : ' Needs Foot play.'}`], 'worship'),
+      g.on && row_(['Stomping', `You stand on someone.${k.steps.on ? '' : ' Needs Footsteps.'}`], 'stomp'));
+  }
+
   function cards(i, l) {
     const k = i.adult.kink, now = l.kink ?? {};
     const main = card(toggle('Kinks', 'Pick what you like. Everything starts off.', k.enabled, (n, v) => { n.adult.kink.enabled = v; }),
       k.enabled && row('Last', el('span', { id: 'live-kink-last' }, '-')),
       k.enabled && note('Viewers need the Kinks switch on your panel.'));
     if (!k.enabled) return [main];
-    return [main, collarCard(i, k, now), askCard(i, k), paceCard(i, k), careCard(k, now), bondsCard(i, k, now), petCard(i, k), swellCard(k, now), milkCard(k, now), heatCard(i, k, now), wordsCard(i, k, now), usesCard(k, now), realCard(i, k),
+    return [main, collarCard(i, k, now), askCard(i, k), paceCard(i, k), careCard(k, now), bondsCard(i, k, now), petCard(i, k), swellCard(k, now), milkCard(k, now), heatCard(i, k, now), wordsCard(i, k, now), usesCard(k, now), growCard(i, k), stepsCard(i, k, now), feetCard(i, k, now), worshipCard(k, now), realCard(i, k),
       card(el('div', { class: 'row' }, el('span', { class: 'dim' }, 'All numbers'), btn('Reset', async () => {
         if (await ask('Marks, treats, commands and how often you were milked go back to zero.', { title: 'Reset your kink numbers?', ok: 'Reset', danger: true })) send({ do: 'reset' });
       }, 'danger')))];
@@ -334,8 +412,17 @@ const kinkCards = (() => {
     set('live-kink-ask', asked(l.calm));
     set('live-kink-pace', `${l.calm?.toys ?? 100}%`);
     set('live-kink-care', l.calm?.care ? `${span(Math.max(0, l.calm.care - Date.now()))} to go` : 'Not now');
+    const f = l.feet ?? {};
+    set('live-kink-steps', f.trapped ? 'Under a foot' : f.under ? 'Stomped' : 'Nobody on you');
+    set('live-kink-feet', [f.touched && 'At your feet', f.job && 'Footjob'].filter(Boolean).join(', ') || 'Nothing');
+    set('live-kink-worship', worshipped(f));
     set('live-kink-uses', `${count(l.marks ?? 0, 'mark', 'marks')}, ${num.format(l.used ?? 0)} in total`);
     for (const b of l.bonds ?? []) set(`live-kink-bond-${b.id}`, `${span(Math.max(0, b.until - Date.now()))} left`);
+  }
+
+  function worshipped(f) {
+    if (f.worship) return `${span(Math.max(0, f.worship.until - Date.now()))} to go, ${f.worship.pct}% done`;
+    return f.done != null ? `Over, ${f.done}% done` : 'Not now';
   }
 
   function asked(c) {
@@ -350,6 +437,17 @@ const kinkCards = (() => {
     el('span', { class: 'grow' }, 'Locked on you: ', el('b', {}, live().bonds.map((b) => b.name).join(', '))),
     btn('Free me', () => send({ do: 'free' }), 'primary'))] : []);
 
+  /** On the home page: a foot on them, and worship. */
+  function feet() {
+    const f = live().feet ?? {}, out = [];
+    if (f.trapped) out.push(el('div', { class: 'card join' }, el('span', { class: 'grow' }, 'You are under a foot.')));
+    if (f.worship) out.push(el('div', { class: 'card join' },
+      el('span', { class: 'grow' }, 'Worship until ', el('b', {}, new Date(f.worship.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })), `, ${f.worship.pct}% done`),
+      btn('End it', () => send({ do: 'end_worship' }))));
+    return out;
+  }
+  const feetSeen = () => { const f = live().feet ?? {}; return [f.trapped, f.worship?.until, f.worship?.pct]; };
+
   /** Avatar Comms: what the wearer does to whoever stands close, and what they may do back. */
   function nearCard(i) {
     const n = i.nearby, does = ['Milk them', 'Give a treat', 'Sit', 'Kneel', 'Beg', 'Roll over', 'Speak', 'Come here'];
@@ -360,5 +458,5 @@ const kinkCards = (() => {
       n.kinks && note('They can only do what is open to everyone in Kinks. It never moves your devices.'));
   }
 
-  return { state, shape, cards, draw, held, nearCard };
+  return { state, shape, cards, draw, held, feet, feetSeen, nearCard };
 })();

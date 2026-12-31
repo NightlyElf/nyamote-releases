@@ -49,7 +49,7 @@ struct Mood {
 
 #[derive(Debug, Default)]
 pub(super) struct Closely {
-    book: Book,
+    pub(super) book: Book,
     pub live: CloseLive,
     moods: Vec<Mood>,
     /// What the partners were told, and which ones.
@@ -99,6 +99,7 @@ impl Engine {
     pub(super) fn close_came(&mut self, out: &mut Vec<Action>) {
         self.stream_came();
         self.calm_came(out);
+        self.grow_for(out, super::height::Grew::Came);
         let now = self.near_now();
         if self.close_on(|n| n.both) && !since(self.close.came_at, now, SYNC_SECS as i64 * 1000) {
             self.close.came_at = Some(now);

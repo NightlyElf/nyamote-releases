@@ -55,6 +55,8 @@ pub const DEFAULT_BLOCKLIST: &[&str] = &[
     "VF*_Sync*",
     // What avatars close together tell each other: it stays between them.
     "Nyamote/Near/*",
+    // Whose feet are where: private, and it changes all the time.
+    "Nyamote/Feet/*",
     BREAK,
     // SPS (VRCFury) and legacy TPS contacts: sensors, and private. Nyamote's thrust counter reads them on
     // the bridge; they never go to the server.

@@ -36,7 +36,7 @@ flowchart LR
 | 🎛️ **Panels** | Sliders, toggles, buttons and presets, with themes and animated backgrounds |
 | 🎵 **Music and heart rate** | Show your song and your pulse on your panel |
 | 💬 **Chatbox and live captions** | Write lines or what you say in VRChat's chatbox |
-| 📏 **Height** | Grow and shrink by slider or by voice, at once or slowly |
+| 📏 **Height** | Grow and shrink by slider or by voice, at once, slowly or in stages and spurts |
 | 🐾 **Counters and leash** | Headpats, boops, and OSCLeash avatars |
 | 🤖 **Robot support** | Your avatar's lights follow your heart and your viewers |
 | 🦺 **Haptic vests** | bHaptics and OWO |
@@ -53,9 +53,9 @@ flowchart LR
 - **Toy patterns in game:** play yours from your avatar's menu on a friend who allowed it
 - **E-stim and shockers:** DG-LAB Coyote, OpenShock, PiShock and VRC Shock Button
 - **Timed locks:** Chaster and Emlalock
-- **Kinks:** a collar for one friend, bondage, pet play, inflation, milk, heat and rut, trigger words, asking before you finish, aftercare, footsteps and stomps of giants, foot play, foot worship, growing and a use counter
+- **Kinks:** a collar for one friend, bondage, pet play, inflation, milk, heat and rut, trigger words, asking before you finish, aftercare, footsteps and stomps of giants, foot play, foot worship, growing, a use counter, hypnosis, spanking, marks, scent, cum drunk, exhibitionism, slime, wax and watersports
 - **Bondage systems you already have:** found by name, or learned from your avatar's menu
-- **Avatar systems:** SPS stats, pregnancy, vore, Z Arousal, and many avatar parts found by themselves
+- **Avatar systems:** SPS stats, pregnancy, vore, Z Arousal, sweat, musk, balls that empty, and many avatar parts found by themselves
 
 You set every limit in the bridge, and viewers can't go past it.
 
@@ -121,8 +121,9 @@ CF:E6:95:5D:30:F9:F9:2F:91:C6:ED:43:A9:C4:80:E3:DA:56:15:01:82:97:6A:E9:A0:F7:07
 - **Body page:** the last numbers of each avatar are kept in a file on your PC, `bodies.json`, so you can see them without wearing it. The avatar you wore last is kept in `last-avatar.json` with the names of its parameters, so you can set things up with VRChat closed. `last-avatar.json` is never sent, and `bodies.json` only with "Sync to the website".
 - **Pregnancy, SPS stats and vore:** the history stays in files on your PC. Only what you show on your panels, or share with a partner as above, is sent. Names you typed for vore never are, except in your own copy with "Sync to the website".
 - **Kinks:** only the parts you turn on are sent to your panels, such as how swollen you are, what can be locked on your avatar, that you ask to finish, or that you are under a foot or worshipping one, and how much of it is done. The server keeps them in memory only, except for lines in your activity list when someone locks something on you, takes it off, rewards or punishes you, or starts or ends foot worship. Your numbers and settings stay in files on your PC. Who holds your collar, and the rules and tasks they write, are stored on the server.
+- **Hypnosis, spanking, marks and the rest:** each is off until you turn it on. Panels get how deep a trance is, how far slime has you and how full your bladder is while that part is on, and spanks, marks, scent, drunkenness and being exposed only with their own "Show on panels". The name on a scent is only there when a linked partner's own bridge said it was them, and panels get it only with one more switch and never while you stream. Counts, marks and times stay in a file on your PC, without names. The bridge does not know who stands near you.
 - **Kinks on real devices:** toys, a haptic vest, shockers, e-stim and time on a real lock join in only if you turn that on, and never above the limits you set for each.
-- **Feet:** sensors on your own avatar feel the feet of anyone near you. VRChat doesn't tell whose they are, and the sensors themselves never go to a panel or the server. Your panels only get whether you are under a foot and how often you were stomped, if you show it, and how far a worship is. They can set off your vest, toys, e-stim or a shocker, each only if you turn that on. They never touch a lock.
+- **Feet:** sensors on your own avatar feel the feet of anyone near you. VRChat doesn't tell whose they are, and the sensors themselves never go to a panel or the server. Your panels only get whether you are under a foot and how often you were stomped, if you show it, and how far a worship is. If you open it, viewers can touch your soles on your panel. Feet, spanks and hot wax can set off your vest, toys, e-stim or a shocker, each only if you turn that on. They never touch a lock.
 - **Shocks by themselves:** kicks and births can set off your own shockers, only if you turn that on and pick the shockers.
 - **Streaming:** off until you turn it on, and you press Start each time. The bridge gets events from Streamer.bot on your PC and, once signing in there opens, straight from Twitch and Joystick.tv. Your sign-ins, the names and the chat never go to the Nyamote server. It looks in the chat for commands, votes and guesses only, and keeps none of it. `past-streams.json` has the totals of your last streams, without names, and your alert sounds stay on your PC too. The widgets are pages on your PC only, at a secret address, and can't start anything. If you let supporters bring someone in, a 4-digit code goes through the server to the page of the person who waits.
 - **Record:** when you press Add, the parameter names, types and labels you picked go to the server, so it can make the controls. What you change while recording stays on your PC until then.

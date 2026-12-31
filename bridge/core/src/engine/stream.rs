@@ -12,7 +12,7 @@ use rand::Rng;
 use serde::{Deserialize, Serialize};
 
 use super::games::{Auction, AuctionLive, Guess, GuessLive, Tug, TugLive};
-use super::hold::Hold;
+use super::hold::Who;
 use super::preg::PregCmd;
 use super::kink::KinkCmd;
 use crate::speech::size::Way;
@@ -291,7 +291,6 @@ pub(super) struct Show {
     /// Codes of viewers who wait to be let in.
     pub(super) codes: Vec<(ViewerId, String)>,
     guests: Vec<Guest>,
-    hold: Hold,
     seen: VecDeque<String>,
     recent: VecDeque<i64>,
     /// The same for chat commands, so they can't crowd out what someone paid for.
@@ -848,7 +847,7 @@ impl Engine {
             return false;
         }
         let secs = match now.does {
-            Does::Control { secs, .. } | Does::Toys { secs, .. } | Does::Vest { secs, .. } | Does::Estim { secs, .. } => secs,
+            Does::Control { secs, .. } | Does::Toys { secs, .. } | Does::Pattern { secs, .. } | Does::Sweat { secs, .. } | Does::Vest { secs, .. } | Does::Estim { secs, .. } => secs,
             _ => return false,
         };
         now.times = now.times.saturating_add(1);
@@ -955,23 +954,12 @@ impl Engine {
         }
     }
 
-    /// A parameter the stream holds: viewers can't change it meanwhile.
-    pub(super) fn stream_holds(&self, name: &str) -> bool {
-        self.show.now.is_some() && self.avatar.as_ref().is_some_and(|a| self.show.hold.has(a, name))
-    }
-
-    /// The wearer changed it in game: that is what comes back.
-    pub(super) fn stream_param(&mut self, name: &str, value: Value) {
-        if let Some(a) = self.avatar.as_ref().filter(|a| self.show.hold.has(a, name)) {
-            self.show.hold.told(a, name, value);
-        }
-    }
-
     fn stream_end(&mut self, out: &mut Vec<Action>, done: bool) {
         let Some(j) = self.show.now.take() else { return };
         self.show.live.now = None;
         match &j.does {
-            Does::Toys { .. } => self.stream_still(out),
+            Does::Toys { .. } | Does::Pattern { .. } => self.stream_still(out),
+            Does::Sweat { .. } => self.sweat.push = 0.0,
             Does::Edge { .. } => {
                 self.stream_still(out);
                 self.show.edge = 0.0;
@@ -1009,7 +997,7 @@ impl Engine {
     fn stream_give_back(&mut self, out: &mut Vec<Action>) {
         // Without its parameters yet nothing can be given back, and it must not be forgotten.
         let Some(a) = self.avatar.as_mut().filter(|a| !a.params.is_empty()) else { return };
-        for (name, value) in self.show.hold.back(a, out, |_| true) {
+        for (name, value) in self.holds.back(Who::Stream, a, out, |_| true) {
             self.pending.insert(name, value);
         }
     }
@@ -1052,7 +1040,7 @@ impl Engine {
             let (last, denied) = (&self.show.last, self.denied());
             // Toys wait until they may move again.
             let cool = |j: &Job| {
-                (j.won || last.get(&j.action.id).is_none_or(|t| !(0..i64::from(j.action.cooldown_s) * 1000).contains(&(now - t)))) && !(denied && matches!(j.does, Does::Toys { .. } | Does::Edge { .. } | Does::Tug { .. }))
+                (j.won || last.get(&j.action.id).is_none_or(|t| !(0..i64::from(j.action.cooldown_s) * 1000).contains(&(now - t)))) && !(denied && matches!(j.does, Does::Toys { .. } | Does::Pattern { .. } | Does::Edge { .. } | Does::Tug { .. }))
             };
             if let Some(a) = self.show.queue.iter().position(cool).and_then(|n| self.show.queue.remove(n)) {
                 self.stream_listed();
@@ -1095,7 +1083,7 @@ impl Engine {
         let secs = |s: u16| i64::from(s) * 1000;
         match does {
             Does::Control { param, value, secs: s } => {
-                if is_reserved(param) || self.blocked(param) || self.vore_holds(param) || self.robot_holds(param) || self.kink_holds(param) {
+                if is_reserved(param) || self.blocked(param) || self.vore_holds(param) || self.bond_holds(param) || self.milk_has(param) || self.held_by(param) == Some(Who::Rehearsal) {
                     return Err("this control is in use by something else.");
                 }
                 let Some(av) = self.avatar.as_mut() else { return Err("no avatar.") };
@@ -1104,7 +1092,7 @@ impl Engine {
                     return Err("its value isn't known yet.");
                 }
                 let v = if kind == ParamKind::Float { value.clamp(-1.0, 1.0) } else { value.clamp(0.0, 255.0) };
-                self.show.hold.set(av, out, param, |_| v, now);
+                self.holds.set(Who::Stream, av, out, param, |_| v, now);
                 let shown = av.values[param];
                 self.pending.insert(param.clone(), shown);
                 Ok(secs(*s))
@@ -1136,6 +1124,31 @@ impl Engine {
                 self.stream_toys(out, *shape, *strength, 0.0, f32::from(*s));
                 Ok(secs(*s))
             }
+            Does::Pattern { pattern, strength, secs: s } => {
+                if self.status.integrations.toys.is_empty() {
+                    return Err("no toy is connected.");
+                }
+                let level = self.pattern_shape(*pattern).ok_or("that pattern is gone.")?.at(0);
+                self.stream_level_all(out, level * f32::from(*strength) / 100.0);
+                Ok(secs(*s))
+            }
+            Does::Sweat { amount, secs: s } => {
+                if !self.integ.settings.sweat.enabled {
+                    return Err("turn on Sweat first.");
+                }
+                if self.sweat.live.param.is_none() {
+                    return Err("this avatar can't sweat.");
+                }
+                self.sweat.push = f64::from(*amount) / 100.0;
+                Ok(secs(*s))
+            }
+            Does::Heat { minutes } => {
+                if !self.integ.settings.adult.kink.is(|k| k.heat.on) {
+                    return Err("heat is off in your kinks.");
+                }
+                self.kink.heat_for = Some((now, now + i64::from(*minutes) * 60_000));
+                Ok(SHORT)
+            }
             // It was made into toys already.
             Does::Levels { .. } => Err("it has no steps."),
             Does::Edge { rise, deny_s, secs: s, .. } => {
@@ -1164,7 +1177,7 @@ impl Engine {
                     return Err("turn on Height first.");
                 }
                 let way = if *smaller { Way::Smaller } else { Way::Bigger };
-                if self.grow_by(out, *steps, way, true) { Ok(SHORT) } else { Err("your height can't go further that way.") }
+                if self.grow_by(out, *steps, way, super::height::Cause::Stream { nsfw: j.open }) { Ok(SHORT) } else { Err("your height can't go further that way.") }
             }
             Does::Wheel { .. } => {
                 let all = self.slices(does, j.open);
@@ -1223,6 +1236,7 @@ impl Engine {
                 out.extend(self.kink_command(KinkCmd::Milk));
                 return Ok(());
             }
+            BodyDo::Tickle => return self.soles_stream().then_some(()).ok_or("tickling is off in your kinks."),
             BodyDo::Belly => SwellPart::Belly,
             BodyDo::Breasts => SwellPart::Breasts,
             BodyDo::Balls => SwellPart::Balls,
@@ -1242,6 +1256,10 @@ impl Engine {
         let t = (now - d.started) as f32 / 1000.0;
         match does {
             Does::Toys { shape, strength, secs } => self.stream_toys(out, shape, strength, t, f32::from(secs)),
+            Does::Pattern { pattern, strength, .. } => {
+                let level = self.pattern_shape(pattern).map_or(0.0, |p| p.at(now - d.started));
+                self.stream_level_all(out, level * f32::from(strength) / 100.0);
+            }
             Does::Edge { strength, .. } if self.show.denied.is_none() => {
                 let past = ((now - self.show.stepped) as f32 / 1000.0).clamp(0.0, 1.0);
                 self.show.edge = (self.show.edge - FALL * past).max(0.0);
@@ -1267,7 +1285,10 @@ impl Engine {
     }
 
     fn stream_toys(&mut self, out: &mut Vec<Action>, shape: Shape, strength: u8, t: f32, total: f32) {
-        let level = shape.at(t, total) * f32::from(strength) / 100.0;
+        self.stream_level_all(out, shape.at(t, total) * f32::from(strength) / 100.0);
+    }
+
+    fn stream_level_all(&mut self, out: &mut Vec<Action>, level: f32) {
         let all: Vec<_> = self.status.integrations.toys.iter().flat_map(|t| (0..t.functions.len()).map(|f| (t.id.clone(), f as u8))).collect();
         for (toy, f) in all {
             out.extend(self.on_toy_level(toy, f, level));
@@ -1398,6 +1419,48 @@ pub(super) mod tests {
 
     fn shocks(out: &[Action]) -> Vec<(u8, u16)> {
         out.iter().filter_map(|a| if let Action::Shock { intensity, duration_ms, .. } = a { Some((*intensity, *duration_ms)) } else { None }).collect()
+    }
+
+    #[test]
+    fn a_saved_pattern_plays_on_the_toys() {
+        use nyamote_protocol::bridge::PatternShape;
+        let mut r = Rig::new(Level::Devices, vec![act(1, Kind::Follow, Does::Pattern { pattern: 7, strength: 50, secs: 4 })]);
+        assert!(toy(&r.say(event(Kind::Follow, 1))).is_empty(), "not known yet");
+        r.wait(5_000);
+        r.e.on_server(ServerMsg::Patterns { list: vec![PatternShape { id: 7, name: "Hill".into(), ms: 2_000, steps: vec![0, 100] }] }, Instant::now());
+        r.say(event(Kind::Follow, 1));
+        let v = toy(&r.wait(4_500));
+        // Half of it, under the wearer's maximum of 50.
+        assert!(v.iter().all(|l| *l <= 0.25) && v.contains(&0.25) && v.last() == Some(&0.0), "{v:?}");
+        assert!(v.iter().filter(|l| **l > 0.0).count() < v.len());
+    }
+
+    #[test]
+    fn sweat_is_sfw_and_heat_ends() {
+        let mut r = Rig::new(Level::Avatar, vec![act(1, Kind::Follow, Does::Sweat { amount: 80, secs: 60 }), act(2, Kind::Raid, Does::Heat { minutes: 2 })]);
+        assert!(!r.e.integrations().streaming.actions[0].adult() && r.e.integrations().streaming.actions[1].adult());
+        let mut s = r.e.integrations().clone();
+        (s.sweat.enabled, s.adult.kink.enabled, s.adult.kink.heat.on) = (true, true, true);
+        s.sweat.param = "Shine".into();
+        r.e.set_integrations(s);
+        r.e.on_avatar(desc_with(&[("Shine", ParamKind::Float)]));
+        r.e.on_param("Shine", Value::Float(0.0));
+        r.say(event(Kind::Follow, 1));
+        let run = |r: &mut Rig, secs: i64| {
+            for _ in 0..secs * 20 {
+                r.now += 50;
+                r.e.sps_tick(r.now);
+            }
+        };
+        run(&mut r, 40);
+        assert!(r.e.avatar_value("Shine").unwrap().as_f32() > 0.3);
+        run(&mut r, 25);
+        assert_eq!(r.e.sweat.push, 0.0);
+        r.say(event(Kind::Raid, 1));
+        run(&mut r, 5);
+        assert!(r.e.kink.heat);
+        run(&mut r, 120);
+        assert!(!r.e.kink.heat);
     }
 
     #[test]

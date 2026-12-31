@@ -301,6 +301,7 @@ fn kinks(s: &KinkStatus) -> String {
     out.extend(s.uses.map(|u| many(u.marks as usize, "mark", "marks")));
     out.extend(s.collar.map(|_| "collar".into()));
     out.extend(s.worship.and_then(|w| w.now).map(|n| format!("worship {}%", n.pct)));
+    out.extend(s.soles.and_then(|s| s.ticklish).filter(|t| *t > 0).map(|t| format!("ticklish {t}%")));
     out.extend(s.feet.filter(|f| f.trapped).map(|_| "trapped".into()));
     if out.is_empty() { "nothing now".into() } else { list(out.iter().map(String::as_str)) }
 }
@@ -316,8 +317,14 @@ fn kink_act(act: &KinkAct) -> String {
         KinkAct::Reward => "rewards".into(),
         KinkAct::Punish => "punishes".into(),
         KinkAct::Answer { say } => format!("answers {say:?}"),
-        KinkAct::Worship { mins } => format!("wants worship for {mins} min"),
+        KinkAct::Worship { mins, with } => format!("wants worship for {mins} min, {with:?}").to_lowercase(),
+        KinkAct::Order { with } => format!("wants it with {with:?}").to_lowercase(),
+        KinkAct::Foot { how } => format!("touches the feet: {how:?}").to_lowercase(),
         KinkAct::EndWorship => "ends the worship".into(),
+        KinkAct::Trance => "starts a trance".into(),
+        KinkAct::Wake => "ends the trance".into(),
+        KinkAct::Slime { on } => if *on { "holds them in slime" } else { "lets go of them" }.into(),
+        KinkAct::Bladder { hold } => if *hold { "says hold it" } else { "lets them go" }.into(),
         KinkAct::Left => "left".into(),
     }
 }
@@ -471,6 +478,7 @@ pub fn describe_in(msg: &ServerMsg) -> Option<Entry> {
         ServerMsg::StopSharing => entry(Connection, "Stop sharing", "from the dashboard or the app"),
         ServerMsg::Notice { level, title, body } => entry(Connection, format!("Notice: {title}"), if body.is_empty() { format!("{level:?}").to_lowercase() } else { body.clone() }).private(),
         ServerMsg::Looks { list: l } => entry(Avatar, many(l.len(), "preset", "presets"), if l.is_empty() { "none for this avatar".into() } else { list(l.iter().map(|x| x.name.as_str())) }),
+        ServerMsg::Patterns { list } => entry(Values, "Toy patterns", list.len().to_string()).private(),
         ServerMsg::Cycle { length, fertile, .. } => entry(Stats, "Cycle", if *length <= 0 { "off".into() } else { format!("{} long, sets fertility {}", time(*length as u64), on_off(*fertile)) }),
     })
 }

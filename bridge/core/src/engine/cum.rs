@@ -291,16 +291,33 @@ impl Engine {
         let off = |n: &String| cock.is_none() && self.cum.each.iter().any(|o| o.start == *n && o.cock.is_some_and(|i| !on.contains(&i)));
         let names: Vec<String> = names.into_iter().filter(|n| !off(n)).collect();
         if names.is_empty() && self.cum_by_arousal() {
-            return self.arousal_shoots(out, now, secs * 1000);
+            let new = self.arousal_shoots(out, now, secs * 1000);
+            if new {
+                self.balls_came(self.balls_full(now));
+                self.musk_came(self.musk_ml(now), now);
+            }
+            return new;
         }
-        names.into_iter().fold(false, |new, name| {
+        let full = self.balls_full(now);
+        let new = names.into_iter().fold(false, |new, name| {
             let act = self.cum_act(&name).filter(|a| *a != name);
             // Both are one finish.
             if act.is_some() && self.cum.started.insert(name.clone(), now).is_some_and(|t| now - t < ONCE) {
                 return new;
             }
             self.cum_one(out, act.unwrap_or(name), now + secs * 1000) || new
-        })
+        });
+        if new {
+            self.balls_came(full);
+            self.musk_came(self.musk_ml(now), now);
+        }
+        new
+    }
+
+    /// How much longer what we started goes on, in ms.
+    pub(super) fn cum_lasts(&self) -> Option<i64> {
+        let id = &self.avatar.as_ref()?.id;
+        self.cum.ours.iter().filter(|o| o.0 == *id).map(|o| o.2 - self.cum.now).filter(|ms| *ms > 0).max()
     }
 
     /// Nothing starts it but the arousal framework, at its top.
@@ -352,6 +369,9 @@ impl Engine {
     fn cum_set(&mut self, out: &mut Vec<Action>, name: &str, on: bool) {
         let Some(a) = self.avatar.as_mut().filter(|a| a.params.contains_key(name)) else { return };
         let value = if a.params[name].kind == ParamKind::Int { Value::Int(if on { STATE_ON } else { 0 }) } else { Value::Bool(on) };
+        if self.holds.firm(a, name) {
+            return self.holds.choose(a, name, value);
+        }
         // VRChat's echo is then not a change.
         a.values.insert(name.to_owned(), value);
         out.push(Action::Osc(OscOut::Param { name: name.to_owned(), value }));
@@ -383,6 +403,10 @@ impl Engine {
         self.cum.ours = stays;
         self.cum_off(out, over);
         let menu = std::mem::take(&mut self.cum.menu);
+        if !menu.is_empty() {
+            self.balls_came(self.balls_full(now));
+            self.musk_came(self.musk_ml(now), now);
+        }
         if self.cum_cfg().is_some_and(|c| c.count) {
             for name in menu {
                 // The effect of one cock is that one; any other is for all of them.

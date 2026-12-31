@@ -49,6 +49,8 @@ pub struct LiveIntegrations {
     /// The numbers its texts tell.
     pub nums: super::tune::Told,
     pub robot: super::RobotLive,
+    pub sweat: super::SweatLive,
+    pub musk: super::MuskLive,
     pub arousal: super::ArousalLive,
     pub speech: crate::speech::SpeechLive,
     /// What has the microphone open now.
@@ -545,6 +547,7 @@ impl Engine {
         if !self.devices_allowed() {
             return Vec::new();
         }
+        let action = self.rehearse_shock(action);
         let Some(caps) = self.listed_shockers().into_iter().find(|s| s.id == shocker) else {
             return Vec::new();
         };
@@ -601,6 +604,7 @@ impl Engine {
                 self.vr(&mut out, Topic::Toys, 60, "Viewers use your toy", name);
             }
         }
+        let level = level.max(self.kick_on(&toy));
         out.push(Action::Toy { toy, function, level });
         out
     }

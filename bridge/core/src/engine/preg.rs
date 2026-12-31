@@ -317,9 +317,12 @@ impl Engine {
         if !again && self.preg.sent.get(name) == Some(&value) {
             return;
         }
+        self.preg.sent.insert(name, value);
+        if self.holds.firm(a, name) {
+            return self.holds.choose(a, name, value);
+        }
         // VRChat's echo is then not a change.
         a.values.insert(name.to_owned(), value);
-        self.preg.sent.insert(name, value);
         out.push(Action::Osc(OscOut::Param { name: name.to_owned(), value }));
     }
 
@@ -858,7 +861,8 @@ impl Engine {
         let live = (self.preg.running || self.follows()) && !self.body_quiet();
         let raw = if live { self.preg.moves.feel(self.preg.now) } else { 0.0 };
         self.preg_feel_more(out, raw);
-        let level = raw * share;
+        // Not over a no of the holder or the stream.
+        let level = if self.denied() { 0.0 } else { raw * share };
         if (level - self.preg.felt).abs() < 0.02 && (level != 0.0 || self.preg.felt == 0.0) {
             return;
         }
@@ -866,18 +870,23 @@ impl Engine {
         self.preg_toys(out);
     }
 
+    /// How strong the kick felt now is on this toy. Whatever else ends there doesn't cut it short.
+    pub(super) fn kick_on(&self, toy: &str) -> f32 {
+        let cap = match ToySource::of(toy) {
+            Some((ToySource::Intiface, _)) => self.integ.settings.adult.toys.max_level,
+            Some((ToySource::Lovense, _)) => self.integ.settings.adult.lovense.max_level,
+            None => 0,
+        };
+        if self.denied() { 0.0 } else { self.preg.felt as f32 * f32::from(cap.min(100)) / 100.0 }
+    }
+
     /// Every toy runs at the kick felt now, or at what a viewer set when that is more.
     pub(super) fn preg_toys(&self, out: &mut Vec<Action>) {
-        let level = self.preg.felt;
         for t in &self.status.integrations.toys {
-            let cap = match ToySource::of(&t.id) {
-                Some((ToySource::Intiface, _)) => self.integ.settings.adult.toys.max_level,
-                Some((ToySource::Lovense, _)) => self.integ.settings.adult.lovense.max_level,
-                None => 0,
-            };
+            let kick = self.kick_on(&t.id);
             for f in 0..t.functions.len() as u8 {
                 let viewer = self.integ.toy_levels.get(&(t.id.clone(), f)).copied().unwrap_or(0.0);
-                let level = (level as f32 * f32::from(cap.min(100)) / 100.0).max(viewer);
+                let level = kick.max(viewer);
                 out.push(Action::Toy { toy: t.id.clone(), function: f, level });
             }
         }
@@ -1873,11 +1882,19 @@ mod tests {
         r.e.preg_command(PregCmd::Start { week: 10.0 });
         let now = r.now;
         r.e.preg.moves.play(3, now);
-        let level = |out: &[Action]| {
+        fn level_of(out: &[Action]) -> Option<f32> {
             out.iter().rev().find_map(|a| if let Action::Toy { level, .. } = a { Some((level * 100.0).round()) } else { None })
-        };
+        }
+        let level = level_of;
         assert_eq!(level(&r.run(1)), Some(20.0));
         assert_eq!(level(&r.run(2)), Some(0.0), "and stop");
+        // A viewer lets go of the slider in the middle of one, which doesn't end it.
+        r.e.preg.moves.play(3, r.now);
+        assert_eq!(level(&r.run(1)), Some(20.0));
+        let toy = |e: &mut crate::engine::Engine, level| level_of(&e.on_server(nyamote_protocol::bridge::ServerMsg::ToyLevel { toy: "bp:1".into(), function: 0, level }, Instant::now()));
+        let felt = (toy(&mut r.e, 1.0), toy(&mut r.e, 0.0));
+        assert_eq!(felt, (Some(40.0), Some(20.0)));
+        r.run(3);
         r.e.preg.moves.play(3, r.now);
         r.e.set_safe_mode(true);
         assert_eq!(level(&r.run(1)), None, "never in safety mode");

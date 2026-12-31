@@ -509,7 +509,7 @@ impl Engine {
             self.integ.last_shock.insert(caps.id.clone(), at);
             let intensity = ((f64::from(cfg.strength) * share).round() as u8).clamp(1, caps.max_intensity);
             let duration_ms = super::integ::fit_ms(&caps, cfg.ms);
-            out.push(Action::Shock { shocker: caps.id, action: cfg.how, intensity, duration_ms });
+            out.push(Action::Shock { shocker: caps.id, action: self.rehearse_shock(cfg.how), intensity, duration_ms });
         }
     }
 

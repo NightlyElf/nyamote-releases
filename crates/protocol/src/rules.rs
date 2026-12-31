@@ -57,6 +57,8 @@ pub const DEFAULT_BLOCKLIST: &[&str] = &[
     "Nyamote/Near/*",
     // Whose feet are where: private, and it changes all the time.
     "Nyamote/Feet/*",
+    // Marks, slaps, slime: panels hear of them only through Kinks, where the wearer says what they show.
+    "Nyamote/Kink/*",
     BREAK,
     // SPS (VRCFury) and legacy TPS contacts: sensors, and private. Nyamote's thrust counter reads them on
     // the bridge; they never go to the server.

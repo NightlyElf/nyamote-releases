@@ -3,7 +3,7 @@
 //! server looks whether that wearer allowed the sender, and then sends levels like a viewer's: sharing, Safety
 //! mode, the panel lock and the wearer's maximum hold as always. Not hearing the number ends it.
 
-use nyamote_protocol::bridge::{BridgeMsg, NoticeLevel, PatternBy, PATTERN_SLOTS};
+use nyamote_protocol::bridge::{BridgeMsg, NoticeLevel, PatternBy, PatternShape, PATTERN_POINTS, PATTERN_SLOTS};
 use nyamote_protocol::value::Value;
 use serde::Serialize;
 
@@ -33,10 +33,13 @@ pub struct PatternLive {
     pub sent: Option<PatternSent>,
     /// Someone else's on the wearer's toys.
     pub by: Option<PatternBy>,
+    /// The saved ones, for what the bridge plays by itself.
+    pub saved: Vec<(i64, String)>,
 }
 
 #[derive(Debug, Default)]
 pub(super) struct Patterns {
+    pub shapes: Vec<PatternShape>,
     pub live: PatternLive,
     code: Option<u16>,
     /// The number is said next then, or without one yet: the wait for it is over.
@@ -51,6 +54,21 @@ impl Engine {
     fn patterns_on(&self) -> bool {
         let n = &self.integ.settings.nearby;
         n.enabled && n.patterns && self.connected && !self.safe_mode && self.safety == 0
+    }
+
+    pub(super) fn on_patterns(&mut self, mut list: Vec<PatternShape>) {
+        list.truncate(200);
+        list.retain(|p| !p.steps.is_empty());
+        for p in &mut list {
+            p.steps.truncate(PATTERN_POINTS);
+            p.name = crate::vore::clean_name(&p.name);
+        }
+        self.patterns.live.saved = list.iter().map(|p| (p.id, p.name.clone())).collect();
+        self.patterns.shapes = list;
+    }
+
+    pub(super) fn pattern_shape(&self, id: i64) -> Option<&PatternShape> {
+        self.patterns.shapes.iter().find(|p| p.id == id)
     }
 
     /// Whether someone else's may play on the wearer's toys now.

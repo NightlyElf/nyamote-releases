@@ -8,7 +8,7 @@ use nyamote_protocol::ParamInfo;
 use serde::{Deserialize, Serialize};
 
 use super::cum::plain;
-use super::hold::Hold;
+use super::hold::Who;
 use super::{is_blocked, Action, Engine, OscOut};
 
 /// Close enough to throb, and not any more.
@@ -46,11 +46,15 @@ pub struct CockReacts {
     pub condom_param: String,
     /// Usual loads until it is full, 1–20.
     pub loads: u8,
+    /// The balls get smaller with each rope, and grow back while they rest.
+    pub empty: bool,
+    /// How big they still are then, in percent of the wearer's size, 0–90.
+    pub empty_size: u8,
 }
 
 impl Default for CockReacts {
     fn default() -> Self {
-        Self { hard: false, hard_param: String::new(), throb: false, throb_param: String::new(), condom: false, condom_param: String::new(), loads: 3 }
+        Self { hard: false, hard_param: String::new(), throb: false, throb_param: String::new(), condom: false, condom_param: String::new(), loads: 3, empty: false, empty_size: 0 }
     }
 }
 
@@ -355,7 +359,6 @@ pub(super) struct React {
     stirred: Option<i64>,
     /// The wearer made it softer themself: not again until it went down.
     leave: bool,
-    hold: Hold,
     held_at: i64,
     /// We got it hard with a button, on this avatar.
     raised: Option<String>,
@@ -370,6 +373,9 @@ pub(super) struct React {
 impl Engine {
     /// Our own change. VRChat's echo of it is then none.
     pub(super) fn own_set(&mut self, out: &mut Vec<Action>, name: &str, value: Value) {
+        if self.kept_for_later(name, value) {
+            return;
+        }
         let Some(a) = self.avatar.as_mut().filter(|a| a.params.contains_key(name)) else { return };
         a.values.insert(name.to_owned(), value);
         out.push(Action::Osc(OscOut::Param { name: name.to_owned(), value }));
@@ -521,9 +527,9 @@ impl Engine {
         let with: Vec<String> = erect.iter().flat_map(|e| e.with.iter().chain(&e.without).cloned()).collect();
         let theirs: Vec<String> = [&self.react.parts.erect.as_ref().map(|e| e.name.clone()), &self.react.parts.throb_speed].into_iter().flatten().filter(|n| self.kink_holds(n) || self.vore_holds(n)).cloned().collect();
         let (erect, speed) = (erect.filter(|e| !theirs.contains(&e.name)), speed.filter(|n| !theirs.contains(n)));
-        let r = &mut self.react;
+        let (r, holds) = (&mut self.react, &mut self.holds);
         let Some(a) = self.avatar.as_mut() else { return };
-        let back = r.hold.back(a, out, |n| !theirs.iter().any(|t| t == n) && erect.as_ref().is_none_or(|e| e.name != n) && speed.as_deref() != Some(n) && !with.iter().any(|w| w == n));
+        let back = holds.back(Who::React, a, out, |n| !theirs.iter().any(|t| t == n) && erect.as_ref().is_none_or(|e| e.name != n) && speed.as_deref() != Some(n) && !with.iter().any(|w| w == n));
         if (0..FLOW_EVERY).contains(&(now - r.held_at)) {
             return self.tell_server(back);
         }
@@ -531,13 +537,13 @@ impl Engine {
         let (stiff, close) = (r.stiff, r.close);
         if let Some(e) = erect {
             for n in &e.with {
-                r.hold.set(a, out, n, |own| own.max(stiff as f32), now);
+                holds.set(Who::React, a, out, n, |own| own.max(stiff as f32), now);
             }
             for n in &e.without {
-                r.hold.set(a, out, n, |own| if stiff > 0.5 { 0.0 } else { own }, now);
+                holds.set(Who::React, a, out, n, |own| if stiff > 0.5 { 0.0 } else { own }, now);
             }
             let float = a.params.get(&e.name).is_some_and(|p| p.kind == ParamKind::Float);
-            r.hold.set(a, out, &e.name, |own| match e.steps {
+            holds.set(Who::React, a, out, &e.name, |own| match e.steps {
                 Some(_) if slides(own, float) => own.max(stiff as f32),
                 Some(steps) => steps.iter().find(|s| stiff >= HARD && (s.0 - own).abs() < 0.02).map_or(own, |s| s.1),
                 // Never softer than they have it. A switch goes over half way.
@@ -545,7 +551,7 @@ impl Engine {
             }, now);
         }
         if let Some(n) = speed {
-            r.hold.set(a, out, &n, |own| own + (1.0 - own) * ((close - CALM) / (1.0 - CALM)) as f32, now);
+            holds.set(Who::React, a, out, &n, |own| own + (1.0 - own) * ((close - CALM) / (1.0 - CALM)) as f32, now);
         }
         self.tell_server(back);
     }
@@ -623,12 +629,12 @@ impl Engine {
     }
 
     /// A value from VRChat of something held here.
-    pub(super) fn react_param(&mut self, name: &str, value: Value) -> bool {
+    pub(super) fn react_param(&mut self, name: &str, value: Value, top: Option<Who>, theirs: bool) -> bool {
         // The wearer pressed the button themself.
         if value.as_f32() > 0.5 && self.react.raised.is_some() && self.react.parts.erect.as_ref().is_some_and(|e| e.soften.as_deref() == Some(name)) && !self.react.later.iter().any(|l| l.1 == name) {
             (self.react.raised, self.react.leave) = (None, true);
         }
-        let Some(a) = self.avatar.as_ref().filter(|a| self.react.hold.has(a, name)) else { return false };
+        let Some(a) = self.avatar.as_ref().filter(|_| top == Some(Who::React)) else { return false };
         let is = a.values.get(name).map_or(0.0, |v| v.as_f32());
         let erect = self.react.parts.erect.as_ref();
         let (v, float) = (value.as_f32(), matches!(value, Value::Float(_)));
@@ -636,7 +642,7 @@ impl Engine {
         let blocks = erect.is_some_and(|e| e.without.iter().any(|n| n == name)) && v > 0.5;
         let steps = erect.filter(|e| e.name == name).and_then(|e| e.steps).filter(|_| !slides(v, float));
         let softer = blocks || steps.map_or(v < is, |s| s.iter().any(|s| (s.0 - v).abs() < 0.02));
-        if self.react.hold.told(a, name, value) && softer {
+        if theirs && softer {
             self.react.leave = true;
         }
         true
@@ -644,9 +650,9 @@ impl Engine {
 
     /// A viewer moves something held here: it goes there afterwards, or now when that is more.
     pub(super) fn react_viewer(&mut self, name: &str, value: Value) -> bool {
-        let Some(a) = self.avatar.as_ref().filter(|a| self.react.hold.has(a, name)) else { return false };
+        let Some(a) = self.avatar.as_ref().filter(|a| self.holds.top(a, name) == Some(Who::React)) else { return false };
         let Some(kind) = a.params.get(name).map(|p| p.kind) else { return false };
-        self.react.hold.choose(a, name, value.coerce(kind).sanitized());
+        self.holds.choose(a, name, value.coerce(kind).sanitized());
         true
     }
 
@@ -728,7 +734,7 @@ impl Engine {
             self.own_set(out, &down, Value::Bool(true));
         }
         if let Some(a) = self.avatar.as_mut() {
-            self.react.hold.back(a, out, |_| true);
+            self.holds.back(Who::React, a, out, |_| true);
         }
     }
 

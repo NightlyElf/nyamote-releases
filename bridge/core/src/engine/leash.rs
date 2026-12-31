@@ -83,7 +83,7 @@ impl Engine {
         let theirs = self.status.integrations.apps.oscleash;
         let on = self.integ.settings.leash.enabled;
         let asked = if on { pull(&self.integ.settings.leash, &self.leash) } else { Walk::default() };
-        let want = if !theirs && self.sharing && !self.safe_mode { asked } else { Walk::default() };
+        let want = if !theirs && self.sharing && !self.safe_mode && self.safety == 0 && !self.on_break() { asked } else { Walk::default() };
         // OSCLeash walks them by its own rules; that they are pulled still shows.
         let pulled = if theirs { asked } else { want } != Walk::default();
         let news = !std::mem::replace(&mut self.status.integrations.leashed, pulled) && pulled;
@@ -249,6 +249,23 @@ mod tests {
 
         let out = inputs(&e.set_integrations(IntegrationSettings::default()));
         assert_eq!(out, [("Vertical", 0.0), ("Horizontal", 0.0)]);
+    }
+
+    #[test]
+    fn a_safety_trigger_lets_go() {
+        let mut e = ready();
+        on(&mut e);
+        grab(&mut e, 1.0, 0.0, 1.0);
+        let mut now = 1_790_000_000_000;
+        let mut tick = |e: &mut Engine| {
+            now += 50;
+            inputs(&e.sps_tick(now).0)
+        };
+        e.set_safety(1, true);
+        assert_eq!(tick(&mut e), [("Vertical", 0.0), ("Horizontal", 0.0)]);
+        assert!(grab(&mut e, 1.0, 0.0, 1.0).is_empty());
+        e.set_safety(1, false);
+        assert_eq!(tick(&mut e), [("Vertical", 0.8), ("Horizontal", 0.0)]);
     }
 
     #[test]

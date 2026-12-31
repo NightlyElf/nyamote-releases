@@ -13,7 +13,9 @@ use nyamote_protocol::species::Species;
 use nyamote_protocol::Value;
 use serde::{Deserialize, Serialize};
 
-use super::hold::Hold;
+use super::hold::Who;
+use super::kink::more::Try;
+use super::musk::Spot;
 use super::{Action, Books, Engine};
 use crate::depth::{Zone, ZoneKind};
 use crate::integrations::coyote::{EstimCmd, CHANNELS};
@@ -74,6 +76,10 @@ pub enum Act {
     Estim { level: u8 },
     /// The cum effect.
     Cum,
+    /// The balls empty, and are full again soon.
+    Ropes,
+    /// Musk at one spot, as after a usual load.
+    Musk { spot: Spot },
     /// The wearer says that they finish, or that they are close.
     Say { #[serde(default)] close: bool },
     /// One of their trigger words, by its place.
@@ -81,6 +87,8 @@ pub enum Act {
     Grow { smaller: bool },
     /// What feet do, also on an avatar without the sensors.
     Feet { foot: Foot },
+    /// A slap, a mouth, wax or a load, as the avatar would feel it.
+    Kinky { felt: Try },
     /// What someone's avatar says.
     Hear { say: Hear },
     /// The wearer's own avatar says something harmless.
@@ -109,6 +117,8 @@ pub enum Foot {
     /// The wearer is at someone's feet, or stands on them.
     Kneel,
     Stomp,
+    /// Quick touches on a sole.
+    Tickle,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
@@ -168,6 +178,7 @@ struct Before {
     settings: IntegrationSettings,
     /// Headpats, boops and thrusts.
     tally: [[u32; 3]; 2],
+    more: super::kink::more::MoreKept,
 }
 
 #[derive(Default)]
@@ -175,7 +186,6 @@ pub(super) struct Rehearse {
     before: Option<Box<Before>>,
     devices: bool,
     runs: Vec<Run>,
-    hold: Hold,
     now: i64,
     used_at: i64,
 }
@@ -214,10 +224,11 @@ impl Act {
 
 /// The parts of a cock count as wanted for as long as it goes on.
 fn with_parts(mut s: IntegrationSettings) -> IntegrationSettings {
+    s.adult.musk.enabled = true;
     let sps = &mut s.adult.sps;
     sps.enabled = true;
     (sps.effect.on, sps.effect.auto) = (true, true);
-    (sps.reacts.hard, sps.reacts.throb, sps.reacts.condom) = (true, true, true);
+    (sps.reacts.hard, sps.reacts.throb, sps.reacts.condom, sps.reacts.empty) = (true, true, true, true);
     s
 }
 
@@ -240,6 +251,11 @@ impl Engine {
         self.rehearsing().then(|| RehearseLive { devices: r.devices, acts: r.runs.iter().map(|r| (r.act.name(), r.until)).collect() })
     }
 
+    /// What is only tried out never shocks.
+    pub(super) fn rehearse_shock(&self, action: ShockAction) -> ShockAction {
+        if self.rehearsing() && action == ShockAction::Shock { ShockAction::Vibrate } else { action }
+    }
+
     /// Whether this may go out now. What stops something always may.
     pub fn rehearse_lets(&self, a: &Action) -> bool {
         use BridgeMsg as B;
@@ -255,7 +271,9 @@ impl Engine {
                 B::HeartRate { .. } | B::Pregnancy { .. } | B::Counted { .. } | B::SpsStats { .. } | B::Vore { .. } | B::VoreAnswer { .. } | B::Kinks { .. } | B::LinkHeard { .. } | B::PatternHeard { .. }
                     | B::CarryOffer { .. } | B::CarryHeard { .. } | B::CarryState { .. } | B::CarrySeen { .. } | B::CarryHello { .. } | B::CarryOff | B::Close { .. }
             ),
-            Action::Shock { .. } | Action::PressShockButton => devices,
+            // The Shock Button can't only vibrate.
+            Action::Shock { action, .. } => devices && *action != ShockAction::Shock,
+            Action::PressShockButton => false,
             Action::Toy { level, .. } | Action::Haptic(level) | Action::Ogb(level) => devices || *level <= 0.0,
             Action::Estim(c) => devices || match c {
                 EstimCmd::Strength { strength, .. } => *strength == 0,
@@ -300,7 +318,7 @@ impl Engine {
                         close: self.close.book.clone(),
                         bodies: self.keep.book.clone(),
                     };
-                    self.rehearse.before = Some(Box::new(Before { books, streams: self.show.book.clone(), settings: settings.clone(), tally: self.tally() }));
+                    self.rehearse.before = Some(Box::new(Before { books, streams: self.show.book.clone(), settings: settings.clone(), tally: self.tally(), more: self.more_keep() }));
                     self.rehearse.devices = false;
                     out.extend(self.set_integrations(settings));
                 }
@@ -339,6 +357,7 @@ impl Engine {
         self.cum_end(&mut out);
         self.react_end(&mut out);
         self.arousal_end(&mut out);
+        self.musk_end(&mut out);
         self.react_rest();
         out.retain(|a| self.rehearse_lets(a));
         let Some(b) = self.rehearse.before.take() else { return out };
@@ -347,6 +366,7 @@ impl Engine {
         self.feet_end();
         self.set_past_streams(b.streams);
         self.set_tally(b.tally);
+        self.more_back(b.more);
         // The vest was told nothing, so it hears all of it again.
         self.felt = Default::default();
         out.extend(self.set_integrations(b.settings));
@@ -466,7 +486,7 @@ impl Engine {
                 if !a.params.get(name).is_some_and(|p| p.access.writable()) || !a.values.contains_key(name) {
                     return Err("Not on this avatar.");
                 }
-                self.rehearse.hold.set(a, out, name, |_| *value, now);
+                self.holds.set(Who::Rehearsal, a, out, name, |_| *value, now);
                 Was::Nothing
             }
             Act::Told { name, value } => {
@@ -485,6 +505,7 @@ impl Engine {
                     Foot::Walk => (k.steps.on, "Turn on Footsteps under Kinks first."),
                     Foot::Stand | Foot::Stomp => (k.steps.on && k.steps.stomps, "Turn on Stomps under Kinks first."),
                     Foot::Rub | Foot::Job => (k.feet.on, "Turn on Foot play under Kinks first."),
+                    Foot::Tickle => (k.feet.on && k.feet.tickle, "Turn on Tickling under Kinks first."),
                     Foot::Kneel => (k.worship.on, "Turn on Foot worship under Kinks first."),
                 };
                 if !k.enabled || !on {
@@ -559,6 +580,26 @@ impl Engine {
                 }
                 if !self.cum_start(out, false, false, None) {
                     return Err("It started a moment ago.");
+                }
+            }
+            Act::Ropes => {
+                match self.balls_own() {
+                    None => return Err("No slider for the balls on this avatar."),
+                    Some(0) => return Err("Make them bigger in your avatar's menu first."),
+                    _ => {}
+                }
+                self.balls_forget();
+                self.sps.book.drained = Default::default();
+                self.balls_came(1.0);
+            }
+            Act::Musk { spot } => {
+                if !self.musk_try(*spot) {
+                    return Err("No musk there on this avatar.");
+                }
+            }
+            Act::Kinky { felt } => {
+                if !self.more_try(*felt) {
+                    return Err("Turn it on under Kinks first.");
                 }
             }
             Act::Say { close } => {
@@ -699,7 +740,7 @@ impl Engine {
                 }
                 (Act::Set { name, .. }, _) if here => {
                     if let Some(a) = self.avatar.as_mut() {
-                        let back = self.rehearse.hold.back(a, out, |n| n == name);
+                        let back = self.holds.back(Who::Rehearsal, a, out, |n| n == name);
                         self.tell_server(back);
                     }
                 }
@@ -846,6 +887,53 @@ mod tests {
     }
 
     #[test]
+    fn the_balls_empty_and_are_full_again_soon() {
+        let mut r = Rig::new(|_| {});
+        r.does(RehearseCmd::Start).unwrap();
+        assert!(r.play(Act::Ropes, 0).unwrap_err().starts_with("No slider"));
+        let all: Vec<_> = COCK.iter().copied().chain([("Cock_BallSize", Float)]).collect();
+        r.e.on_avatar(desc_with(&all));
+        r.e.on_param("Cock_BallSize", Value::Float(0.0));
+        r.run(12);
+        assert!(r.play(Act::Ropes, 0).unwrap_err().starts_with("Make them bigger"));
+        r.e.on_param("Cock_BallSize", Value::Float(0.6));
+        r.run(1);
+        let kept = r.e.rehearse.before.as_ref().unwrap().books.sps.clone();
+        r.play(Act::Ropes, 0).unwrap();
+        let out = r.run(16);
+        assert!(r.value("Cock_BallSize") < 0.45 && saves(&out) == 0, "{}", r.value("Cock_BallSize"));
+        r.run(25);
+        assert_eq!(r.value("Cock_BallSize"), 0.6);
+        r.play(Act::Ropes, 0).unwrap();
+        r.run(4);
+        r.does(RehearseCmd::End).unwrap();
+        r.run(1);
+        assert_eq!((r.value("Cock_BallSize"), r.e.sps.book.drained), (0.6, kept.drained), "nothing of it stays");
+    }
+
+    #[test]
+    fn musk_shows_for_a_moment_and_leaves_nothing() {
+        let mut r = Rig::new(|_| {});
+        r.does(RehearseCmd::Start).unwrap();
+        assert!(r.play(Act::Musk { spot: Spot::Rear }, 0).unwrap_err().starts_with("No musk"));
+        let all: Vec<_> = COCK.iter().copied().chain([("THE MUSK SYSTEM/LOWER/ASS", Bool)]).collect();
+        r.e.on_avatar(desc_with(&all));
+        r.e.on_param("THE MUSK SYSTEM/LOWER/ASS", Value::Bool(false));
+        r.run(1);
+        for end in [false, true] {
+            r.play(Act::Musk { spot: Spot::Rear }, 0).unwrap();
+            r.run(10);
+            assert_eq!(r.value("THE MUSK SYSTEM/LOWER/ASS"), 1.0);
+            if end {
+                r.does(RehearseCmd::End).unwrap();
+            }
+            r.run(if end { 1 } else { 60 });
+            assert_eq!(r.value("THE MUSK SYSTEM/LOWER/ASS"), 0.0);
+        }
+        assert!(!r.e.integrations().adult.musk.enabled);
+    }
+
+    #[test]
     fn a_finish_that_is_made_up_is_forgotten() {
         let mut r = started(|s| (s.adult.pregnancy.enabled, s.adult.pregnancy.plan.run, s.adult.sps.enabled) = (true, true, true));
         let was = r.e.sps_view(r.now).total;
@@ -891,6 +979,56 @@ mod tests {
     }
 
     #[test]
+    fn a_slap_that_is_tried_never_shocks_and_is_forgotten() {
+        let mut r = started(|s| {
+            (s.adult.openshock.enabled, s.adult.openshock.token) = (true, Some("t".into()));
+            s.adult.openshock.shockers.insert("sh1".into(), crate::integrations::ShockerCaps { exposed: true, shock_enabled: true, max_intensity: 30, ..Default::default() });
+            let k = &mut s.adult.kink;
+            (k.enabled, k.more.spank.on, k.more.marks.on) = (true, true, true);
+            (k.more.spank.hurt.shock, k.more.spank.hurt.shocker, k.more.spank.hurt.act) = (true, "sh1".into(), ShockAction::Shock);
+        });
+        r.e.status.integrations.shockers_found = vec![("sh1".into(), Default::default())];
+        assert!(r.play(Act::Kinky { felt: Try::Wax }, 0).is_err(), "it is off");
+        r.does(RehearseCmd::Devices { on: true }).unwrap();
+        r.run(2);
+        r.play(Act::Kinky { felt: Try::Slap }, 0).unwrap();
+        let out = r.run(1);
+        let did: Vec<_> = out.iter().filter_map(|a| if let Action::Shock { action, .. } = a { Some(*action) } else { None }).collect();
+        assert_eq!(did, [ShockAction::Vibrate]);
+        r.play(Act::Kinky { felt: Try::Bite }, 0).unwrap();
+        r.run(1);
+        let live = |r: &Rig| serde_json::to_value(r.e.status()).unwrap()["integrations"]["kink"]["more"].clone();
+        assert_eq!((live(&r)["spanks"].as_u64(), live(&r)["marks"].as_array().unwrap().len()), (Some(1), 4), "{}", live(&r));
+        r.does(RehearseCmd::End).unwrap();
+        r.run(1);
+        assert_eq!((live(&r)["spanks"].as_u64(), live(&r)["marks"].as_array().unwrap().len()), (Some(0), 0));
+    }
+
+    #[test]
+    fn what_a_test_left_on_the_body_goes_and_a_trance_stays() {
+        use crate::engine::kink::KinkCmd;
+        let mut r = started(|s| {
+            let k = &mut s.adult.kink;
+            (k.enabled, k.more.trance.on, k.more.drunk.on, k.more.wax.on) = (true, true, true, true);
+        });
+        r.does(RehearseCmd::End).unwrap();
+        r.e.kink_command(KinkCmd::Trance { on: true });
+        r.run(1);
+        r.does(RehearseCmd::Start).unwrap();
+        r.play(Act::Kinky { felt: Try::Load }, 0).unwrap();
+        r.play(Act::Kinky { felt: Try::Wax }, 0).unwrap();
+        r.run(1);
+        let live = |r: &Rig| {
+            let m = serde_json::to_value(r.e.status()).unwrap()["integrations"]["kink"]["more"].clone();
+            (m["drunk"].as_u64().unwrap() > 0, m["wax"].as_array().unwrap().len(), m["trance"].is_object())
+        };
+        assert_eq!(live(&r), (true, 1, true));
+        r.does(RehearseCmd::End).unwrap();
+        r.run(1);
+        assert_eq!(live(&r), (false, 0, true));
+    }
+
+    #[test]
     fn settings_changed_meanwhile_stay() {
         let mut r = started(|_| {});
         let mut s = IntegrationSettings::default();
@@ -924,6 +1062,23 @@ mod tests {
         r.does(RehearseCmd::Devices { on: true }).unwrap();
         r.play(Act::Toys { level: 50 }, 20).unwrap();
         assert_eq!(levels(&r.does(RehearseCmd::End).unwrap()), [0.0]);
+    }
+
+    #[test]
+    fn a_shocker_only_vibrates() {
+        let mut r = started(|s| {
+            (s.adult.openshock.enabled, s.adult.openshock.token) = (true, Some("t".into()));
+            s.adult.openshock.shockers.insert("sh1".into(), crate::integrations::ShockerCaps { exposed: true, shock_enabled: true, max_intensity: 30, ..Default::default() });
+            (s.adult.kink.enabled, s.adult.kink.collar.on) = (true, true);
+            s.adult.kink.collar.punish = crate::kink::Deal { shocker: "sh1".into(), act: ShockAction::Shock, power: 100, ms: 500, ..Default::default() };
+        });
+        r.e.status.integrations.shockers_found = vec![("sh1".into(), Default::default())];
+        r.does(RehearseCmd::Devices { on: true }).unwrap();
+        let out = r.play(Act::Viewer { act: KinkAct::Punish }, 5).unwrap();
+        let did: Vec<_> = out.iter().filter_map(|a| if let Action::Shock { action, .. } = a { Some(*action) } else { None }).collect();
+        assert_eq!(did, [ShockAction::Vibrate]);
+        let real = Action::Shock { shocker: "sh1".into(), action: ShockAction::Shock, intensity: 1, duration_ms: 300 };
+        assert!(!r.e.rehearse_lets(&real) && !r.e.rehearse_lets(&Action::PressShockButton));
     }
 
     #[test]

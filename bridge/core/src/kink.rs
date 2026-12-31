@@ -8,6 +8,8 @@ use nyamote_protocol::kink::{KinkWho, SwellPart, MAX_BONDS, MAX_BOND_MIN, MAX_KI
 use nyamote_protocol::ParamKind;
 use serde::{Deserialize, Serialize};
 
+use crate::kinky::{Kinky, KinkyBook};
+
 /// Most trigger words.
 pub const MAX_WORDS: usize = 12;
 /// The longest trigger word, in characters.
@@ -44,6 +46,7 @@ pub struct KinkSettings {
     pub steps: StepCfg,
     pub feet: FeetCfg,
     pub worship: WorshipCfg,
+    pub more: Kinky,
 }
 
 impl KinkSettings {
@@ -54,7 +57,7 @@ impl KinkSettings {
 
     /// Something that a panel could show.
     pub fn shown(&self) -> bool {
-        self.is(|s| s.swell.on || s.milk.on || s.heat.on && s.heat.show || s.pet.on || s.bonds.on || s.uses.on && s.uses.show || s.collar.on || s.ask.on || s.care.on || s.steps.on && s.steps.show || s.collar.on && s.worship.on)
+        self.is(|s| s.more.shown() || s.swell.on || s.milk.on || s.heat.on && s.heat.show || s.pet.on || s.bonds.on || s.uses.on && s.uses.show || s.collar.on || s.ask.on || s.care.on || s.steps.on && s.steps.show || s.feet.on && s.feet.panel || s.collar.on && s.worship.on)
     }
 }
 
@@ -69,6 +72,22 @@ pub struct StepCfg {
     pub stomps: bool,
     /// Panels see it.
     pub show: bool,
+    #[serde(flatten)]
+    pub hurt: Hurt,
+}
+
+impl Default for StepCfg {
+    fn default() -> Self {
+        Self {
+            on: false, bigger: true, stomps: true, show: false, hurt: Hurt::default(),
+        }
+    }
+}
+
+/// Devices that anyone close can set off with their avatar: each has its own switch.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Hurt {
     pub vest: bool,
     pub toys: bool,
     /// Percent of the wearer's maximum.
@@ -83,12 +102,9 @@ pub struct StepCfg {
     pub ms: u16,
 }
 
-impl Default for StepCfg {
+impl Default for Hurt {
     fn default() -> Self {
-        Self {
-            on: false, bigger: true, stomps: true, show: false, vest: false, toys: false, toys_power: 50, estim: false, estim_power: 20,
-            shock: false, shocker: String::new(), act: ShockAction::Vibrate, power: 20, ms: 500,
-        }
+        Self { vest: false, toys: false, toys_power: 50, estim: false, estim_power: 20, shock: false, shocker: String::new(), act: ShockAction::Vibrate, power: 20, ms: 500 }
     }
 }
 
@@ -101,11 +117,28 @@ pub struct FeetCfg {
     pub arousal: bool,
     pub toys: bool,
     pub power: u8,
+    /// Quick touches tickle, and too many make them laugh.
+    pub tickle: bool,
+    /// What the avatar does while they laugh.
+    pub laugh: Set,
+    /// Viewers can touch them on the panel.
+    pub panel: bool,
+    pub touch: KinkWho,
+    pub panel_toys: bool,
+    pub panel_power: u8,
+    pub panel_estim: bool,
+    pub panel_estim_power: u8,
+    /// What the avatar does while a viewer touches them.
+    pub react: Set,
 }
 
 impl Default for FeetCfg {
     fn default() -> Self {
-        Self { on: false, arousal: true, toys: false, power: 50 }
+        let laugh = Set { secs: 4, ..Set::default() };
+        Self {
+            on: false, arousal: true, toys: false, power: 50, tickle: true, laugh, panel: false, touch: KinkWho::Collar, panel_toys: false, panel_power: 50,
+            panel_estim: false, panel_estim_power: 20, react: Set::default(),
+        }
     }
 }
 
@@ -143,11 +176,14 @@ pub struct GrowCfg {
     pub worship: u8,
     /// They stomp someone.
     pub stomp: u8,
+    /// Toys follow each pulse of a growth spurt, with this percent of the wearer's maximum.
+    pub toys: bool,
+    pub power: u8,
 }
 
 impl Default for GrowCfg {
     fn default() -> Self {
-        Self { on: false, came: 1, eat: 1, pats: 1, pulse: 0, pulse_at: 130, worship: 1, stomp: 0 }
+        Self { on: false, came: 1, eat: 1, pats: 1, pulse: 0, pulse_at: 130, worship: 1, stomp: 0, toys: false, power: 50 }
     }
 }
 
@@ -282,6 +318,15 @@ pub enum Felt {
     /// A footstep, and a foot that stays.
     Step,
     Foot,
+    /// A pulse of a growth spurt.
+    Spurt,
+    /// A hand on the butt, and hot wax.
+    Slap,
+    Wax,
+    /// A viewer's finger on a sole, and too much of it.
+    Tickle,
+    Kiss,
+    Laugh,
 }
 
 /// How long a toy with air or suction squeezes.
@@ -295,9 +340,20 @@ impl Felt {
             Self::Command => &[(800, 1.0)],
             Self::Pump => &[(250, 0.4), (250, 0.7), (300, 1.0)],
             Self::Step => &[(300, 1.0)],
+            Self::Slap => &[(200, 1.0), (150, 0.3)],
+            Self::Wax => &[(150, 0.5), (250, 1.0), (300, 0.4)],
+            Self::Spurt => &[(200, 0.6), (300, 1.0), (150, 0.4)],
             Self::Foot => &[(600, 1.0), (400, 0.5)],
+            Self::Tickle => &[(100, 1.0), (100, 0.3), (100, 0.8), (100, 0.2)],
+            Self::Kiss => &[(300, 0.6), (500, 0.0)],
+            Self::Laugh => &[(150, 1.0), (100, 0.2), (150, 0.8), (100, 0.0), (200, 1.0), (150, 0.3)],
             Self::Milk => &[(300, 1.0), (200, 0.3), (300, 1.0), (200, 0.3), (300, 1.0)],
         }
+    }
+
+    /// Goes on only while someone is at the feet.
+    pub fn feet(self) -> bool {
+        matches!(self, Self::Foot | Self::Tickle | Self::Kiss | Self::Laugh)
     }
 
     pub fn squeezes(self) -> bool {
@@ -471,6 +527,9 @@ pub enum WordDoes {
     Break,
     /// Aftercare begins.
     Care,
+    /// They sink into a trance, and wake up from it.
+    Trance,
+    Wake,
 }
 
 impl WordCfg {
@@ -634,6 +693,8 @@ pub struct Deal {
     /// Percent of the wearer's maximum for toys; 0 is none.
     pub buzz: u8,
     pub buzz_s: u8,
+    /// One of the wearer's saved patterns, in place of a steady buzz; 0 is none.
+    pub pattern: i64,
     /// One of the shockers viewers may see; empty is none. Its own limits hold.
     pub shocker: String,
     pub act: ShockAction,
@@ -648,7 +709,7 @@ pub struct Deal {
 
 impl Default for Deal {
     fn default() -> Self {
-        Self { buzz: 0, buzz_s: 5, shocker: String::new(), act: ShockAction::Vibrate, power: 20, ms: 1000, estim: 0, estim_s: 3, lock_min: 0 }
+        Self { buzz: 0, buzz_s: 5, pattern: 0, shocker: String::new(), act: ShockAction::Vibrate, power: 20, ms: 1000, estim: 0, estim_s: 3, lock_min: 0 }
     }
 }
 
@@ -686,6 +747,7 @@ pub struct Book {
     /// The day the marks are from.
     pub marks_day: i32,
     pub size: SizeStats,
+    pub more: KinkyBook,
 }
 
 /// From this tall on they are a giant, and up to this they are tiny, in metres.
@@ -713,6 +775,15 @@ pub struct SizeStats {
     pub footjob_ms: i64,
     /// Time at someone's feet while they were told to.
     pub worship_ms: i64,
+    /// Size stages that started, and pulses of growth spurts.
+    pub stages: u32,
+    pub spurts: u32,
+    /// How often they were tickled until they laughed.
+    pub laughs: u32,
+    /// Orders they followed for half of the time or more.
+    pub orders: u32,
+    /// Viewers at their feet on a panel.
+    pub soles_ms: i64,
     /// What was reached, and when.
     pub awards: BTreeMap<String, i64>,
 }
@@ -770,7 +841,7 @@ const fn award(id: &'static str, name: &'static str, hint: &'static str, need: u
 }
 
 /// Most of them need our Unity package.
-pub const SIZE_AWARDS: [SizeAward; 11] = [
+pub const SIZE_AWARDS: [SizeAward; 17] = [
     award("growth", "Growth spurt", "Grow 10 steps by yourself.", 10, "", |s| s.grown.into()),
     award("giant", "Above the clouds", "Be 10 m tall.", 10, "m", |s| (s.tallest + 0.005) as u64),
     award("giant_hour", "Skyscraper", "Spend an hour as a giant.", 60, "min", |s| secs(s.giant_ms) / 60),
@@ -782,6 +853,12 @@ pub const SIZE_AWARDS: [SizeAward; 11] = [
     award("stomping", "Watch your step", "Stomp on 10 people.", 10, "", |s| s.stomping.into()),
     award("feet", "Pampered", "Have your feet rubbed for 10 minutes.", 10, "min", |s| secs(s.feet_ms) / 60),
     award("worship", "Devoted", "Worship for 30 minutes.", 30, "min", |s| secs(s.worship_ms) / 60),
+    award("stages", "New shape", "Reach 10 size stages.", 10, "", |s| s.stages.into()),
+    award("spurts", "Growing pains", "Grow in 50 spurts.", 50, "", |s| s.spurts.into()),
+    award("laugh", "Ticklish", "Get tickled until you laugh.", 1, "", |s| s.laughs.into()),
+    award("laughs", "No mercy", "Laugh 25 times.", 25, "", |s| s.laughs.into()),
+    award("orders", "Good manners", "Follow 5 worship orders.", 5, "", |s| s.orders.into()),
+    award("soles", "Fan favourite", "Have viewers at your feet for 10 minutes.", 10, "min", |s| secs(s.soles_ms) / 60),
 ];
 
 /// The sizes as the Stats page shows them.
@@ -850,6 +927,7 @@ impl Book {
         // A clock that was set back changes nothing.
         let ms = if self.at == 0 { 0 } else { (now - self.at).max(0) };
         self.at = now;
+        self.more.pass(&cfg.more, ms, now);
         let min = ms as f64 / 60_000.0;
         let s = &cfg.swell;
         for part in SwellPart::ALL {

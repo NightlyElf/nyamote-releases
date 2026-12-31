@@ -786,6 +786,8 @@ pub enum ServerMsg {
     /// [`BridgeMsg::UseLook`]. Sent after `config`, after every avatar change and whenever looks are
     /// edited. Added in protocol 1; older bridges ignore it.
     Looks { list: Vec<LookInfo> },
+    /// The wearer's saved toy patterns, for what the bridge plays by itself. On connect and when they change. Older bridges ignore it.
+    Patterns { list: Vec<PatternShape> },
     /// The wearer's cycle (see [`crate::cycle`]): when day 1 began (unix seconds) and its length in
     /// seconds, 0 = off. With `fertile` the bridge sets the VPS `Pregnancy/Fertile` parameter from it.
     /// Sent after `config` and whenever it changes. Older bridges ignore it.
@@ -861,6 +863,28 @@ pub enum ServerMsg {
 pub struct PatternBy {
     pub name: String,
     pub pattern: String,
+}
+
+/// Most points of a pattern that the bridge gets.
+pub const PATTERN_POINTS: usize = 240;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PatternShape {
+    pub id: i64,
+    pub name: String,
+    /// How long one round takes.
+    pub ms: u32,
+    /// 0 to 100, spread evenly over it.
+    pub steps: Vec<u8>,
+}
+
+impl PatternShape {
+    /// How strong it is `ms` after it began, 0 to 1, again and again.
+    pub fn at(&self, ms: i64) -> f32 {
+        let (round, n) = (i64::from(self.ms.max(100)), self.steps.len() as i64);
+        let v = self.steps.get((ms.rem_euclid(round) * n / round) as usize).copied().unwrap_or(0);
+        f32::from(v.min(100)) / 100.0
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

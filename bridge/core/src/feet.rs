@@ -166,6 +166,71 @@ impl Under {
     }
 }
 
+/// Quick touches fill it in so many ms, and it empties again in so many.
+const FILLS: f32 = 8_000.0;
+const EMPTIES: f32 = 10_000.0;
+/// This many quick touches in a second tickle.
+const QUICK: usize = 2;
+/// A closer hand has to move this much for one touch. Less than the second at once is only shaking.
+const STROKE: f32 = 0.15;
+const SHAKES: f32 = 0.02;
+/// After laughing they rest.
+pub const LAUGH_REST: i64 = 30_000;
+
+/// How ticklish the soles are. A hand that lies still does nothing.
+#[derive(Debug, Default)]
+pub struct Ticklish {
+    level: f32,
+    was: Vec<f32>,
+    path: f32,
+    hits: Vec<i64>,
+    rest: Option<i64>,
+}
+
+impl Ticklish {
+    pub fn level(&self) -> f32 {
+        self.level
+    }
+
+    /// One quick touch.
+    pub fn hit(&mut self, now: i64) {
+        self.hits.push(now);
+    }
+
+    /// What the sensors say now, always in the same order. True when that was a quick touch.
+    pub fn feel(&mut self, now_is: &[f32], now: i64) -> bool {
+        let n = self.hits.len();
+        for (i, v) in now_is.iter().enumerate() {
+            let v = if v.is_finite() { *v } else { 0.0 };
+            let d = self.was.get(i).map_or(0.0, |w| (v - w).abs());
+            if d >= 0.5 {
+                self.hits.push(now);
+            } else if d >= SHAKES {
+                self.path += d;
+            }
+        }
+        if self.path >= STROKE {
+            self.path = 0.0;
+            self.hits.push(now);
+        }
+        self.was = now_is.iter().map(|v| if v.is_finite() { *v } else { 0.0 }).collect();
+        self.hits.len() > n
+    }
+
+    /// True when it is full: they laugh.
+    pub fn step(&mut self, dt: i64, now: i64) -> bool {
+        self.hits.retain(|t| (0..1_000).contains(&(now - t)));
+        self.rest = self.rest.filter(|t| (0..=LAUGH_REST).contains(&(t - now)));
+        let by = if self.hits.len() >= QUICK && self.rest.is_none() { dt as f32 / FILLS } else { -(dt as f32) / EMPTIES };
+        self.level = (self.level + by).clamp(0.0, 1.0);
+        let full = self.level >= 1.0;
+        if full {
+            self.rest = Some(now + LAUGH_REST);
+        }
+        full
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,6 +262,32 @@ mod tests {
         // Someone appears right here, stands, and is gone again.
         assert!(!(0..5_000).step_by(50).any(|t| s.step(if t > 2_000 { 0.9 } else { 0.05 }, 10_000 + t)));
         assert!(!s.step(f32::NAN, 1));
+    }
+
+    /// So many seconds with a hand that is `near(ms)`. How often they laughed, and how full it is then.
+    fn tickle(t: &mut Ticklish, from: i64, secs: i64, near: impl Fn(i64) -> f32) -> (usize, f32) {
+        let n = (0..secs * 1000).step_by(50).filter(|ms| { t.feel(&[near(*ms), 0.0], from + ms); t.step(50, from + ms) }).count();
+        (n, t.level())
+    }
+
+    #[test]
+    fn quick_touches_tickle_and_a_still_hand_does_not() {
+        let quick = |ms: i64| 0.5 + 0.2 * (ms as f32 / 80.0).sin();
+        let mut t = Ticklish::default();
+        assert_eq!(tickle(&mut t, 0, 7, quick).0, 0);
+        assert_eq!(tickle(&mut t, 7_000, 3, quick).0, 1, "in about eight seconds");
+        assert_eq!(tickle(&mut t, 10_000, 20, quick), (0, 0.0), "then they rest");
+        assert_eq!(tickle(&mut t, 30_000, 20, quick).0, 1);
+        for still in [(|_| 0.7) as fn(i64) -> f32, |ms| 0.7 + (ms % 100) as f32 * 1e-4, |ms| ms as f32 / 60_000.0] {
+            assert_eq!(tickle(&mut Ticklish::default(), 0, 60, still), (0, 0.0));
+        }
+        // The older sensors only say yes or no: a hand that comes and goes.
+        assert_eq!(tickle(&mut Ticklish::default(), 0, 10, |ms| f32::from(u8::from(ms / 300 % 2 == 0))).0, 1);
+        assert_eq!(tickle(&mut Ticklish::default(), 0, 10, |_| f32::NAN), (0, 0.0));
+        let mut t = Ticklish::default();
+        tickle(&mut t, 0, 4, quick);
+        assert!((0.3..0.6).contains(&t.level()));
+        assert_eq!(tickle(&mut t, 4_000, 8, |_| 0.5).1, 0.0, "and it empties");
     }
 
     #[test]

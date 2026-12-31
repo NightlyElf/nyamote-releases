@@ -1240,6 +1240,8 @@ impl Runtime {
         self.engine.react_end(&mut actions);
         self.engine.arousal_end(&mut actions);
         self.engine.robot_end(&mut actions);
+        self.engine.sweat_end(&mut actions);
+        self.engine.musk_end(&mut actions);
         self.engine.together_end(&mut actions);
         self.engine.size_end(&mut actions);
         self.apply(actions);

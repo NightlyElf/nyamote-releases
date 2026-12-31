@@ -149,7 +149,7 @@ impl Engine {
                 }
                 self.close.moods.push(Mood { name: from, heat, pats });
             }
-            Close::Gave { shots, species, since } if self.close_on(|n| n.finish) => self.close_given(out, &shots, species, since, now),
+            Close::Gave { shots, species, since } if self.close_on(|n| n.finish) => self.close_given(out, &from, &shots, species, since, now),
             Close::Drink if self.close_on(|n| n.drink) => {
                 if let Some((ml, _)) = self.close.milked.take_if(|m| since(Some(m.1), now, SERVER_LATE)) {
                     self.close_news(out, Topic::Kinks, "Milked", format!("{from} drank {ml} ml of your milk."));
@@ -175,7 +175,7 @@ impl Engine {
     }
 
     /// Only when it was in the wearer: a partner can be in someone else next to them.
-    fn close_given(&mut self, out: &mut Vec<Action>, shots: &[Given], species: Species, theirs: u32, now: i64) {
+    fn close_given(&mut self, out: &mut Vec<Action>, from: &str, shots: &[Given], species: Species, theirs: u32, now: i64) {
         let Some(mine) = self.near_age(false) else { return };
         let alone = self.together.live.linked.len() == 1 && self.company().len() == 1;
         // Otherwise their avatar tells it, to whoever is close enough.
@@ -191,6 +191,9 @@ impl Engine {
             if s.eggs > 0 && self.taken_oral(s.ml, now) {
                 self.close_swallow(Swallowed { eggs: u64::from(s.eggs), ..Swallowed::default() });
             }
+        }
+        if !shots.is_empty() {
+            self.scent_name(from);
         }
     }
 
@@ -564,6 +567,36 @@ mod tests {
         r.run(20);
         r.hear("Fox", gave(300, 20_000));
         assert_eq!(r.live().total, Swallowed::default());
+    }
+
+    #[test]
+    fn a_scent_only_has_the_name_of_who_said_it_was_them() {
+        let mut r = Rig::with(&["Fox"], &|s| {
+            let k = &mut s.adult.kink.more.scent;
+            (k.on, k.show, k.names) = (true, true, true);
+        });
+        let gave = |since| Close::Gave { shots: vec![Given { ml: 300, eggs: 0 }, Given { ml: 200, eggs: 0 }], species: Species::Dragon, since };
+        let scent = |r: &mut Rig| {
+            r.run(1);
+            let l = r.e.status().integrations.kink.more.clone();
+            (l.scent_by, l.scented)
+        };
+        r.e.on_param(ASS, Value::Float(0.8));
+        r.run(20);
+        // Someone finished, and the only linked partner is here. That doesn't make it theirs.
+        r.e.more_came_in(Some(20.0));
+        assert_eq!(scent(&mut r), (String::new(), 1));
+        r.run(20);
+        r.hear("Fox", gave(2_000));
+        assert_eq!(scent(&mut r), (String::new(), 1), "Fox was in someone else");
+        r.hear("Fox", gave(41_000));
+        assert_eq!(scent(&mut r), ("Fox".into(), 1), "theirs counts from one");
+        r.run(20);
+        r.hear("Fox", gave(62_000));
+        assert_eq!(scent(&mut r), ("Fox".into(), 2), "two cocks are one finish");
+        r.run(20);
+        r.e.more_came_in(None);
+        assert_eq!(scent(&mut r), (String::new(), 3), "and then someone nobody knows");
     }
 
     #[test]

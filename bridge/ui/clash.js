@@ -24,9 +24,13 @@ const clashes = (() => {
     }
     add('robot', 'Robot light', i.robot?.light_param, i.robot?.enabled, true);
     add('robot', 'Robot color', i.robot?.color_param, i.robot?.enabled && i.robot.color, true);
+    add('sweat', 'Sweat', i.sweat?.param, i.sweat?.enabled, true);
+    // One toggle may be for several spots.
+    for (const p of new Set(Object.values(a.musk?.picks ?? {}).map(plain))) add('musk', 'Musk', p, a.musk.enabled, true);
+    if (i.height.enabled) for (const p of new Set((i.height.stages?.[avId()] ?? []).filter((s) => s.does.do === 'set').map((s) => s.does.param))) add('height', 'Stages', p, true, true);
     add('pregnancy', 'Finished inside', a.pregnancy.plan?.came_param, a.pregnancy.enabled && a.pregnancy.plan?.sps);
     const swells = a.vore.enabled || !!k.enabled;
-    for (const [part, slider] of Object.entries({ ...b.sliders, balls: b.balls_param })) add('body', `${part[0].toUpperCase()}${part.slice(1)} size`, slider, true, swells, part);
+    for (const [part, slider] of Object.entries({ ...b.sliders, balls: b.balls_param })) add('body', `${part[0].toUpperCase()}${part.slice(1)} size`, slider, true, swells || (part === 'balls' && a.sps.enabled && !!r.empty), part);
     for (const [kind, name] of Object.entries(WAY)) {
       const w = a.vore[kind] ?? {}, on = a.vore.enabled && w.on;
       add('vore', `${name} size`, w.slider, on, true, PART[kind]);
@@ -36,6 +40,9 @@ const clashes = (() => {
     add('vore', 'Eaten sensor', a.vore.eaten?.sensor, a.vore.enabled && a.vore.eaten?.on);
     if (k.enabled) {
       add('kink', 'Marks', k.uses?.param, k.uses?.on, true);
+      const more = k.more ?? {}, goes = { trance: ['trance', 'Hypnosis'], red: ['spank', 'Red skin'], lips: ['marks', 'Lipstick'], hickey: ['marks', 'Hickeys'], bite: ['marks', 'Bites'], blush: ['drunk', 'Blush'],
+        drool: ['drunk', 'Drool'], hearts: ['drunk', 'Heart eyes'], slime: ['slime', 'Slime'], wax: ['wax', 'Wax'], stream: ['bladder', 'Stream'] };
+      for (const [look, param] of Object.entries(more.picks ?? {})) add('kink', goes[look]?.[1], param, more[goes[look]?.[0]]?.on, true);
       // These take turns by themselves, so together they are one.
       const held = [...['milk', 'heat'].map((x) => k[x]?.on && k[x].leak && k[x].leak_param), ...(k.pet?.on ? k.pet.list : []).map((c) => c.set.param),
         ...(k.words?.on ? k.words.list : []).map((w) => w.does === 'set' && w.set.param), ...(k.bonds?.on ? k.bonds.list : []).flatMap((x) => [x.param, ...(x.more ?? []).map((m) => m.param)])];

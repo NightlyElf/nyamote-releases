@@ -181,6 +181,8 @@ pub enum BodyDo {
     Breasts,
     Balls,
     Milk,
+    /// Until they laugh. It moves no device.
+    Tickle,
 }
 
 /// What an action does. Locks are not here on purpose: a stream never touches them.
@@ -199,6 +201,12 @@ pub enum Does {
     Grow { smaller: bool, steps: u8, per: u32 },
     /// Every connected toy. Strength in percent, under the wearer's own maximum.
     Toys { shape: Shape, strength: u8, secs: u16 },
+    /// One of the wearer's saved patterns on every connected toy.
+    Pattern { pattern: i64, strength: u8, secs: u16 },
+    /// The avatar sweats this much, with the Sweat integration.
+    Sweat { amount: u8, secs: u16 },
+    /// In heat, or rut, for so many minutes.
+    Heat { minutes: u8 },
     /// Toys again, stronger and longer for a bigger amount.
     Levels { steps: Vec<ToyStep> },
     /// Each time adds `rise` percent, which slowly falls again and drives the toys. At 100 they stop for `deny_s`.
@@ -230,15 +238,15 @@ impl Does {
     pub fn level(&self) -> Level {
         match self {
             // What the wheel or the best guess picks and what a kick sets off have a level of their own, which the engine looks up.
-            Does::Control { .. } | Does::Preset { .. } | Does::Dice | Does::Vote { .. } | Does::Grow { .. } | Does::Body { .. } | Does::Wheel { .. } | Does::Guess { .. } | Does::Auction { .. } => Level::Avatar,
-            Does::Toys { .. } | Does::Levels { .. } | Does::Edge { .. } | Does::Deny { .. } | Does::Tug { .. } | Does::Vest { .. } | Does::Estim { .. } => Level::Devices,
+            Does::Control { .. } | Does::Preset { .. } | Does::Dice | Does::Vote { .. } | Does::Grow { .. } | Does::Body { .. } | Does::Sweat { .. } | Does::Heat { .. } | Does::Wheel { .. } | Does::Guess { .. } | Does::Auction { .. } => Level::Avatar,
+            Does::Toys { .. } | Does::Pattern { .. } | Does::Levels { .. } | Does::Edge { .. } | Does::Deny { .. } | Does::Tug { .. } | Does::Vest { .. } | Does::Estim { .. } => Level::Devices,
             Does::Shock { .. } => Level::Shockers,
         }
     }
 
     /// NSFW whatever the wearer says about it.
     fn adult(&self) -> bool {
-        matches!(self, Does::Toys { .. } | Does::Levels { .. } | Does::Edge { .. } | Does::Deny { .. } | Does::Tug { .. } | Does::Guess { .. } | Does::Body { .. } | Does::Estim { .. } | Does::Shock { .. })
+        matches!(self, Does::Toys { .. } | Does::Pattern { .. } | Does::Heat { .. } | Does::Levels { .. } | Does::Edge { .. } | Does::Deny { .. } | Does::Tug { .. } | Does::Guess { .. } | Does::Body { .. } | Does::Estim { .. } | Does::Shock { .. })
     }
 
     /// It never takes the turn: other actions go on meanwhile.
@@ -274,6 +282,10 @@ impl Does {
             (Does::Vest { strength, secs }, Does::Vest { strength: b, secs: s }) => {
                 (*strength, *secs) = (COMBO.saturating_add((*strength).max(*b)).min(100), secs.saturating_add(*s).min(MAX_VEST_S));
             }
+            (Does::Pattern { pattern, strength, secs }, Does::Pattern { pattern: p, strength: b, secs: s }) if pattern == p => {
+                (*strength, *secs) = (COMBO.saturating_add((*strength).max(*b)).min(100), secs.saturating_add(*s).min(MAX_DEVICE_S));
+            }
+            (Does::Sweat { amount, secs }, Does::Sweat { amount: b, secs: s }) => (*amount, *secs) = ((*amount).max(*b), secs.saturating_add(*s).min(MAX_CONTROL_S)),
             (Does::Estim { secs, .. }, Does::Estim { secs: s, .. }) => *secs = secs.saturating_add(*s).min(MAX_DEVICE_S),
             _ => return false,
         }
@@ -282,7 +294,7 @@ impl Does {
 
     /// It takes a while, so after a break it starts over. The others are done already.
     pub fn lasts(&self) -> bool {
-        !matches!(self, Does::Preset { .. } | Does::Dice | Does::Grow { .. } | Does::Deny { .. } | Does::Body { .. } | Does::Guess { .. } | Does::Auction { .. } | Does::Shock { .. })
+        !matches!(self, Does::Preset { .. } | Does::Dice | Does::Grow { .. } | Does::Deny { .. } | Does::Body { .. } | Does::Heat { .. } | Does::Guess { .. } | Does::Auction { .. } | Does::Shock { .. })
     }
 
     fn clean(&mut self) {
@@ -298,6 +310,9 @@ impl Does {
                 *secs = (*secs).clamp(10, 300);
             }
             Does::Toys { strength, secs, .. } => (*strength, *secs) = ((*strength).min(100), (*secs).clamp(1, MAX_DEVICE_S)),
+            Does::Pattern { strength, secs, .. } => (*strength, *secs) = ((*strength).min(100), (*secs).clamp(1, MAX_DEVICE_S)),
+            Does::Sweat { amount, secs } => (*amount, *secs) = ((*amount).clamp(1, 100), (*secs).clamp(5, MAX_CONTROL_S)),
+            Does::Heat { minutes } => *minutes = (*minutes).clamp(1, 60),
             Does::Levels { steps } => {
                 steps.truncate(MAX_STEPS);
                 if steps.is_empty() {
@@ -380,6 +395,9 @@ impl StreamAction {
             Does::Grow { smaller, .. } => if smaller { "Shrink" } else { "Grow" },
             Does::Vote { .. } => "Vote",
             Does::Toys { .. } | Does::Levels { .. } => "Toys",
+            Does::Pattern { .. } => "Pattern",
+            Does::Sweat { .. } => "Sweat",
+            Does::Heat { .. } => "Heat",
             Does::Edge { .. } => "Edge",
             Does::Deny { .. } => "Deny",
             Does::Body { .. } => "Body",

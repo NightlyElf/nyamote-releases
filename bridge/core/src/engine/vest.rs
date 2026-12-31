@@ -1,10 +1,14 @@
 //! What reaches the haptic vest: viewers' touches, and what the wearer picked to feel on their body.
 
 use super::{Action, Engine};
-use crate::integrations::vest::{VestCmd, VestLink};
+use crate::integrations::vest::{At, VestCmd, VestLink};
 use crate::integrations::xsoverlay::Topic;
 use nyamote_protocol::bridge::{Vest, MAX_VEST_TOUCH, VEST_SPOTS};
 use nyamote_protocol::prefabs::CounterKind;
+
+/// This close to a finish it pulses, so far apart.
+const NEAR: f64 = 0.8;
+const EACH: i64 = 1_200;
 
 #[derive(Debug, Default)]
 pub(super) struct Felt {
@@ -18,6 +22,8 @@ pub(super) struct Felt {
     deep: u8,
     /// A viewer touched since the last quiet.
     touched: bool,
+    /// The next heavy pulse.
+    pulse_at: i64,
     /// Something from the Kinks card was felt since then.
     pub pressed: bool,
 }
@@ -101,7 +107,14 @@ impl Engine {
     }
 
     /// Every tick: what the wearer feels now. `deepest`: how deep something is, 0 to 1.
-    pub(super) fn vest_tick(&mut self, out: &mut Vec<Action>, deepest: f32) {
+    pub(super) fn vest_tick(&mut self, out: &mut Vec<Action>, deepest: f32, now: i64) {
+        let near = self.aroused().map_or(self.react.close, f64::from);
+        if self.integ.settings.vest.close && near >= NEAR && self.vest_feels() && !(0..EACH).contains(&(now - self.felt.pulse_at)) {
+            self.felt.pulse_at = now;
+            self.felt.pressed = true;
+            let level = 30 + ((near - NEAR) / (1.0 - NEAR) * 40.0) as u8;
+            out.push(Action::Vest(VestCmd::Press { at: At::Low, level, ms: 400 }));
+        }
         let v = &self.integ.settings.vest;
         let live = self.vest_feels();
         let percent = |on: bool, l: f64| if live && on { (l.clamp(0.0, 1.0) * 100.0).round() as u8 } else { 0 };
@@ -138,6 +151,23 @@ mod tests {
     use nyamote_protocol::bridge::{BridgeMsg, ServerMsg};
     use std::time::Instant;
 
+    #[test]
+    fn pulses_close_to_a_finish() {
+        for (on, close, want) in [(true, 1.0, 3), (true, 0.5, 0), (false, 1.0, 0)] {
+            let mut e = ready();
+            let mut s = e.integrations().clone();
+            (s.vest.enabled, s.vest.close) = (true, on);
+            e.set_integrations(s);
+            e.on_integration(Event::Vest(VestLink::Ready), Instant::now());
+            e.react.close = close;
+            let mut out = Vec::new();
+            for n in 0..60 {
+                e.vest_tick(&mut out, 0.0, 1_790_000_000_000 + n * 50);
+            }
+            assert_eq!(out.iter().filter(|a| matches!(a, Action::Vest(VestCmd::Press { .. }))).count(), want);
+        }
+    }
+
     fn vested() -> Engine {
         let mut e = ready();
         let mut s = e.integrations().clone();
@@ -155,7 +185,7 @@ mod tests {
 
     fn felt(e: &mut Engine, deepest: f32) -> Vec<VestCmd> {
         let mut out = Vec::new();
-        e.vest_tick(&mut out, deepest);
+        e.vest_tick(&mut out, deepest, 0);
         out.into_iter().filter_map(|a| if let Action::Vest(c) = a { Some(c) } else { None }).collect()
     }
 

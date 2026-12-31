@@ -4,7 +4,7 @@
 
 use nyamote_protocol::rules::JACKAL_HEIGHTS;
 
-use super::{button, next_jackal, Did, Ramp, Send, Step, Way, SETTLE, VRCHAT};
+use super::{button, next_jackal, Cause, Did, Ramp, Send, Step, Way, SETTLE, VRCHAT};
 use crate::engine::{Action, Engine};
 
 /// Two triggers are at least this far apart, in ms.
@@ -72,6 +72,10 @@ impl Grow {
     pub fn cut(&mut self) {
         (self.made, self.back) = (None, false);
     }
+
+    pub fn going_back(&self) -> bool {
+        self.back
+    }
 }
 
 impl Engine {
@@ -105,33 +109,36 @@ impl Engine {
         if steps == 0 || (g.base.is_some() && !g.back && clock - g.last < GAP) {
             return;
         }
-        if self.grow_by(out, steps, Way::Bigger, false) {
+        let cause = if what == Grew::Pats { Cause::Others } else { Cause::Own };
+        if self.grow_by(out, steps, Way::Bigger, cause) {
             self.kink_news(out, 60, "Growing", format!("You grow because {why}."));
         }
     }
 
     /// So many steps bigger or smaller, and later back. False: it can't go further that way, or not at all.
-    pub(in crate::engine) fn grow_by(&mut self, out: &mut Vec<Action>, steps: u8, way: Way, stream: bool) -> bool {
+    pub(in crate::engine) fn grow_by(&mut self, out: &mut Vec<Action>, steps: u8, way: Way, cause: Cause) -> bool {
         let Some(now) = self.tall().filter(|_| self.integ.settings.height.enabled) else { return false };
         if std::mem::take(&mut self.size.grow.back) {
             // From where it is, not from where it was going.
             self.size.ramp = None;
         }
         let preset = u8::try_from(self.jackal_preset()).ok().filter(|_| self.jackal().is_some() && !self.size.jackal.fine);
-        let mut moved = 0;
+        self.size.cause = cause;
+        let (mut moved, sent) = (0, out.len());
         for _ in 0..steps.min(20) {
             if self.resize(way, true, out) != Did::Moved {
                 break;
             }
             moved += 1;
         }
+        super::one_height(out, sent);
         if moved == 0 {
             return false;
         }
         let made = self.size_heading();
         let z = &mut self.size;
         z.grow.base.get_or_insert(Base { height: now, preset });
-        (z.grow.made, z.grow.off, z.grow.last, z.grow.stream) = (made, None, z.clock, stream);
+        (z.grow.made, z.grow.off, z.grow.last, z.grow.stream) = (made, None, z.clock, matches!(cause, Cause::Stream { .. }));
         z.steps += u32::from(way == Way::Bigger) * moved;
         true
     }
@@ -200,7 +207,7 @@ impl Engine {
             return self.size.grow.forget();
         }
         let from = tall.clamp(VRCHAT.0, VRCHAT.1);
-        self.size.ramp = Some(Ramp { from, to, cur: from, way, start: clock, ms: over, sent_at: clock, mine: true });
+        self.size.ramp = Some(Ramp { from, to, cur: from, way, start: clock, ms: over, sent_at: clock, mine: true, pulses: 0, pulse: 0 });
         self.size.grow.made = Some(to);
     }
 
@@ -357,7 +364,8 @@ mod tests {
         is(&mut e, 2.0);
         assert!(grow(&mut e, Grew::Came).is_empty(), "off at first");
         kinky(&mut e, |g| (g.came, g.eat, g.stomp) = (2, 1, 0));
-        assert_eq!(grow(&mut e, Grew::Came).len(), 2);
+        let two = grow(&mut e, Grew::Came);
+        assert!(two.len() == 1 && (two[0] - 2.42).abs() < 0.001, "two steps, one message: {two:?}");
         assert_eq!(tall(&e), 2.42);
         assert!(grow(&mut e, Grew::Ate).is_empty(), "not so soon");
         live(&mut e, 6_000);

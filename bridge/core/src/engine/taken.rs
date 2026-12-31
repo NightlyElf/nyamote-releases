@@ -184,6 +184,10 @@ impl Engine {
 
     fn taken_write(&mut self, out: &mut Vec<Action>, start: i64, hole: &str, times: u32, ml: f64) {
         if self.sps.book.inside(start, hole, times, ml) {
+            if times > 0 {
+                self.musk_inside(hole, ml);
+                self.more_came_in(Some(ml));
+            }
             if oral(hole) {
                 self.close_swallow(Swallowed { cum: ml, ..Swallowed::default() });
             }

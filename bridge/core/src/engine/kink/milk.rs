@@ -7,7 +7,7 @@ use nyamote_protocol::rules::is_reserved;
 use nyamote_protocol::value::ParamKind;
 use nyamote_protocol::ParamInfo;
 
-use super::super::hold::Hold;
+use super::super::hold::Who;
 use super::super::{plain, Action, Engine};
 use super::{By, KinkSettings, Topic};
 
@@ -44,7 +44,6 @@ pub(super) struct Tie {
     /// How full each side is, and what its gauge said last. `None`: the avatar was loaded since.
     sides: Option<[f64; 2]>,
     seen: Option<[f64; 2]>,
-    hold: Hold,
     wrote_at: i64,
     moved_at: i64,
     pulled_at: Option<i64>,
@@ -101,7 +100,7 @@ impl Engine {
     }
 
     /// One of the gauges, while they are ours.
-    pub(super) fn milk_has(&self, name: &str) -> bool {
+    pub(in crate::engine) fn milk_has(&self, name: &str) -> bool {
         self.kink.tie.gauges.as_ref().is_some_and(|g| g.iter().any(|n| n == name))
     }
 
@@ -119,10 +118,10 @@ impl Engine {
 
     fn milk_gauges(&mut self, out: &mut Vec<Action>, cfg: &KinkSettings, quiet: bool) {
         let from = out.len();
-        let (Some(a), k) = (self.avatar.as_mut(), &mut self.kink) else { return };
+        let (Some(a), k, holds) = (self.avatar.as_mut(), &mut self.kink, &mut self.holds) else { return };
         let (now, t) = (k.now, &mut k.tie);
         let names = t.gauges.clone().filter(|_| !k.closing);
-        t.hold.back(a, out, |n| !names.iter().flatten().any(|g| g == n));
+        holds.back(Who::Milk, a, out, |n| !names.iter().flatten().any(|g| g == n));
         let Some(names) = names else {
             (t.sides, t.seen) = (None, None);
             return self.kink_tell(out, from);
@@ -156,7 +155,7 @@ impl Engine {
         if !quiet && !(0..WRITE_EVERY).contains(&(now - t.wrote_at)) && !(0..AFTER_MOVE).contains(&(now - t.moved_at)) {
             t.wrote_at = now;
             for (n, v) in names.iter().zip(sides) {
-                t.hold.set(a, out, n, |_| v as f32, now);
+                holds.set(Who::Milk, a, out, n, |_| v as f32, now);
             }
         }
         (t.sides, t.seen) = (Some(sides), Some(read(a)));

@@ -199,7 +199,7 @@ impl Engine {
     }
 
     /// Where the wearer has a slider, also while a swelling or a kink moves it.
-    fn own_size(&self, name: &str) -> Option<f32> {
+    pub(super) fn own_size(&self, name: &str) -> Option<f32> {
         let a = self.avatar.as_ref()?;
         self.vore.book.was.get(&a.id).and_then(|w| w.get(name).copied()).or_else(|| self.kink_own(name)).or_else(|| Some(a.values.get(name)?.as_f32()))
     }

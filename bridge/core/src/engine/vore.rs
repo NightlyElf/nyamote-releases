@@ -17,6 +17,7 @@ use super::cum::plain;
 use super::sps::chat_line;
 use super::{Action, Engine, OscOut, UiEvent};
 use crate::depth::{Zone, ZoneKind};
+use crate::shape::Part;
 use crate::integrations::xsoverlay::Topic;
 use crate::vore::{self, clean_name, own, Book, Past, PastTrip, Prey, Sum, VoreSettings, AWARDS, STRUGGLE_MS};
 
@@ -657,6 +658,10 @@ impl Engine {
             } else {
                 v.told.remove(&name);
             }
+            if self.holds.firm(a, &name) {
+                self.holds.choose(a, &name, value);
+                continue;
+            }
             let is = a.values.get(&name).map(|x| x.as_f32());
             let near = is.is_some_and(|x| x == value.as_f32() || (to > 0.0 && kind == ParamKind::Float && (x - to).abs() < NEAR));
             if !near || again {
@@ -722,6 +727,7 @@ impl Engine {
             self.vore.next_struggle = now + STRUGGLE_EVERY.start;
         }
         self.vore.loaded_at.get_or_insert(now);
+        self.balls_tick(out, now);
         if !self.vore_cfg().enabled {
             if !self.vore.asks.is_empty() || !self.vore.waits.is_empty() || !self.vore.opened.is_empty() {
                 self.vore_quiet(out);
@@ -732,7 +738,7 @@ impl Engine {
             self.vore.size = [0.0; KINDS];
             self.vore.felt = 0.0;
             // Swelling and milk move the same sliders, and the wearer's own values are kept here.
-            let moves = !self.vore.book.was.is_empty() || !self.vore.told.is_empty() || self.kink_grows();
+            let moves = !self.vore.book.was.is_empty() || !self.vore.told.is_empty() || self.kink_grows() || self.balls_move();
             if moves && self.vore_move(out, &VoreSettings::default(), now) {
                 out.push(Action::SaveVore(Box::new(self.vore.book.clone())));
             }
@@ -870,6 +876,13 @@ impl Engine {
         if self.avatar.as_ref().is_none_or(|a| a.params.is_empty()) {
             return false;
         }
+        // Balls that aren't full: the rest goes on from a smaller size.
+        let drained = self.balls_share();
+        let alone = drained.as_ref().is_some_and(|(n, _)| !want.contains_key(n));
+        if let Some((name, _)) = &drained {
+            want.entry(name.clone()).or_insert((0.0, 1.0));
+        }
+        let picked = self.balls_picked();
         let v = &mut self.vore;
         let again = v.loaded_at.is_some_and(|t| v.resent < RESEND.len() && now - t >= RESEND[v.resent]);
         if again {
@@ -878,15 +891,22 @@ impl Engine {
         self.vore_tell(out, cfg, again);
         let Some(a) = self.avatar.as_mut() else { return false };
         let v = &mut self.vore;
-        let mut changed = false;
+        let mut changed = picked;
         let was = v.book.was.entry(a.id.clone()).or_default();
         for name in want.keys() {
             if !was.contains_key(name) {
-                was.insert(name.clone(), a.values.get(name).map_or(0.0, |x| x.as_f32()).clamp(0.0, 1.0));
+                let own = self.holds.owned(a, name).or_else(|| a.values.get(name).copied());
+                was.insert(name.clone(), own.map_or(0.0, |x| x.as_f32()).clamp(0.0, 1.0));
                 changed = true;
             }
         }
-        let mut write = |name: &str, to: f32, force: bool, values: &mut BTreeMap<String, Value>| {
+        let before = out.len();
+        let holds = &mut self.holds;
+        let mut write = |name: &str, to: f32, force: bool, a: &mut super::Avatar| {
+            if holds.firm(a, name) {
+                return holds.choose(a, name, Value::Float(to));
+            }
+            let values = &mut a.values;
             let is = values.get(name).map(|x| x.as_f32());
             if !force && is.is_some_and(|x| (x - to).abs() < NEAR) {
                 return;
@@ -902,15 +922,16 @@ impl Engine {
         let extra = v.extra;
         let base = |name: &str, own: f32| if under && name == PREG_EXTRA { extra } else { own };
         for (name, (size, full)) in &want {
-            let from = base(name, was[name]);
+            let share = drained.as_ref().filter(|d| d.0 == *name).map_or(1.0, |d| d.1);
+            let from = base(name, was[name]) * share;
             let to = from + (full.max(from) - from) * *size as f32;
-            write(name, to.clamp(0.0, 1.0), again, &mut a.values);
+            write(name, to.clamp(0.0, 1.0), again, a);
         }
         let back: Vec<(String, f32)> = was.iter().filter(|(n, _)| !want.contains_key(*n)).map(|(n, x)| (n.clone(), *x)).collect();
         for (name, own) in back {
             // Not there any more: nothing to put back.
             if a.params.contains_key(&name) && !(taken && name == PREG_EXTRA) {
-                write(&name, base(&name, own), true, &mut a.values);
+                write(&name, base(&name, own), true, a);
             }
             was.remove(&name);
             changed = true;
@@ -918,6 +939,10 @@ impl Engine {
         if was.is_empty() {
             v.book.was.remove(&a.id);
         }
+        let told = self.found.slider(Part::Balls).and_then(|n| out[before..].iter().rev().find_map(|x| match x {
+            Action::Osc(OscOut::Param { name, value }) if name == n => Some(value.as_f32()),
+            _ => None,
+        }));
         // Panels hear where a slider came to rest, not every step on the way.
         let resting = !out.iter().any(|x| matches!(x, Action::Osc(OscOut::Param { name, .. }) if v.untold.contains(name)));
         if resting && !v.untold.is_empty() {
@@ -929,6 +954,7 @@ impl Engine {
                 }
             }
         }
+        self.balls_moved(alone, told);
         changed
     }
 
@@ -1033,8 +1059,8 @@ impl Engine {
         self.vore.size = [0.0; KINDS];
         self.vore.moved_at = 0;
         let now = self.vore.now;
-        self.vore_move(&mut out, &VoreSettings::default(), now);
-        if self.vore_cfg().enabled || self.kink.live != Default::default() {
+        let changed = self.vore_move(&mut out, &VoreSettings::default(), now);
+        if changed || self.vore_cfg().enabled || self.kink.live != Default::default() {
             out.push(Action::SaveVore(Box::new(self.vore.book.clone())));
         }
         out

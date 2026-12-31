@@ -3,12 +3,12 @@
 
 use nyamote_protocol::prefabs::words;
 use nyamote_protocol::rules::is_reserved;
-use nyamote_protocol::value::{ParamKind, Value};
+use nyamote_protocol::value::ParamKind;
 use nyamote_protocol::ParamInfo;
 use serde::{Deserialize, Serialize};
 
 use super::cum::plain;
-use super::hold::Hold;
+use super::hold::Who;
 use super::{Action, Engine};
 use crate::species::{self, Species};
 
@@ -96,7 +96,6 @@ fn find<'a>(params: impl Iterator<Item = &'a ParamInfo>, of: &[&str], not: &[&st
 #[derive(Debug, Default)]
 pub(super) struct Robot {
     live: RobotLive,
-    hold: Hold,
     /// How strong a toy or depth is, 0 to 1, followed slowly.
     level: f64,
     /// Where in a beat.
@@ -147,25 +146,9 @@ impl Engine {
         self.robot.live.words
     }
 
-    /// The lights are ours now: viewers can't set them.
-    pub(super) fn robot_holds(&self, name: &str) -> bool {
-        self.robot.live.on && self.avatar.as_ref().is_some_and(|a| self.robot.hold.has(a, name))
-    }
-
     /// A viewer's change got through.
     pub(super) fn robot_touched(&mut self) {
         self.robot.touched = true;
-    }
-
-    /// A value from VRChat of something we hold: an echo of ours, or the wearer's new choice for later.
-    pub(super) fn robot_param(&mut self, name: &str, value: Value) -> bool {
-        if !self.robot_holds(name) {
-            return false;
-        }
-        if let Some(a) = &self.avatar {
-            self.robot.hold.told(a, name, value);
-        }
-        true
     }
 
     /// Called every ~50 ms. True when the window has something new to show.
@@ -230,14 +213,14 @@ impl Engine {
 
     fn robot_set(&mut self, out: &mut Vec<Action>, name: &str, to: impl Fn(f32) -> f32, now: i64) {
         if let Some(a) = self.avatar.as_mut() {
-            self.robot.hold.set(a, out, name, |own| to(own).clamp(0.0, 1.0), now);
+            self.holds.set(Who::Robot, a, out, name, |own| to(own).clamp(0.0, 1.0), now);
         }
     }
 
     /// The wearer's own values again, for the ones on this avatar that `which` picks.
     fn robot_back(&mut self, out: &mut Vec<Action>, which: impl Fn(&str) -> bool) {
         let Some(a) = self.avatar.as_mut() else { return };
-        let back = self.robot.hold.back(a, out, which);
+        let back = self.holds.back(Who::Robot, a, out, which);
         self.tell_server(back);
     }
 
@@ -300,6 +283,7 @@ pub(super) fn body(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use nyamote_protocol::Value;
     use super::super::tests::{desc_with, ready};
     use super::super::OscOut;
     use super::*;
@@ -379,14 +363,14 @@ mod tests {
         let v = r.run(5_000, "ban_emission");
         assert!(v.iter().any(|v| *v > 0.85) && v.iter().any(|v| *v < 0.3), "{v:?}");
         assert!(v.len() <= 51);
-        assert!(r.e.status.integrations.robot.on && r.e.robot_holds("ban_emission") && !r.e.robot_holds("Hat"));
+        assert!(r.e.status.integrations.robot.on && r.e.in_use("ban_emission") && !r.e.in_use("Hat"));
         assert_eq!(r.run(500, "ban_lightning"), [0.0; 0]);
         // Half a turn at most, from the wearer's own.
         assert_eq!(r.e.avatar_value("ban_hue"), Some(Value::Float(0.75)));
         r.e.set_safe_mode(true);
         assert_eq!(r.run(100, "ban_emission"), [0.5]);
         assert_eq!(r.e.avatar_value("ban_hue"), Some(Value::Float(0.5)));
-        assert!(!r.e.robot_holds("ban_emission"));
+        assert!(!r.e.in_use("ban_emission"));
         r.e.set_safe_mode(false);
         assert!(!r.run(1_000, "ban_emission").is_empty());
         let mut out = Vec::new();
@@ -444,7 +428,7 @@ mod tests {
         r.e.on_param("ban_emission", Value::Float(v[0]));
         assert!(r.run(200, "ban_hue").is_empty());
         r.e.on_param("ban_emission", Value::Int(i32::MAX));
-        assert_eq!(r.e.robot.hold.owned(r.e.avatar.as_ref().unwrap(), "ban_emission"), Some(Value::Float(1.0)));
+        assert_eq!(r.e.holds.owned(r.e.avatar.as_ref().unwrap(), "ban_emission"), Some(Value::Float(1.0)));
         r.e.on_param("ban_emission", Value::Float(0.07));
         r.e.status.integrations.heart_rate = None;
         let v = r.run(5_000, "ban_emission");

@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::time::{Duration, Instant};
 
-use nyamote_protocol::bridge::{BridgeMsg, EstimLive, EstimStep, LinkKind, NoticeLevel, PlayAct, ServerMsg, ShockAction, StopReason, Toy, VoreKind};
+use nyamote_protocol::bridge::{BridgeMsg, EstimLive, EstimStep, LinkKind, NoticeLevel, PatternShape, PlayAct, ServerMsg, ShockAction, StopReason, Toy, VoreKind};
 use nyamote_protocol::close::{Close, Given};
-use nyamote_protocol::kink::{Answer, HeatKind, KinkAct, KinkWho, SwellPart};
+use nyamote_protocol::kink::{Answer, FootTouch, HeatKind, KinkAct, KinkWho, SwellPart, WorshipWith};
 use nyamote_protocol::tuning::Tuning;
 use nyamote_protocol::{Access, ParamInfo, ParamKind, Value};
 use rand::rngs::StdRng;
@@ -19,7 +19,7 @@ use super::*;
 use crate::integrations::coyote::EstimCmd;
 use crate::integrations::locks::{LockFound, LockService};
 use crate::integrations::vest::{VestCmd, VestLink};
-use crate::integrations::{Event, IntegrationSettings, ToySource};
+use crate::integrations::{Event, IntegrationSettings, Stage, StageBy, StageDoes, ToySource};
 use crate::nearby::Signal;
 use crate::speech::size::Way;
 use crate::speech::teach::{Learned, Target, What};
@@ -35,7 +35,7 @@ const NAMES: &[&str] = &[
     "Nyamote/Vore/Eaten", "Nyamote/Vore/Open", "Nyamote/Near/Out", "Nyamote/Near/In", "Nyamote/Near/Mouth",
     "Nyamote/Near/Yes", "Nyamote/Near/Share", "Nyamote/Near/Partner", "Nyamote/Near/Auto", "Nyamote/Near/Linked", "Nyamote/Near/Pattern",
     "Nyamote/Feet/Near", "Nyamote/Feet/Giant", "Nyamote/Feet/On", "Nyamote/Feet/Cock", "Nyamote/Feet/StepL", "Nyamote/Feet/RubL", "Nyamote/Feet/KissR", "Nyamote/Feet/JobL",
-    "Nyamote/Feet/HandL", "Nyamote/Feet/Mouth", "OGB/Orf/Steppies/PenOthers", "VelocityMagnitude", "Nyamote/Womb/Species", "VF12_Prey", "VF12_Carrier", "VF12_Squirm",
+    "Nyamote/Feet/HandL", "Nyamote/Feet/Mouth", "Nyamote/Feet/TickleL", "Nyamote/Feet/TickleR", "OGB/Orf/Steppies/PenOthers", "VelocityMagnitude", "Nyamote/Womb/Species", "VF12_Prey", "VF12_Carrier", "VF12_Squirm",
     "VF12_Churn", "GetVored", "ZArousal", "Zlockarousal", "ZisStimulated", "ZisStimulatedDick", "SoftCap", "ZLockErection", "ShaftErection", "THROB", "DickState", "Chonker", "OGB/Pen/Shaft/TouchOthers", "Cock_Cum", "Cock_Throb", "Condom_Toggle", "Condom_Cum", "Condom_Fill", "Condom_Fill_Toggle", "Emission", "Emission_Hue", "VF31_Cock_Stream", "VF31_Cock_Shoot", "TWEmergencyStop", "Pregnancy/Stage", "Pregnancy/Active",
     "Pregnancy/AppActive", "Pregnancy/AppHeartbeat", "Pregnancy/BellyExtra", "Pregnancy/BabyCount", "Pregnancy/Labor", "Pregnancy/Fertile",
     "Pregnancy/FertileLevel", "Pregnancy/FetalMovement", "Pregnancy/HideBelly", "Pregnancy/Visibility", "Pregnancy/Waiting",
@@ -43,10 +43,15 @@ const NAMES: &[&str] = &[
     "OGB/Pen/Shaft/PenOthers", "OGB/Pen/Shaft/PenSelf", "OGB/Orf/Pussy/PenOthers", "OGB/Orf/Pussy/PenOthersNewTip",
     "OGB/Orf/Pussy/PenOthersNewRoot", "OGB/Orf/A/PenOthers", "OGB/Orf/Mouth/PenOthers", "OGB/Pen/HorseCock/PenOthers",
     "TPS_Internal/Orf/Old/Depth_In", "VRCOSC/Heartrate/Value", "GN_MilkL_Gauge", "GN_MilkR_Gauge", "GN_Milk_Estrus", "NipSuckL", "LSqueezeL", "LSqueezeR", "MilkiesR", "Lactating", "AllowLactate", "Leash_IsGrabbed", "Leash_Stretch", "Leash_Angle", "_ShockButton_Pressed", "a b/c\n",
-    "JackalOSCScale", "JackalOSCScaleSpeed", "JackalOSCFineTune",
+    "JackalOSCScale", "JackalOSCScaleSpeed", "JackalOSCFineTune", "Cooki/SweatAmount", "Cooki/SweatAuto", "Cooki/SweatEnable", "Musk", "NSFW/Wolf Cock Menu/Effects/Ball Musk", "Pheromone_Breath_Toggle", "THE MUSK SYSTEM/LOWER/LEFT PAW", "Nyamote/Spurt",
+    "Pheromone_Breath_Intensity", "AssBlush", "Blush", "Drool", "Ahegao", "Hickey", "zhomo_kiss", "Slime", "Tentacles", "Wax", "Piss", "assSlap/clapL", "superneko.realkiss.contact.mouth", "Nyamote/Kink/SlapL", "Nyamote/Kink/SlapR",
+    "Nyamote/Kink/MouthNeck", "Nyamote/Kink/DripBelly", "Nyamote/Kink/Trance", "Nyamote/Kink/MarkNeck", "Nyamote/Kink/Slime", "Nyamote/Kink/WaxBelly",
 ];
 const PEOPLE: &[&str] = &["Zzfoxy", "Zzwolf ♡", "Zz\u{202e}bad", "ZzVeryLongNameThatGoesOnAndOnAndOnAndOnAndOnAndOnAndOnAndOn"];
 const WORDS: &[&str] = &["", " ", "on", "sh1", "bp:0", "lv:x", "{inside} {time} {stage} {total}", "{week}{babies}{left}", "♡♡♡", "x\n\ny"];
+
+/// The avatar that is put on at first.
+const WORN: &str = "avtr_3e1f0c2a-7b31-4d6e-9a0b-1234567890ab";
 
 struct Fuzz {
     r: StdRng,
@@ -63,6 +68,8 @@ struct Fuzz {
     count: BTreeMap<String, u32>,
     /// Ticks since a button of Jackal went down.
     button: Option<u32>,
+    /// Since when feet, slaps or wax run toys without a real rest, and when they last did.
+    touched: Option<(i64, i64)>,
 }
 
 fn strings(v: &Json, out: &mut BTreeSet<String>) {
@@ -101,7 +108,7 @@ impl Fuzz {
             words: words.into_iter().collect(),
             toys: BTreeMap::new(),
             count: BTreeMap::new(),
-            button: None,
+            button: None, touched: None,
         };
         f.whole();
         f
@@ -130,18 +137,35 @@ impl Fuzz {
         s.vest.enabled = true;
         s.speech.enabled = true;
         s.adult.kink.enabled = true;
-        s.adult.kink.collar.punish = crate::kink::Deal { buzz: 100, buzz_s: 30, shocker: "sh1".into(), act: ShockAction::Shock, power: 100, ms: 60_000, lock_min: 300, estim: 100, estim_s: 255 };
+        (s.adult.sps.enabled, s.adult.sps.reacts.empty) = (true, true);
+        s.adult.musk.enabled = true;
+        s.adult.musk.picks = [(super::musk::Spot::Rear, f.name())].into();
+        s.adult.kink.collar.punish = crate::kink::Deal { buzz: 100, buzz_s: 30, shocker: "sh1".into(), act: ShockAction::Shock, pattern: 7, power: 100, ms: 60_000, lock_min: 300, estim: 100, estim_s: 255 };
         (s.adult.kink.ask.who, s.adult.kink.ask.slow, s.adult.kink.care.minutes) = (KinkWho::Everyone, 150, 0);
         let k = &mut s.adult.kink;
         k.steps = crate::kink::StepCfg {
-            on: true, bigger: false, vest: true, toys: true, toys_power: 255, estim: true, estim_power: 255, shock: true, shocker: "sh1".into(), act: ShockAction::Shock, power: 255, ms: 60_000, ..Default::default()
+            on: true,
+            bigger: false,
+            hurt: crate::kink::Hurt { vest: true, toys: true, toys_power: 255, estim: true, estim_power: 255, shock: true, shocker: "sh1".into(), act: ShockAction::Shock, power: 255, ms: 60_000 },
+            ..Default::default()
         };
         (k.feet.on, k.feet.toys, k.feet.power) = (true, true, 255);
+        (k.feet.panel, k.feet.touch, k.feet.panel_toys, k.feet.panel_power, k.feet.panel_estim, k.feet.panel_estim_power) = (true, KinkWho::Everyone, true, 255, true, 255);
+        (k.feet.laugh.param, k.feet.react.param) = (f.name(), f.name());
         (k.collar.on, k.worship.on, k.worship.auto, k.worship.max_min) = (true, true, true, 255);
-        s.adult.kink.words.list = [crate::kink::WordDoes::Set, crate::kink::WordDoes::Buzz, crate::kink::WordDoes::Free, crate::kink::WordDoes::Stop]
+        let hurt = k.steps.hurt.clone();
+        let m = &mut k.more;
+        (m.trance.on, m.trance.minutes, m.trance.who) = (true, 1, KinkWho::Everyone);
+        (m.spank.on, m.spank.hurt, m.wax.on, m.wax.hurt) = (true, hurt.clone(), true, hurt);
+        (m.marks.on, m.scent.on, m.scent.names, m.drunk.on) = (true, true, true, true);
+        (m.exposed.on, m.exposed.when) = (true, vec![crate::kinky::Exposed { param: f.name(), off: true }]);
+        (m.slime.on, m.slime.who, m.slime.secs, m.bladder.on, m.bladder.who, m.bladder.hours) = (true, KinkWho::Everyone, 0, true, KinkWho::Everyone, 0);
+        m.picks = [(crate::kinky::Look::Hearts, f.name())].into();
+        s.adult.kink.words.list = [crate::kink::WordDoes::Set, crate::kink::WordDoes::Buzz, crate::kink::WordDoes::Free, crate::kink::WordDoes::Stop, crate::kink::WordDoes::Trance, crate::kink::WordDoes::Wake]
             .map(|does| crate::kink::Word { phrase: "word".into(), does, set: crate::kink::Set { param: f.name(), value: 1.0, secs: 3 }, power: 255, secs: 255 })
             .to_vec();
         s.adult.kink.bonds.list = (0..4).map(|id| crate::kink::BondItem { id, name: "Bond".into(), param: f.name(), value: 1.0, max_min: 60_000, more: vec![crate::kink::Also { param: f.name(), value: 1.0 }] }).collect();
+        s.height.stages = [(WORN.to_owned(), (0..8).map(|_| f.stage()).collect())].into();
         let mut j = serde_json::to_value(&s).unwrap();
         let mut all = Vec::new();
         leaves(&j, String::new(), &mut all);
@@ -153,7 +177,7 @@ impl Fuzz {
         let mut s: IntegrationSettings = serde_json::from_value(j).unwrap();
         s.streaming = f.streaming();
         let mut d = f.avatar();
-        d.id = Some("avtr_3e1f0c2a-7b31-4d6e-9a0b-1234567890ab".into());
+        d.id = Some(WORN.into());
         for name in ["_ShockButton_Pressed", "Pregnancy/Stage", "Pregnancy/Active", "OGB/Orf/Pussy/PenOthers", "OGB/Pen/Shaft/PenOthers"] {
             let kind = if name.starts_with("OGB") || name.ends_with("Stage") { ParamKind::Float } else { ParamKind::Bool };
             d.params.retain(|p| p.name != name);
@@ -186,12 +210,23 @@ impl Fuzz {
         f.check(&out);
     }
 
+    fn stage(&mut self) -> Stage {
+        let does = if self.r.gen_bool(0.8) { StageDoes::Set { param: self.name(), value: *[-1.0, 0.0, 0.5, 1.0, 3.0, 900.0].choose(&mut self.r).unwrap() } } else { StageDoes::Look { look: self.r.gen_range(0..3), back: self.r.gen::<bool>().then_some(1) } };
+        let by = *[StageBy::Height, StageBy::Heart, StageBy::Arousal, StageBy::Sweat].choose(&mut self.r).unwrap();
+        Stage { by, from: *[0.0, 0.5, 1.7, 3.0, 50.0, 120.0].choose(&mut self.r).unwrap(), up: self.r.gen(), does }
+    }
+
     /// Actions of every kind, right to the limits and over them.
     fn streaming(&mut self) -> crate::stream::StreamSettings {
         use crate::stream::{BodyDo, Does, Goal, GoalStep, Kind, Level, Platform, Shape, StreamAction, Supporters, ToyStep, When};
         let actions = (0..20)
             .map(|id| {
                 let does = match if id > 15 { id } else { id % 14 } {
+                    13 => match self.r.gen_range(0..3) {
+                        0 => Does::Pattern { pattern: self.r.gen_range(0..3), strength: self.r.gen(), secs: self.r.gen_range(0..30) },
+                        1 => Does::Sweat { amount: self.r.gen(), secs: self.r.gen_range(0..30) },
+                        _ => Does::Heat { minutes: self.r.gen_range(0..3) },
+                    },
                     0 | 1 => Does::Control { param: self.name(), value: self.float(), secs: self.r.gen_range(0..30) },
                     2 => Does::Toys { shape: *[Shape::Steady, Shape::Pulse, Shape::Wave, Shape::Climb].choose(&mut self.r).unwrap(), strength: self.r.gen(), secs: self.r.gen_range(0..30) },
                     3 => Does::Vest { strength: self.r.gen(), secs: 3 },
@@ -346,7 +381,10 @@ impl Fuzz {
         let toy = (*["bp:0", "lv:x", "bp:9"].choose(&mut self.r).unwrap()).to_owned();
         let (kind, link) = (*VoreKind::ALL.choose(&mut self.r).unwrap(), if self.r.gen() { LinkKind::Panel } else { LinkKind::Partner });
         let who = format!("w{}", self.r.gen_range(0..4));
-        match self.r.gen_range(0..34) {
+        match self.r.gen_range(0..35) {
+            34 => ServerMsg::Patterns {
+                list: (0..self.r.gen_range(0..4)).map(|id| PatternShape { id, name: "Hill".into(), ms: *[0, 1, 2_000, u32::MAX].choose(&mut self.r).unwrap(), steps: (0..self.r.gen_range(0..300)).map(|_| self.r.gen()).collect() }).collect(),
+            },
             29 => ServerMsg::TogetherCode { code: self.r.gen_bool(0.8).then(|| self.r.gen()) },
             31 => ServerMsg::CameTogether { names: (0..self.r.gen_range(0..4)).map(|_| self.person()).collect(), first: self.r.gen() },
             32 | 33 => ServerMsg::Close { from: self.person(), what: self.close() },
@@ -449,9 +487,13 @@ impl Fuzz {
         }
     }
 
+    fn with(&mut self) -> WorshipWith {
+        *[WorshipWith::Any, WorshipWith::Hands, WorshipWith::Mouth, WorshipWith::Both].choose(&mut self.r).unwrap()
+    }
+
     fn kink_act(&mut self) -> KinkAct {
         let id = self.r.gen_range(0..9);
-        match self.r.gen_range(0..13) {
+        match self.r.gen_range(0..25) {
             0 => KinkAct::Inflate { part: *SwellPart::ALL.choose(&mut self.r).unwrap() },
             1 => KinkAct::Milk,
             2 => KinkAct::Command { id },
@@ -461,14 +503,20 @@ impl Fuzz {
             6 => KinkAct::Reward,
             7 => KinkAct::Punish,
             8 => KinkAct::Answer { say: *[Answer::Yes, Answer::NotYet, Answer::Denied].choose(&mut self.r).unwrap() },
-            9 | 10 => KinkAct::Worship { mins: self.r.gen() },
+            9 | 10 => KinkAct::Worship { mins: self.r.gen(), with: self.with() },
+            12 => KinkAct::Order { with: self.with() },
+            13..=16 => KinkAct::Foot { how: *[FootTouch::Rub, FootTouch::Tickle, FootTouch::Kiss].choose(&mut self.r).unwrap() },
             11 => KinkAct::EndWorship,
+            17 | 18 => KinkAct::Trance,
+            19 => KinkAct::Wake,
+            20 | 21 => KinkAct::Slime { on: self.r.gen_bool(0.7) },
+            22 | 23 => KinkAct::Bladder { hold: self.r.gen() },
             _ => KinkAct::Left,
         }
     }
 
     fn kink(&mut self) -> KinkCmd {
-        match self.r.gen_range(0..14) {
+        match self.r.gen_range(0..24) {
             0 => KinkCmd::Swell { part: *SwellPart::ALL.choose(&mut self.r).unwrap() },
             1 => KinkCmd::Deflate,
             2 => KinkCmd::Milk,
@@ -481,6 +529,11 @@ impl Fuzz {
             12 => KinkCmd::Came,
             13 => KinkCmd::Care { on: self.r.gen_bool(0.3) },
             14 => KinkCmd::EndWorship,
+            16 | 17 => KinkCmd::Trance { on: self.r.gen() },
+            18 => KinkCmd::Slime { on: self.r.gen() },
+            19 | 20 => KinkCmd::Drink,
+            21 => KinkCmd::Go,
+            22 => KinkCmd::Clean,
             _ => KinkCmd::Reset,
         }
     }
@@ -736,7 +789,9 @@ impl Fuzz {
                     self.felt(&some, was);
                     let slow = some.iter().filter(|a| matches!(a, Action::Osc(OscOut::Height(_)))).count();
                     assert!(slow <= 1, "{slow} heights at once");
-                    assert!(some.iter().all(|a| !matches!(a, Action::Osc(OscOut::Height(m)) if !(0.1..=100.0).contains(m))), "a height VRChat doesn't take");
+                    assert!(some.iter().all(|a| !matches!(a, Action::Osc(OscOut::Height(m)) if !(0.1..=100.0).contains(m))), "a height VRChat doesn't take: {some:?}");
+                    // Here and not after all ticks: a break can begin at any of them.
+                    self.estim(&some);
                     self.button(&some);
                     if let Some(n) = &mut self.button {
                         *n += 1;
@@ -772,7 +827,9 @@ impl Fuzz {
         }
         if !quiet {
             self.felt(&out, false);
+            self.estim(&out);
         }
+        assert!(self.e.devices_allowed() || !self.e.integ.estim_active, "the box still runs");
         self.check(&out);
     }
 
@@ -785,6 +842,16 @@ impl Fuzz {
                 Action::Vest(VestCmd::Touch { .. } | VestCmd::Headpat | VestCmd::Boop) => assert!(was || self.e.devices_allowed() || !still, "{a:?}"),
                 Action::Vest(VestCmd::Belly(1..) | VestCmd::Deep(1..) | VestCmd::Heart(1..)) => assert!(was || !still, "{a:?}"),
                 _ => {}
+            }
+        }
+    }
+
+    /// The box is never told more than the wearer allows, or anything while devices rest.
+    fn estim(&self, out: &[Action]) {
+        for a in out {
+            if let Action::Estim(EstimCmd::Strength { channel, strength }) = a {
+                let max = self.e.integrations().adult.coyote.max[usize::from(*channel)];
+                assert!(*strength <= max && (self.e.devices_allowed() || !self.e.integ.estim_active), "{a:?} of {max}");
             }
         }
     }
@@ -811,6 +878,17 @@ impl Fuzz {
             assert!(!self.e.on_break(), "it runs in a break: {d:?}");
         }
         assert!(!self.e.caring() || self.e.fading() || self.e.integ.toy_levels.is_empty(), "a toy runs in aftercare");
+        if let Some(a) = &self.e.avatar {
+            self.e.holds.check(a);
+        }
+        self.e.balls_check(out);
+        self.e.more_check();
+        if self.e.touch_moves() {
+            // A pulse may end a little after its last sign, and the clock jumps.
+            let from = self.touched.filter(|t| (0..8_500).contains(&(self.now - t.1))).map_or(self.now, |t| t.0);
+            assert!(self.now - from < 45_000, "toys run without a rest by someone's avatar");
+            self.touched = Some((from, self.now));
+        }
         if self.e.on_break() || self.e.denied() {
             // The stream's own no stops them with the next tick.
             assert!(self.e.integ.toy_levels.is_empty() || self.e.stops_next(), "a toy runs while it must not: break {}, answer {}, {:?}", self.e.on_break(), self.e.calm_denied(), self.e.integ.toy_levels);
@@ -834,9 +912,6 @@ impl Fuzz {
                     assert!(level.is_finite() && (0.0..=1.0).contains(level), "{a:?}");
                     assert!((0.0..=*level).contains(&self.e.toy_out(*level)), "easing makes it stronger");
                     self.toys.insert((toy.clone(), *function), *level);
-                }
-                Action::Estim(EstimCmd::Strength { channel, strength }) => {
-                    assert!(self.e.devices_allowed() && *strength <= s.adult.coyote.max[usize::from(*channel)], "{a:?}");
                 }
                 Action::Haptic(l) | Action::Ogb(l) => assert!(l.is_finite() && (0.0..=1.0).contains(l), "{a:?}"),
                 Action::Lock(c) => assert!(self.e.devices_allowed() && c.seconds != 0, "{a:?}"),

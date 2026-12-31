@@ -10,7 +10,7 @@ use nyamote_protocol::rules::{is_reserved, PREG_EXTRA};
 use nyamote_protocol::value::{ParamKind, Value};
 use serde::{Deserialize, Serialize};
 
-use super::hold::Hold;
+use super::hold::Who;
 use super::{Action, Engine, OscOut, UiEvent};
 use crate::depth::{Zone, ZoneKind};
 use crate::finish::{Finish, Heard};
@@ -28,6 +28,9 @@ use crate::vore::clean_name;
 
 mod feet;
 mod milk;
+pub(super) mod more;
+mod soles;
+mod touch;
 
 const SEND_EVERY: i64 = 1_000;
 const SHOW_EVERY: i64 = 500;
@@ -117,6 +120,13 @@ pub enum KinkCmd {
     Care { on: bool },
     /// The wearer gets up, whatever the holder said.
     EndWorship,
+    Trance { on: bool },
+    Slime { on: bool },
+    Drink,
+    /// To the toilet.
+    Go,
+    /// Marks, redness, scent, wax and the puddle.
+    Clean,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -158,6 +168,7 @@ pub struct KinkLive {
     pub last: Option<(String, i64)>,
     pub calm: super::calm::CalmLive,
     pub feet: feet::FeetLive,
+    pub more: more::MoreLive,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -182,6 +193,8 @@ enum By {
     Bond(u32),
     Leak,
     Estrus,
+    /// Hands at their feet.
+    Soles,
 }
 
 /// A parameter that is held for a while.
@@ -215,6 +228,8 @@ struct Buzz {
     what: Option<Felt>,
     step: usize,
     next: i64,
+    /// One of the wearer's patterns, and when it began.
+    tune: Option<(nyamote_protocol::bridge::PatternShape, i64)>,
 }
 
 #[derive(Debug, Default)]
@@ -222,16 +237,19 @@ pub(super) struct Kink {
     pub(super) book: Book,
     tie: milk::Tie,
     feet: feet::Feet,
+    touch: touch::Touched,
+    more: more::More,
     pub live: KinkLive,
     /// In heat now.
-    heat: bool,
+    pub(super) heat: bool,
+    /// A stream action put them in heat, from and until.
+    pub(super) heat_for: Option<(i64, i64)>,
     /// How big each of [`SwellPart::ALL`] and the milk is shown, on its way to where it should be.
     shown: [f64; 4],
     sliders: [Option<String>; 3],
     marks: Vec<String>,
     /// How many the avatar shows. `None`: it was loaded since.
     marked: Option<u32>,
-    hold: Hold,
     held: Vec<Held>,
     finish: Finish,
     /// Someone inside: for how long, when last, and whether it counted.
@@ -257,7 +275,7 @@ pub(super) struct Kink {
     /// Bonds the wearer got out of, and when.
     freed: HashMap<u32, i64>,
     said: HashMap<usize, i64>,
-    closing: bool,
+    pub(super) closing: bool,
     now: i64,
     shown_at: i64,
     saved_at: i64,
@@ -292,7 +310,11 @@ fn gap(act: KinkAct) -> (&'static str, i64) {
         KinkAct::Bond { .. } | KinkAct::Free { .. } => ("bond", 500),
         KinkAct::Reward | KinkAct::Punish => ("deal", 10_000),
         KinkAct::Answer { .. } => ("answer", 1_000),
-        KinkAct::Worship { .. } | KinkAct::EndWorship => ("worship", 500),
+        KinkAct::Worship { .. } | KinkAct::Order { .. } | KinkAct::EndWorship => ("worship", 500),
+        KinkAct::Foot { .. } => ("foot", 0),
+        KinkAct::Trance | KinkAct::Wake => ("trance", 1_000),
+        KinkAct::Slime { .. } => ("slime", 1_000),
+        KinkAct::Bladder { .. } => ("bladder", 1_000),
         KinkAct::Left => ("left", 0),
     }
 }
@@ -308,7 +330,7 @@ impl Engine {
     }
 
     pub(super) fn kink_wants_zones(&self) -> bool {
-        self.kink_cfg().is(|c| c.uses.on || c.swell.on && c.swell.filled || c.feet.on)
+        self.kink_cfg().is(|c| c.uses.on || c.swell.on && c.swell.filled || c.feet.on || c.more.inside())
     }
 
     /// A parameter the wearer picked, as this avatar calls it. `None`: we couldn't set it and give it back.
@@ -351,6 +373,7 @@ impl Engine {
         let milk_with = milk_systems(self.avatar.iter().flat_map(|a| a.params.values()).map(|p| p.name.as_str()));
         (self.kink.leaks, self.kink.finds, self.kink.milk_with) = (leaks, finds, milk_with);
         self.milk_refresh(&cfg);
+        self.more_refresh(&cfg);
         self.kink.shown_at = 0;
     }
 
@@ -362,6 +385,7 @@ impl Engine {
         self.kink.worn = None;
         self.milk_loaded();
         self.feet_loaded();
+        self.more_loaded();
     }
 
     /// This one is ours for now, so viewers can't move it.
@@ -369,9 +393,14 @@ impl Engine {
         self.kink.held.iter().any(|h| h.param == name) || self.milk_has(name)
     }
 
+    /// Bondage has it, or takes it in a moment.
+    pub(super) fn bond_holds(&self, name: &str) -> bool {
+        self.kink.held.iter().any(|h| h.param == name && matches!(h.by, By::Bond(_)))
+    }
+
     /// The wearer's own value of it.
     pub(super) fn kink_own(&self, name: &str) -> Option<f32> {
-        self.kink.hold.owned(self.avatar.as_ref()?, name).map(|v| v.as_f32())
+        self.holds.owned(self.avatar.as_ref()?, name).map(|v| v.as_f32())
     }
 
     /// Whether this level of a toy is our own buzz. What a viewer moved since is theirs.
@@ -379,14 +408,10 @@ impl Engine {
         self.kink.buzz.as_ref().is_some_and(|b| b.on.iter().any(|r| r.key == *key && r.is == level))
     }
 
-    /// A value from VRChat of something we hold. The wearer changing it in their menu frees it.
-    pub(super) fn kink_param(&mut self, name: &str, value: Value) {
+    /// The wearer changed something held in their menu, which frees it.
+    pub(super) fn kink_param(&mut self, name: &str) {
         // One that still waits for its switch isn't ours yet.
         if !self.kink.held.iter().any(|h| h.param == name && h.after <= self.kink.now) {
-            return;
-        }
-        let Some(a) = &self.avatar else { return };
-        if !self.kink.hold.told(a, name, value) {
             return;
         }
         let now = self.kink.now;
@@ -450,7 +475,8 @@ impl Engine {
         let faster = self.kink_faster();
         let more = ((faster - 1.0) / 1.5) as f32 * RACING_MORE;
         let heat = self.close_heat(self.kink.heat && self.kink_cfg().heat.arousal, more);
-        heat.or_else(|| (faster >= RACING).then_some(HEAT_AROUSED + more))
+        let hot = heat.or_else(|| (faster >= RACING).then_some(HEAT_AROUSED + more));
+        hot.into_iter().chain(self.more_arousal()).reduce(f32::max)
     }
 
     /// In heat or rut now.
@@ -469,6 +495,10 @@ impl Engine {
         self.kink.live.last = Some((text.clone(), self.kink.now));
         self.kink.shown_at = 0;
         self.vr(out, Topic::Kinks, pause, title, text);
+    }
+
+    pub(super) fn kink_forget_last(&mut self) {
+        self.kink.live.last = None;
     }
 
     /// Headpats from other avatars.
@@ -498,6 +528,7 @@ impl Engine {
             k.book.used(day_of(k.now));
         }
         k.changed = true;
+        self.more_came_in(None);
     }
 
     // ---- viewers ----
@@ -509,6 +540,7 @@ impl Engine {
             self.kink_let_go(&mut out);
             self.calm_left();
             self.worship_over(&mut out, false);
+            self.more_left();
             return out;
         }
         if self.devices_allowed() && self.kink_status().is_some_and(|s| s.allows(act, collar)) {
@@ -575,7 +607,10 @@ impl Engine {
             return;
         }
         let cfg = self.kink_cfg().clone();
-        let name = Some(clean_name(name)).filter(|n| !n.is_empty()).unwrap_or_else(|| "Someone".into());
+        let name = self.meet_name(&clean_name(name));
+        if let KinkAct::Foot { how } = act {
+            return self.soles_touch(out, &name, how);
+        }
         let text = match act {
             KinkAct::Inflate { part } => {
                 self.kink.book.swell(&cfg.swell, part, cfg.swell.step());
@@ -650,8 +685,12 @@ impl Engine {
                     Answer::Denied => "Denied",
                 })
             }
-            KinkAct::Worship { .. } | KinkAct::EndWorship => self.worship_act(out, &cfg, &name, act),
-            KinkAct::Left => return,
+            KinkAct::Worship { .. } | KinkAct::Order { .. } | KinkAct::EndWorship => self.worship_act(out, &cfg, &name, act),
+            KinkAct::Trance | KinkAct::Wake | KinkAct::Slime { .. } | KinkAct::Bladder { .. } => match self.more_act(out, &name, act) {
+                Some(text) => text,
+                None => return,
+            },
+            KinkAct::Left | KinkAct::Foot { .. } => return,
         };
         self.kink.did.insert(what, now);
         self.kink.changed = true;
@@ -665,7 +704,10 @@ impl Engine {
             KinkAct::Treat => ("Good pet", 5),
             KinkAct::Bond { .. } | KinkAct::Free { .. } => ("Bondage", 0),
             KinkAct::Answer { .. } => ("You asked", 0),
-            KinkAct::Worship { .. } | KinkAct::EndWorship => ("Worship", 0),
+            KinkAct::Worship { .. } | KinkAct::Order { .. } | KinkAct::EndWorship => ("Worship", 0),
+            KinkAct::Trance | KinkAct::Wake => ("Trance", 0),
+            KinkAct::Slime { .. } => ("Caught", 0),
+            KinkAct::Bladder { .. } => ("Bladder", 0),
             _ => ("Your collar", 0),
         };
         self.vr(out, Topic::Kinks, pause, title, text);
@@ -734,10 +776,25 @@ impl Engine {
         self.kink_set(name, value, secs, By::Leak);
     }
 
+    #[cfg(test)]
+    pub(super) fn bind_it(&mut self, id: u32) {
+        let cfg = self.kink_cfg().clone();
+        self.kink_bind(&cfg, id, 5);
+    }
+
+    #[cfg(test)]
+    pub(super) fn unbind_it(&mut self) {
+        self.kink_unbind(|_| true);
+    }
+
     /// What the holder's button does. Each device has its own limits, and they hold here too.
     pub(super) fn kink_deal(&mut self, out: &mut Vec<Action>, deal: &Deal, lock: bool, inst: Instant) {
         if deal.buzz > 0 {
             self.kink_buzz(out, deal.buzz, deal.buzz_s);
+            let (tune, now) = (self.pattern_shape(deal.pattern).cloned(), self.kink.now);
+            if let Some(b) = self.kink.buzz.as_mut().filter(|_| deal.pattern != 0) {
+                b.tune = tune.map(|t| (t, now));
+            }
         }
         self.kink_estim(out, deal.estim, deal.estim_s);
         let shocker = deal.shocker.trim();
@@ -773,14 +830,21 @@ impl Engine {
         if power == 0 || self.integ.estim_active {
             return;
         }
+        self.kink_estim_power(out, power);
         for channel in 0..coyote::CHANNELS as u8 {
-            let Some(max) = self.estim_cap(channel) else { continue };
-            let strength = (u16::from(max) * u16::from(power.min(100))).div_ceil(100) as u8;
-            out.extend(self.on_estim_strength(channel, strength));
             out.extend(self.on_estim_wave(channel, ESTIM_WAVE.to_vec()));
         }
         if self.integ.estim_active {
             self.kink.estim = Some(self.kink.now + i64::from(secs.clamp(1, MAX_ESTIM_S)) * 1000);
+        }
+    }
+
+    /// In percent of the wearer's maximum on each channel.
+    fn kink_estim_power(&mut self, out: &mut Vec<Action>, power: u8) {
+        for channel in 0..coyote::CHANNELS as u8 {
+            let Some(max) = self.estim_cap(channel) else { continue };
+            let strength = (u16::from(max) * u16::from(power.min(100))).div_ceil(100) as u8;
+            out.extend(self.on_estim_strength(channel, strength));
         }
     }
 
@@ -813,6 +877,13 @@ impl Engine {
             "Vibrate" => Some(1.0),
             _ => None,
         });
+    }
+
+    /// A pulse of a growth spurt, on every toy that is still.
+    pub(super) fn kink_spurt(&mut self, out: &mut Vec<Action>, power: u8, what: Felt) {
+        if self.kink.buzz.is_none() && self.devices_allowed() && !self.denied() {
+            self.kink_run(out, power, Some(what), |function| (function == "Vibrate").then_some(1.0));
+        }
     }
 
     /// Every toy that is still buzzes for a moment, never above the wearer's maximum, and stops by itself.
@@ -853,15 +924,19 @@ impl Engine {
         let steps = what.map_or(&[][..], Felt::steps);
         let long: i64 = steps.iter().map(|s| s.0).sum();
         let until = now + if on.iter().any(|r| r.squeeze) { long.max(SQUEEZE_MS) } else { long };
-        self.kink.buzz = Some(Buzz { until, on, what, step: 0, next: now + steps.first().map_or(0, |s| s.0) });
+        self.kink.buzz = Some(Buzz { until, on, what, step: 0, next: now + steps.first().map_or(0, |s| s.0), tune: None });
         self.kink_levels(out, steps.first().map_or(1.0, |s| s.1), 1.0);
     }
 
     /// Move what we run: the ones that vibrate, and the ones that squeeze. What a viewer moved since stays theirs.
     fn kink_levels(&mut self, out: &mut Vec<Action>, vibes: f32, squeeze: f32) {
+        let Some(b) = &self.kink.buzz else { return };
+        let kicks: Vec<f32> = b.on.iter().map(|r| self.kick_on(&r.key.0)).collect();
+        let mut kicks = kicks.into_iter();
         let Some(b) = &mut self.kink.buzz else { return };
         let levels = &mut self.integ.toy_levels;
         b.on.retain_mut(|r| {
+            let kick = kicks.next().unwrap_or(0.0);
             if levels.get(&r.key).copied().unwrap_or(0.0) != r.is {
                 return false;
             }
@@ -873,7 +948,7 @@ impl Engine {
                 } else {
                     levels.remove(&r.key);
                 }
-                out.push(Action::Toy { toy: r.key.0.clone(), function: r.key.1, level: to });
+                out.push(Action::Toy { toy: r.key.0.clone(), function: r.key.1, level: to.max(kick) });
             }
             true
         });
@@ -884,6 +959,14 @@ impl Engine {
         let Some(b) = &mut self.kink.buzz else { return };
         if now >= b.until {
             return self.kink_still(out);
+        }
+        if let Some((tune, from)) = &b.tune {
+            if now >= b.next || b.next - now > 1_000 {
+                b.next = now + 100;
+                let level = tune.at(now - from);
+                self.kink_levels(out, level, level);
+            }
+            return;
         }
         let Some(steps) = b.what.map(Felt::steps) else { return };
         if now >= b.next && b.step < steps.len() {
@@ -913,6 +996,7 @@ impl Engine {
         self.kink.doing = None;
         self.worship_over(out, false);
         self.calm_quiet();
+        self.more_left();
         self.kink_params(out);
     }
 
@@ -959,6 +1043,7 @@ impl Engine {
             WordDoes::Stop => {
                 self.kink.held.clear();
                 self.kink.book.swell.clear();
+                self.more_free();
                 self.kink.changed = true;
                 let news = !self.safe_mode;
                 out.push(Action::Ui(UiEvent::Safeword));
@@ -971,6 +1056,7 @@ impl Engine {
             }
             WordDoes::Free => {
                 self.kink_free_self(|_| true);
+                self.more_free();
             }
             WordDoes::Set => {
                 let secs = i64::from(word.set.secs.min(MAX_SET_S));
@@ -984,6 +1070,8 @@ impl Engine {
             WordDoes::Buzz => self.kink_buzz(out, word.power, word.secs),
             WordDoes::Break => self.stream_pause(out, None),
             WordDoes::Care => self.care_start(out),
+            WordDoes::Trance => self.trance_start(out, false),
+            WordDoes::Wake => self.trance_wake(),
         }
         self.kink_params(out);
     }
@@ -1032,6 +1120,17 @@ impl Engine {
                 if on { self.care_start(&mut out) } else { self.care_end() }
                 return out;
             }
+            KinkCmd::Trance { on } => {
+                if on { self.trance_start(&mut out, false) } else { self.trance_wake() }
+                return out;
+            }
+            KinkCmd::Slime { on } => {
+                self.slime_hold(on);
+                return out;
+            }
+            KinkCmd::Drink => self.bladder_drink(),
+            KinkCmd::Go => self.bladder_go(&mut out, false),
+            KinkCmd::Clean => self.more_clean(),
             KinkCmd::Swell { part } if cfg.swell.on => self.kink.book.swell(&cfg.swell, part, cfg.swell.step()),
             KinkCmd::Milk if cfg.milk.on => {
                 self.kink.book.pull(&cfg.milk);
@@ -1039,12 +1138,18 @@ impl Engine {
             KinkCmd::Swell { .. } | KinkCmd::Milk | KinkCmd::Near { .. } => return out,
             KinkCmd::Deflate => self.kink.book.swell.clear(),
             KinkCmd::Heat { on } => {
+                self.kink.heat_for = None;
                 self.kink.book.heat_over = !on;
                 if on {
                     self.kink.book.heat_from = Some(now);
                 }
             }
-            KinkCmd::Free { id } => self.kink_free_self(|b| id.is_none_or(|i| i == b)),
+            KinkCmd::Free { id } => {
+                self.kink_free_self(|b| id.is_none_or(|i| i == b));
+                if id.is_none() {
+                    self.more_free();
+                }
+            }
             KinkCmd::Use if cfg.uses.on => self.kink.book.used(day_of(now)),
             KinkCmd::Use => return out,
             KinkCmd::ResetSize => self.kink.book.size = Default::default(),
@@ -1055,7 +1160,7 @@ impl Engine {
             }
             KinkCmd::Reset => {
                 let b = &self.kink.book;
-                self.kink.book = Book { size: b.size.clone(), at: b.at, swell: b.swell.clone(), milk: b.milk, heat_from: b.heat_from, heat_over: b.heat_over, ..Book::default() };
+                self.kink.book = Book { size: b.size.clone(), at: b.at, swell: b.swell.clone(), milk: b.milk, heat_from: b.heat_from, heat_over: b.heat_over, more: crate::kinky::KinkyBook { spanks: 0, spanks_today: 0, accidents: 0, ..b.more.clone() }, ..Book::default() };
             }
         }
         self.kink.changed = true;
@@ -1085,7 +1190,9 @@ impl Engine {
         if cfg.enabled {
             self.kink.book.pass(&cfg, pregnant, self.kink_faster(), toy, now);
         }
-        let heat = cfg.is(|c| c.heat.on) && self.kink.book.heat(&cfg.heat, fertile, now);
+        self.kink.heat_for = self.kink.heat_for.filter(|h| (h.0..h.1).contains(&now) && !self.body_still());
+        let lit = self.kink.heat_for.is_some();
+        let heat = cfg.is(|c| c.heat.on) && (self.kink.book.heat(&cfg.heat, fertile, now) || lit);
         if heat != self.kink.heat {
             self.kink.heat = heat;
             self.kink.changed = true;
@@ -1109,6 +1216,8 @@ impl Engine {
         self.kink_leak(&cfg, now);
         self.milk_tick(out, &cfg);
         self.feet_tick(out, &cfg, zones, depths);
+        let deepest = zones.iter().zip(depths).filter(|(z, _)| z.kind == ZoneKind::Socket).map(|(_, d)| d[1]).fold(0.0, f32::max);
+        self.more_tick(out, &cfg, deepest);
         self.kink_wear(out, &cfg);
         if self.kink.learn.as_ref().is_some_and(|l| !(0..=LEARN).contains(&(l.0 - now)) || !cfg.is(|c| c.bonds.on)) {
             self.kink.learn = None;
@@ -1124,6 +1233,7 @@ impl Engine {
                 By::Bond(id) => cfg.is(|c| c.bonds.on && c.bonds.items().any(|b| b.id == id)),
                 By::Leak => cfg.is(|c| c.milk.on && c.milk.leak || c.heat.on && c.heat.leak),
                 By::Estrus => estrus,
+                By::Soles => cfg.is(|c| c.feet.on),
             };
             on && h.until.is_none_or(|t| now < t)
         });
@@ -1195,12 +1305,18 @@ impl Engine {
     fn kink_params(&mut self, out: &mut Vec<Action>) {
         let from = out.len();
         let Some(a) = self.avatar.as_mut() else { return };
-        let k = &mut self.kink;
-        let held = &k.held;
-        k.hold.back(a, out, |n| !held.iter().any(|h| h.param == n));
+        let (k, holds) = (&self.kink, &mut self.holds);
+        let who = |h: &Held| if matches!(h.by, By::Bond(_)) { Who::Bond } else { Who::Kink };
+        for w in [Who::Bond, Who::Kink] {
+            holds.back(w, a, out, |n| !k.held.iter().any(|h| h.param == n));
+        }
         // The second is for a clock that was set back.
         for h in k.held.iter().filter(|h| k.now >= h.after || h.after - k.now > WAKE) {
-            k.hold.set(a, out, &h.param, |_| h.value, k.now);
+            holds.set(who(h), a, out, &h.param, |_| h.value, k.now);
+        }
+        // A bond in the place of a command, or the other way around.
+        for w in [Who::Bond, Who::Kink] {
+            holds.back(w, a, out, |n| !k.held.iter().any(|h| h.param == n && who(h) == w));
         }
         self.kink_tell(out, from);
     }
@@ -1279,7 +1395,7 @@ impl Engine {
         let (ask, care) = self.calm_status();
         let (worship, feet) = self.feet_status(c);
         let secs = |ms: i64| ms.div_euclid(1000);
-        Some(KinkStatus {
+        let mut status = KinkStatus {
             swell: c.swell.on.then(|| Swell {
                 who: c.swell.who,
                 parts: SwellPart::ALL.into_iter().filter(|p| c.swell.has(*p)).map(|part| SwellNow { part, pct: pct(b.swell.get(&part).copied().unwrap_or(0.0)) }).collect(),
@@ -1309,7 +1425,11 @@ impl Engine {
             care,
             worship,
             feet,
-        })
+            soles: self.soles_status(c),
+            ..KinkStatus::default()
+        };
+        self.more_status(c, &mut status);
+        Some(status)
     }
 
     fn kink_send(&mut self, out: &mut Vec<Action>, now: i64, status: Option<KinkStatus>) {
@@ -1370,6 +1490,7 @@ impl Engine {
                 last: k.live.last.clone(),
                 calm: self.calm_live(),
                 feet: k.feet.live.clone(),
+                more: k.more.live.clone(),
             }
         } else {
             KinkLive { ear: k.live.ear.clone(), ..KinkLive::default() }
@@ -1382,6 +1503,7 @@ impl Engine {
         let mut out = Vec::new();
         self.kink.held.clear();
         self.kink_quiet(&mut out);
+        self.more_end(&mut out);
         self.kink.closing = true;
         if self.kink_cfg().enabled {
             self.kink_save(&mut out);

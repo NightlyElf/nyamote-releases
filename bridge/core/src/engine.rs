@@ -19,6 +19,7 @@ use serde::Serialize;
 use crate::integrations::xsoverlay::Topic;
 
 mod apps;
+mod balls;
 mod books;
 mod body;
 mod cocks;
@@ -26,6 +27,7 @@ mod counters;
 mod height;
 mod integ;
 mod leash;
+mod look;
 mod tune;
 mod check;
 mod preg;
@@ -48,13 +50,16 @@ mod calm;
 mod kink;
 mod last;
 mod robot;
+mod sweat;
 mod caption;
 mod nearby;
 mod pattern;
 mod games;
 pub mod stream;
 pub use stream::StreamSide;
+use hold::Who;
 pub mod meet;
+mod musk;
 mod voice;
 mod teach;
 mod vore;
@@ -77,6 +82,8 @@ pub use rehearse::{RehearseCmd, RehearseLive};
 pub use arousal::{ArousalLive, ArousalSettings};
 pub use kink::{KinkCmd, KinkLive};
 pub use robot::{RobotLive, RobotSettings};
+pub use musk::{MuskLive, MuskSettings};
+pub use sweat::{SweatLive, SweatSettings};
 pub use teach::{TeachCmd, TeachLive};
 pub use vore::{VoreBook, VoreCmd, VoreLive};
 pub use integ::LiveIntegrations;
@@ -387,10 +394,15 @@ pub struct Engine {
     close: close::Closely,
     carry: carry::Carrying,
     cum: cum::Cum,
+    balls: balls::Balls,
     react: react::React,
     rehearse: rehearse::Rehearse,
     arousal: arousal::Arousal,
     robot: robot::Robot,
+    sweat: sweat::Sweat,
+    musk: musk::Musk,
+    /// What any of them holds on the avatar.
+    holds: hold::Holds,
     kink: kink::Kink,
     calm: calm::Calm,
     size: height::Size,
@@ -440,10 +452,14 @@ impl Engine {
             close: Default::default(),
             carry: Default::default(),
             cum: cum::Cum::default(),
+            balls: balls::Balls::default(),
             react: react::React::default(),
             rehearse: Default::default(),
             arousal: arousal::Arousal::default(),
             robot: robot::Robot::default(),
+            sweat: sweat::Sweat::default(),
+            musk: musk::Musk::default(),
+            holds: hold::Holds::default(),
             kink: kink::Kink::default(),
             calm: calm::Calm::default(),
             size: height::Size::default(),
@@ -779,11 +795,15 @@ impl Engine {
             self.size.reported(v.as_f32());
         }
         self.avatar = Some(Avatar { id, name: desc.name, params, values });
+        if let Some(a) = &self.avatar {
+            self.holds.loaded(a);
+        }
         self.remember_avatar(&mut out);
         self.list_avatar();
         self.vore_loaded();
         self.kink_loaded();
         self.cum_loaded();
+        self.balls_loaded();
         self.arousal_loaded();
         self.pending.clear();
         self.fertile_sent = None;
@@ -881,9 +901,12 @@ impl Engine {
             self.stream_pause(&mut out, Some(value.as_f32() != 0.0));
         }
         out.extend(self.on_leash_param(name, value));
-        self.kink_param(name, value);
-        self.stream_param(name, value);
-        if self.robot_param(name, value) || self.react_param(name, value) {
+        let (theirs, top) = self.held_param(name, value);
+        if theirs {
+            self.kink_param(name);
+        }
+        let ours = self.react_param(name, value, top, theirs) || top == Some(Who::Robot);
+        if ours {
             return out;
         }
         let Some(a) = self.avatar.as_mut() else { return out };
@@ -906,7 +929,9 @@ impl Engine {
         self.count_param(name, before, value, Instant::now());
         self.vore_param(name, before, value);
         self.cum_param(name, value);
+        self.balls_param(name, value.as_f32());
         self.arousal_param(name, before, value);
+        self.more_param(name, before, value);
         self.near_param(name, before, value, &mut out);
         self.kink_learn(name, before, value);
         if !is_blocked(name, &self.extra_blocklist) && !self.suppressed.contains(name) {
@@ -992,7 +1017,7 @@ impl Engine {
             }
             ServerMsg::Height { meters } => {
                 if self.accepts_remote() && meters.is_finite() {
-                    out.push(Action::Osc(OscOut::Height(meters.clamp(0.1, 100.0))));
+                    self.size_given(&mut out, meters.clamp(0.1, 100.0));
                 }
             }
             ServerMsg::Ask { viewer, name, panel } => {
@@ -1026,6 +1051,7 @@ impl Engine {
             ServerMsg::Notice { level, title, body } => self.notice(&mut out, level, title, body),
             ServerMsg::Ping { n } => out.push(Action::Server(BridgeMsg::Pong { n })),
             ServerMsg::Looks { list } => self.status.looks = list,
+            ServerMsg::Patterns { list } => self.on_patterns(list),
             ServerMsg::Cycle { start, length, fertile } => self.on_cycle(start, length, fertile),
             ServerMsg::LinkCode { kind, code } => self.on_link_code(kind, code),
             ServerMsg::LinkAsk { id, kind, name, friend } => self.on_link_ask(&mut out, id, kind, &name, friend),
@@ -1043,6 +1069,33 @@ impl Engine {
         self.sharing && !self.panel_lock
     }
 
+    /// Something of ours moves it now, so viewers can't. What only follows the body as they touch it can be moved.
+    pub(super) fn in_use(&self, name: &str) -> bool {
+        self.vore_holds(name) || self.kink_holds(name) || self.held_by(name).is_some_and(|w| w != Who::React)
+    }
+
+    fn held_by(&self, name: &str) -> Option<Who> {
+        self.holds.top(self.avatar.as_ref()?, name)
+    }
+
+    /// Someone picked what it is now, so what we would write waits until that is over.
+    fn kept_for_later(&mut self, name: &str, value: Value) -> bool {
+        let Some(a) = self.avatar.as_ref().filter(|a| self.holds.firm(a, name)) else { return false };
+        self.holds.choose(a, name, value);
+        true
+    }
+
+    /// A value from VRChat: whether it is the wearer's new choice for something held, and who had it.
+    fn held_param(&mut self, name: &str, value: Value) -> (bool, Option<Who>) {
+        let Some(top) = self.held_by(name) else { return (false, None) };
+        // The milk reads its gauges itself, and what is only tried goes back to what it was.
+        if matches!(top, Who::Milk | Who::Rehearsal) {
+            return (false, Some(top));
+        }
+        let theirs = self.avatar.as_ref().is_some_and(|a| self.holds.told(a, name, value));
+        (theirs, Some(top))
+    }
+
     fn apply_set(&mut self, out: &mut Vec<Action>, name: String, value: Value) {
         // Safety triggers come from the wearer's own dashboard, and work while sharing is stopped too.
         if let Some(n) = safety_index(&name) {
@@ -1057,7 +1110,7 @@ impl Engine {
             out.push(Action::Osc(OscOut::Param { name, value: Value::Bool(on) }));
             return;
         }
-        if !self.accepts_remote() || is_reserved(&name) || self.blocked(&name) || self.vore_holds(&name) || self.robot_holds(&name) || self.kink_holds(&name) || self.stream_holds(&name) {
+        if !self.accepts_remote() || is_reserved(&name) || self.blocked(&name) || self.in_use(&name) {
             tracing::debug!(%name, "set refused");
             return;
         }
@@ -1153,7 +1206,7 @@ impl Engine {
             list.iter().filter(|v| !v.name.ends_with(" (owner)") && !self.status.viewers.iter().any(|w| w.id == v.id)).map(|v| v.name.as_str()).collect();
         match new[..] {
             [] => {}
-            [name] => self.vr(out, Topic::Visit, 5, "Someone came in", format!("{name} is on your panel.")),
+            [name] => self.vr(out, Topic::Visit, 5, "Someone came in", format!("{} is on your panel.", self.meet_name(name))),
             _ => self.vr(out, Topic::Visit, 5, "Someone came in", format!("{} people are on your panel.", new.len())),
         }
     }
@@ -1543,6 +1596,13 @@ mod tests {
         assert_eq!(told(&e.on_server(list(&[(1, "Mia"), (2, "Sky (owner)")]), Instant::now())), 0, "the wearer");
         let out = e.on_server(list(&[(1, "Mia"), (3, "Mo")]), Instant::now());
         assert!(matches!(&out[..], [Action::Ui(UiEvent::Vr { body, .. })] if body == "Mo is on your panel."));
+        // Names stay hidden on a stream.
+        e.integ.vr_at.clear();
+        let mut s = e.integ.settings.clone();
+        s.stream = crate::integrations::StreamMode::On;
+        e.set_integrations(s);
+        let out = e.on_server(list(&[(1, "Mia"), (3, "Mo"), (6, "Fox")]), Instant::now());
+        assert!(out.iter().any(|a| matches!(a, Action::Ui(UiEvent::Vr { body, .. }) if body == "Someone is on your panel.")) && !format!("{out:?}").contains("Fox is"), "{out:?}");
         // Whoever was there all along is no news after a lost connection.
         e.on_disconnected(Link::Connecting);
         assert_eq!(told(&e.on_server(list(&[(4, "Mia"), (5, "Mo")]), Instant::now())), 0);

@@ -16,7 +16,10 @@ use crate::speech::size::{Want, Way};
 use crate::speech::State;
 
 mod grow;
+mod spurt;
+mod stages;
 pub(super) use grow::Grew;
+pub(super) use spurt::Cause;
 
 /// VRChat takes a moment to tell the new height, in ms; until then the next step starts from what was sent.
 const SETTLE: i64 = 2_000;
@@ -108,6 +111,9 @@ struct Ramp {
     sent_at: i64,
     /// The wearer started it.
     mine: bool,
+    /// It goes in so many pulses, and is in this one.
+    pulses: u8,
+    pulse: u8,
 }
 
 /// A value for Jackal's program.
@@ -168,6 +174,10 @@ pub(super) struct Size {
     clock: i64,
     wall: i64,
     grow: grow::Grow,
+    stages: stages::Stages,
+    /// Who made them grow last, and until when that is heard.
+    cause: Cause,
+    sound: Option<i64>,
     /// Steps grown by themselves that the stats don't have yet.
     steps: u32,
 }
@@ -192,6 +202,8 @@ impl Size {
         (self.meters, self.sent, self.ramp) = (None, None, None);
         self.jackal = Jackal { at: self.clock, ..Jackal::default() };
         self.grow.forget();
+        self.stages.forget();
+        self.sound = None;
     }
 
     /// Without Jackal.
@@ -208,14 +220,29 @@ fn next(cur: f32, way: Way, s: &HeightSettings) -> Option<f32> {
         StepBy::Cm | StepBy::M => (1.0, if s.add.is_finite() { s.add.clamp(0.01, 100.0) } else { 0.1 }),
     };
     let to = match way {
-        Way::Bigger => (cur * by + add).min(s.max).min(VRCHAT.1),
+        Way::Bigger => (cur * by + add).max(VRCHAT.0).min(s.max).min(VRCHAT.1),
         Way::Smaller => (cur / by - add).max(s.min).clamp(VRCHAT.0, VRCHAT.1),
     };
     let moves = match way {
         Way::Bigger => to > cur * 1.001,
         Way::Smaller => to < cur * 0.999,
     };
-    (to.is_finite() && moves).then_some(to)
+    (moves && (VRCHAT.0..=VRCHAT.1).contains(&to)).then_some(to)
+}
+
+/// VRChat hears one height at a time: the last one.
+pub(super) fn one_height(out: &mut Vec<Action>, from: usize) {
+    let is = |a: &Action| matches!(a, Action::Osc(OscOut::Height(_)));
+    let mut more = out[from..].iter().filter(|a| is(a)).count();
+    let mut i = 0;
+    out.retain(|a| {
+        i += 1;
+        if i <= from || !is(a) {
+            return true;
+        }
+        more -= 1;
+        more == 0
+    });
 }
 
 /// Jackal's next size preset that way. Not `worn`: a preset that is set already does nothing.
@@ -296,7 +323,7 @@ impl Engine {
 
     /// Why others are not listened to now.
     fn size_paused(&self) -> Option<Paused> {
-        if self.safe_mode || self.preg.more.vrc_safe {
+        if self.safe_mode || self.safety != 0 || self.preg.more.vrc_safe {
             Some(Paused::Safety)
         } else if self.panel_lock {
             Some(Paused::PanelLock)
@@ -325,6 +352,8 @@ impl Engine {
         self.size_grow(out);
         self.jackal_tick(out);
         self.grow_tick(out);
+        self.spurt_tick(out);
+        self.stages_tick(out);
         self.size_count(ms);
 
         let s = &self.integ.settings;
@@ -343,6 +372,7 @@ impl Engine {
         if !(if mine { self.size_voice() && self.integ.settings.height.mic } else { self.others_heard() }) {
             return;
         }
+        self.size.cause = if mine { Cause::Own } else { Cause::Others };
         let did = self.resize(way, mine, out);
         if did == Did::Moved {
             self.size.grow.forget();
@@ -356,6 +386,7 @@ impl Engine {
         let mut out = Vec::new();
         if self.integ.settings.height.enabled {
             self.size.grow.forget();
+            self.size.cause = Cause::Own;
             self.resize(way, true, &mut out);
         }
         out
@@ -411,13 +442,14 @@ impl Engine {
             Ok(s) => s,
             Err(did) => return did,
         };
-        let secs = self.integ.settings.height.grow_s.min(RAMP_MOST);
+        let ms = self.spurts_take(way, self.integ.settings.height.grow_s.min(RAMP_MOST));
+        let pulses = self.spurts(way);
         let clock = self.size.clock;
         let Step::Eye(to) = step else { return self.jackal_go(step, way, mine, out) };
-        if let (Some(from), 1..) = (self.tall(), secs) {
+        if let (Some(from), 1..) = (self.tall(), ms) {
             // Something else may have made it taller than VRChat takes from us.
             let from = from.clamp(VRCHAT.0, VRCHAT.1);
-            self.size.ramp = Some(Ramp { from, to, cur: from, way, start: clock, ms: i64::from(secs) * 1000, sent_at: clock, mine });
+            self.size.ramp = Some(Ramp { from, to, cur: from, way, start: clock, ms, sent_at: clock, mine, pulses, pulse: 0 });
         } else {
             self.size.ramp = None;
             self.size.sent = Some((to, clock));
@@ -432,13 +464,21 @@ impl Engine {
         let (s, clock) = (&self.integ.settings.height, self.size.clock);
         let stop = !s.enabled || self.avatar.is_none() || self.jackal().is_some() || (!r.mine && !self.others_heard());
         let t = ((clock - r.start) as f32 / r.ms as f32).clamp(0.0, 1.0);
-        let h = if t >= 1.0 { r.to } else { r.from * (r.to / r.from).powf(t) };
+        // Rounding must not carry it past either end.
+        let h = if t >= 1.0 { r.to } else { (r.from * (r.to / r.from).powf(spurt::curve(t, r.pulses))).max(r.from.min(r.to)).min(r.from.max(r.to)) };
+        let pulse = spurt::pulse(t, r.pulses);
         let over = if r.way == Way::Bigger { h > s.max * 1.0001 } else { h < s.min * 0.9999 };
         let (due, least) = (clock - r.sent_at >= RAMP_EVERY, (h / r.cur - 1.0).abs() >= RAMP_LEAST);
         if stop || over || !h.is_finite() {
             self.size.ramp = None;
             self.size.grow.cut();
-        } else if t >= 1.0 || (due && least) {
+            return;
+        }
+        let new = self.size.ramp.as_mut().is_some_and(|r| std::mem::replace(&mut r.pulse, pulse) < pulse);
+        if new {
+            self.spurt(out);
+        }
+        if t >= 1.0 || (due && least) {
             if let Some(r) = &mut self.size.ramp {
                 (r.cur, r.sent_at) = (h, clock);
             }
@@ -496,6 +536,10 @@ impl Engine {
         while self.size.clock >= self.size.jackal.wait {
             let Some(next) = self.size.jackal.queue.pop_front() else { return };
             self.jackal_send(next, out);
+            let up = self.size.jackal.goal.as_ref().is_some_and(|g| g.way == Way::Bigger);
+            if up && self.spurts(Way::Bigger) > 0 && !self.size.grow.going_back() && matches!(next, Send::Preset(_) | Send::Fine(1..)) {
+                self.spurt(out);
+            }
             let z = &mut self.size;
             z.jackal.wait = z.clock + if matches!(next, Send::Preset(_)) { 0 } else { HOLD };
         }
@@ -512,6 +556,8 @@ impl Engine {
         let value = Value::Int(i32::from(n)).coerce(p.kind);
         // VRChat's echo is then not a change.
         a.values.insert(name.to_owned(), value);
+        // A stage may hold it: growing is the newer choice.
+        self.holds.taken(a, name, value);
         out.push(Action::Osc(OscOut::Param { name: name.to_owned(), value }));
         let slow = self.jackal_value(JACKAL_SPEED) > 0;
         let (clock, j) = (self.size.clock, &mut self.size.jackal);
@@ -569,10 +615,26 @@ impl Engine {
         self.size.forget();
     }
 
+    /// They grow right now.
+    pub(super) fn size_grows(&self) -> bool {
+        self.size.ramp.as_ref().is_some_and(|r| r.way == Way::Bigger) || self.size.jackal.goal.as_ref().is_some_and(|g| g.slow && self.size.clock < g.until)
+    }
+
+    /// Someone set the height itself: slow growth doesn't carry on over it.
+    pub(super) fn size_given(&mut self, out: &mut Vec<Action>, to: f32) {
+        self.size.ramp = None;
+        self.size.grow.forget();
+        self.size.sent = Some((to, self.size.clock));
+        out.push(Action::Osc(OscOut::Height(to)));
+    }
+
     /// The bridge closes: no button stays down, and the wearer's own speed is back.
     pub fn size_end(&mut self, out: &mut Vec<Action>) {
         self.size_stop(out);
         self.grow_end(out);
+        self.size.sound = self.size.sound.map(|_| 0);
+        self.spurt_tick(out);
+        self.stages_end(out);
         self.jackal_restore(out);
     }
 
@@ -665,6 +727,23 @@ mod tests {
         assert_eq!(next(0.5, Way::Smaller, &s), None);
         assert_eq!(next_jackal(5.0, Way::Bigger, &s, 0), None);
         assert_eq!(next(f32::NAN, Way::Bigger, &s), None);
+    }
+
+    #[test]
+    fn the_last_height_counts() {
+        let osc = |h| Action::Osc(OscOut::Height(h));
+        let mut out = vec![osc(1.0), osc(2.0), Action::SizeVoice(None), osc(3.0)];
+        one_height(&mut out, 1);
+        assert_eq!(out, [osc(1.0), Action::SizeVoice(None), osc(3.0)]);
+        one_height(&mut out, 3);
+        assert_eq!(out.len(), 3);
+    }
+
+    #[test]
+    fn a_tiny_avatar_grows_to_what_vrchat_takes() {
+        let s = HeightSettings { min: 0.01, max: 5.0, step: 10, ..Default::default() };
+        assert_eq!(next(0.03, Way::Bigger, &s), Some(0.1));
+        assert_eq!(next(0.03, Way::Bigger, &HeightSettings { max: 0.05, ..s }), None);
     }
 
     #[test]
@@ -843,8 +922,21 @@ mod tests {
     }
 
     #[test]
+    fn a_height_from_the_panel_ends_slow_growth() {
+        let mut e = rig(|h| (h.step, h.grow_s) = (100, 10));
+        e.on_param(HEIGHT_PARAM, Value::Float(1.0));
+        run(&mut e, 100);
+        say(&mut e, Way::Bigger, true);
+        run(&mut e, 1_000);
+        let out = e.on_server(nyamote_protocol::bridge::ServerMsg::Height { meters: 3.0 }, std::time::Instant::now());
+        assert_eq!(out, [Action::Osc(OscOut::Height(3.0))]);
+        assert!(run(&mut e, 12_000).0.is_empty());
+    }
+
+    #[test]
     fn growth_someone_else_started_ends_with_their_permission() {
-        let ends: [fn(&mut Engine); 3] = [
+        let ends: [fn(&mut Engine); 4] = [
+            |e| drop(e.set_safety(1, true)),
             |e| drop(e.set_safe_mode(true)),
             |e| drop(e.on_param(nyamote_protocol::rules::PANEL_LOCK, Value::Bool(true))),
             |e| {
@@ -861,7 +953,7 @@ mod tests {
                 say(&mut e, Way::Bigger, mine);
                 assert!(!run(&mut e, 1_000).0.is_empty());
                 end(&mut e);
-                assert_eq!(run(&mut e, 2_000).0.is_empty(), !mine || n == 0, "{n} {mine}");
+                assert_eq!(run(&mut e, 2_000).0.is_empty(), !mine || n == 1, "{n} {mine}");
             }
         }
     }

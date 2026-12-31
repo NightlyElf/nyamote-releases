@@ -89,11 +89,16 @@ impl Engine {
 
     /// Whether the window hides names now.
     pub(super) fn set_streaming(&mut self) {
+        let was = self.status.integrations.streaming;
         self.status.integrations.streaming = match self.integ.settings.stream {
             StreamMode::Off => false,
             StreamMode::Auto => self.status.integrations.apps.streaming || self.show.live.running,
             StreamMode::On => true,
         };
+        if self.status.integrations.streaming && !was {
+            // It may name someone from before.
+            self.kink_forget_last();
+        }
     }
 
     pub(super) fn on_app_param(&mut self, name: &str, out: &mut Vec<Action>) {

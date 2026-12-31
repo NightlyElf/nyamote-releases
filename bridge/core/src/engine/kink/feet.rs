@@ -4,12 +4,14 @@
 
 use std::time::Instant;
 
-use nyamote_protocol::kink::{Feet as FeetSeen, KinkAct, Worship, WorshipNow, MAX_WORSHIP_MIN};
+use nyamote_protocol::kink::{Feet as FeetSeen, FootTouch, KinkAct, Worship, WorshipNow, WorshipWith, MAX_WORSHIP_MIN};
 use serde::Serialize;
 
 use super::super::height::Grew;
 use super::super::rehearse::Foot;
 use super::super::{Action, Engine};
+use super::soles::Soles;
+use super::touch::share;
 use super::KinkSettings;
 use crate::depth::{Zone, ZoneKind};
 use crate::feet::{bigger, ratio, weight, Steps, Tread, Under, STOMP, STUCK};
@@ -27,15 +29,12 @@ const STEP: [&str; 2] = ["Nyamote/Feet/StepL", "Nyamote/Feet/StepR"];
 const REST: [&str; 4] = ["Nyamote/Feet/RubL", "Nyamote/Feet/RubR", "Nyamote/Feet/KissL", "Nyamote/Feet/KissR"];
 const JOB: [&str; 2] = ["Nyamote/Feet/JobL", "Nyamote/Feet/JobR"];
 /// The wearer's own hands and mouth at someone's feet.
-const AT: [&str; 3] = ["Nyamote/Feet/HandL", "Nyamote/Feet/HandR", "Nyamote/Feet/Mouth"];
+const HANDS: [&str; 2] = ["Nyamote/Feet/HandL", "Nyamote/Feet/HandR"];
+const MOUTH: &str = "Nyamote/Feet/Mouth";
 
-/// Devices run for this long at most while a foot stays, and then rest.
-const RUN: i64 = 30_000;
-const RUN_REST: i64 = 10_000;
-/// Shocks from feet: one in so long, and so many an hour.
-const SHOCK_GAP: i64 = 10_000;
-const SHOCK_MOST: usize = 20;
-const HOUR: i64 = 3_600_000;
+/// The e-stim box goes on for so long after the last sign, in ms.
+const STEP_ESTIM: i64 = 1_100;
+const TOUCH_ESTIM: i64 = 200;
 /// The wearer walks: what comes closer is maybe only them, in metres a second and for so long after.
 const WALKS: f32 = 0.3;
 const WALKED: i64 = 400;
@@ -67,14 +66,20 @@ pub struct FeetLive {
     pub worship: Option<WorshipLive>,
     /// The last one, in percent.
     pub done: Option<u8>,
+    /// How full the ticklish meter is, in percent.
+    pub ticklish: u8,
+    pub laughs: bool,
+    /// What a viewer does on the panel.
+    pub soles: Option<FootTouch>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct WorshipLive {
     pub until: i64,
     pub pct: u8,
-    /// Right now they are at someone's feet.
+    /// Right now they do it as they were told.
     pub now: bool,
+    pub with: WorshipWith,
 }
 
 /// A sensor that has to say yes for a moment, and not forever.
@@ -103,6 +108,7 @@ struct Devotion {
     until: i64,
     /// Spent at feet, in ms.
     ms: i64,
+    with: WorshipWith,
 }
 
 impl Devotion {
@@ -123,15 +129,11 @@ pub(super) struct Feet {
     own_on: bool,
     touch: Touch,
     job: Touch,
-    at: Touch,
+    hands: Touch,
+    mouth: Touch,
+    pub(super) soles: Soles,
     /// Being worshipped, since the last time it counted.
     praised: i64,
-    shocks: Vec<i64>,
-    /// Devices run for a foot since then, and rest until then.
-    runs: Option<i64>,
-    rest: Option<i64>,
-    /// The e-stim box runs for a foot.
-    estim: bool,
     devotion: Option<Devotion>,
     done: Option<(u8, i64)>,
     ticked: i64,
@@ -143,7 +145,7 @@ impl Engine {
         names.iter().any(|n| self.foot_value(n) > 0.5)
     }
 
-    fn foot_value(&self, name: &str) -> f32 {
+    pub(super) fn foot_value(&self, name: &str) -> f32 {
         let is = self.avatar_value(name).map_or(0.0, |v| v.as_f32());
         let Some((foot, ms)) = self.rehearse_foot() else { return is };
         let says = |names: &[&str]| f32::from(names.contains(&name));
@@ -159,7 +161,9 @@ impl Engine {
             Foot::Stand => says(&[GIANT, ON]),
             Foot::Rub => says(&[REST[0]]),
             Foot::Job => says(&[COCK]),
-            Foot::Kneel => says(&[AT[2]]),
+            Foot::Kneel => says(&[HANDS[0], MOUTH]),
+            // A hand that comes and goes.
+            Foot::Tickle => says(&[REST[1]]) * f32::from(u8::from(ms / 250 % 2 == 0)),
             Foot::Stomp => says(&[STEP[0]]),
         })
     }
@@ -172,7 +176,7 @@ impl Engine {
     pub(in crate::engine) fn feet_loaded(&mut self) {
         let f = &mut self.kink.feet;
         // The devices end with the next tick, and worship goes on.
-        *f = Feet { shocks: std::mem::take(&mut f.shocks), runs: f.runs, rest: f.rest, estim: f.estim, devotion: f.devotion.take(), done: f.done, ticked: f.ticked, live: std::mem::take(&mut f.live), ..Feet::default() };
+        *f = Feet { devotion: f.devotion.take(), done: f.done, ticked: f.ticked, live: std::mem::take(&mut f.live), ..Feet::default() };
     }
 
     /// VRChat closed, and says nothing more about the sensors.
@@ -185,14 +189,20 @@ impl Engine {
 
     /// What was made up ends, and nothing of it counts any more.
     pub(in crate::engine) fn feet_end(&mut self) {
-        (self.kink.feet.devotion, self.kink.feet.done, self.kink.feet.shocks) = (None, None, Vec::new());
+        (self.kink.feet.devotion, self.kink.feet.done, self.kink.touch.shocks) = (None, None, Vec::new());
         self.feet_loaded();
+    }
+
+    /// Someone is at their feet, in game or on a panel.
+    pub(in crate::engine) fn feet_used(&self) -> bool {
+        let l = &self.kink.feet.live;
+        self.kink_cfg().is(|k| k.feet.on) && (l.touched || l.job || l.soles.is_some() || self.tickled() > 0.0)
     }
 
     /// Hands, a mouth or a cock at their feet arouse them, where the avatar keeps that.
     pub(in crate::engine) fn feet_arouse(&self) -> bool {
         let l = &self.kink.feet.live;
-        self.kink_cfg().is(|k| k.feet.on && k.feet.arousal) && (l.touched || l.job)
+        self.kink_cfg().is(|k| k.feet.on && k.feet.arousal) && (l.touched || l.job || l.soles.is_some())
     }
 
     pub(super) fn feet_tick(&mut self, out: &mut Vec<Action>, cfg: &KinkSettings, zones: &[Zone], depths: &[[f32; 2]]) {
@@ -213,9 +223,11 @@ impl Engine {
         let on = [play && ready && !step && self.foot(&REST), play && (socket || ready && (self.foot(&JOB) || self.foot(&[COCK])))];
         let f = &mut self.kink.feet;
         let (touched, job) = (f.touch.step(on[0], now) && play, f.job.step(on[1], now) && play);
-        let at = self.foot(&AT);
+        let (hands, mouth) = (self.foot(&HANDS), self.foot(&[MOUTH]));
         let f = &mut self.kink.feet;
-        let at = f.at.step(ready && at, now);
+        let at = (f.hands.step(ready && hands, now), f.mouth.step(ready && mouth, now));
+        self.soles_tick(out, cfg, play, ready && !step, dt, now);
+        let f = &mut self.kink.feet;
         let size = &mut self.kink.book.size;
         size.feet_ms += if touched { dt } else { 0 };
         size.footjob_ms += if job { dt } else { 0 };
@@ -226,20 +238,26 @@ impl Engine {
                 self.grow_for(out, Grew::Worship);
             }
         }
-        if (touched || job) && cfg.feet.toys {
-            self.feet_toys(out, cfg.feet.power);
+        let toys = ((touched || job) && cfg.feet.toys).then_some((cfg.feet.power, Felt::Foot)).into_iter().chain(self.soles_toys(cfg)).max_by_key(|t| t.0);
+        let estim = cfg.feet.panel_estim && self.kink.feet.soles.touched().is_some();
+        if toys.is_some() || estim {
+            self.feet_play(out, toys, estim.then_some(cfg.feet.panel_estim_power));
         } else if !self.feet_stands() {
             self.feet_rest(out);
         }
         self.worship_tick(out, cfg, at, quiet, dt, now);
         let f = &mut self.kink.feet;
+        let right = f.devotion.as_ref().is_some_and(|d| d.with.right(at.0, at.1));
         let live = FeetLive {
+            ticklish: f.soles.ticklish(),
+            laughs: f.soles.laughs(),
+            soles: f.soles.touched(),
             found,
             under: f.under.since(),
             trapped: f.under.trapped(),
             touched,
             job,
-            worship: f.devotion.as_ref().map(|d| WorshipLive { until: d.until, pct: d.pct(), now: at }),
+            worship: f.devotion.as_ref().map(|d| WorshipLive { until: d.until, pct: d.pct(), now: right, with: d.with }),
             done: f.done.map(|d| d.0),
         };
         if live != f.live {
@@ -271,21 +289,21 @@ impl Engine {
         if landed && counts && !walks && !self.foot(&[ON]) {
             self.kink.book.size.steps = self.kink.book.size.steps.saturating_add(1);
             self.kink.changed = true;
-            self.feet_vest(out, cfg, VestCmd::Press { at: At::Low, level: hard, ms: 250 });
-            if cfg.toys && self.kink.buzz.is_none() && self.devices_allowed() && !self.denied() {
-                self.kink_run(out, share(cfg.toys_power, hard), Some(Felt::Step), vibes);
+            self.touch_vest(out, &cfg.hurt, VestCmd::Press { at: At::Low, level: hard, ms: 250 });
+            if cfg.hurt.toys && self.kink.buzz.is_none() && self.devices_allowed() && !self.denied() && self.touch_runs(now) {
+                self.kink_run(out, share(cfg.hurt.toys_power, hard), Some(Felt::Step), vibes);
             }
-            if cfg.estim {
-                self.feet_estim(out, share(cfg.estim_power, hard));
+            if cfg.hurt.estim {
+                self.feet_estim(out, share(cfg.hurt.estim_power, hard), STEP_ESTIM);
             }
-            self.feet_shock(out, cfg, hard);
+            self.touch_shock(out, &cfg.hurt, hard);
         }
         match self.kink.feet.under.step(on, near, now) {
             Some(Tread::Stomp) => {
                 let size = &mut self.kink.book.size;
                 size.stomped = size.stomped.saturating_add(1);
                 self.kink_news(out, 10, "Stomped", "A foot came down on you.".into());
-                self.feet_shock(out, cfg, 100);
+                self.touch_shock(out, &cfg.hurt, 100);
                 self.kink.changed = true;
             }
             Some(Tread::Trapped) => self.kink_news(out, 10, "Trapped", "You are under a foot.".into()),
@@ -295,16 +313,16 @@ impl Engine {
         if let Some(from) = self.kink.feet.under.since() {
             let size = &mut self.kink.book.size;
             size.trapped_ms = size.trapped_ms.max(now - from);
-            if self.feet_runs(now) {
+            if self.touch_stays(now) {
                 // One a second, so it ends by itself soon after the foot is gone.
                 if (now - from - STOMP).rem_euclid(1_000) < 50 {
-                    self.feet_vest(out, cfg, VestCmd::Press { at: At::All, level: hard.max(50), ms: 1_000 });
-                    if cfg.estim {
-                        self.feet_estim(out, share(cfg.estim_power, 100));
+                    self.touch_vest(out, &cfg.hurt, VestCmd::Press { at: At::All, level: hard.max(50), ms: 1_000 });
+                    if cfg.hurt.estim {
+                        self.feet_estim(out, share(cfg.hurt.estim_power, 100), STEP_ESTIM);
                     }
                 }
-                if cfg.toys && self.kink.buzz.is_none() && self.devices_allowed() && !self.denied() {
-                    self.kink_run(out, cfg.toys_power, Some(Felt::Foot), vibes);
+                if cfg.hurt.toys && self.kink.buzz.is_none() && self.devices_allowed() && !self.denied() {
+                    self.kink_run(out, cfg.hurt.toys_power, Some(Felt::Foot), vibes);
                 }
             } else {
                 self.feet_off(out);
@@ -323,91 +341,66 @@ impl Engine {
         }
     }
 
-    /// While a foot stays, devices run for a while and then rest.
-    fn feet_runs(&mut self, now: i64) -> bool {
-        let f = &mut self.kink.feet;
-        if f.rest.is_some_and(|t| (0..RUN_REST).contains(&(t - now))) {
-            return false;
-        }
-        f.rest = None;
-        if now - *f.runs.get_or_insert(now) >= RUN {
-            (f.runs, f.rest) = (None, Some(now + RUN_REST - 1));
-            return false;
-        }
-        true
-    }
-
-    /// Toys for hands and mouths at the feet.
-    fn feet_toys(&mut self, out: &mut Vec<Action>, power: u8) {
-        if !self.feet_runs(self.kink.now) {
+    /// Devices for hands and mouths at the feet, in the game or on a panel.
+    fn feet_play(&mut self, out: &mut Vec<Action>, toys: Option<(u8, Felt)>, estim: Option<u8>) {
+        if !self.touch_stays(self.kink.now) {
             return self.feet_off(out);
         }
-        if self.kink.buzz.is_none() && self.devices_allowed() && !self.denied() {
-            self.kink_run(out, power, Some(Felt::Foot), vibes);
+        if let Some((power, what)) = toys.filter(|_| self.kink.buzz.is_none() && self.devices_allowed() && !self.denied()) {
+            self.kink_run(out, power, Some(what), vibes);
+        }
+        if let Some(power) = estim {
+            self.feet_estim(out, power, TOUCH_ESTIM);
         }
     }
 
-    fn feet_vest(&mut self, out: &mut Vec<Action>, cfg: &StepCfg, cmd: VestCmd) {
-        if cfg.vest && self.vest_feels() && self.integ.settings.vest.feels_others() {
-            self.felt.pressed = true;
-            out.push(Action::Vest(cmd));
+    pub(super) fn feet_estim(&mut self, out: &mut Vec<Action>, power: u8, ms: i64) {
+        // While a viewer touches the soles, the strength for viewers holds, also when a foot comes down.
+        let c = &self.kink_cfg().feet;
+        let power = if c.panel_estim && c.panel_estim_power > 0 && self.kink.feet.soles.touched().is_some() { c.panel_estim_power } else { power };
+        if power == 0 || !self.touch_runs(self.kink.now) {
+            return;
         }
-    }
-
-    fn feet_estim(&mut self, out: &mut Vec<Action>, power: u8) {
         // Ours goes on, a viewer's stays theirs.
-        if self.kink.feet.estim && self.kink.estim.is_some() && self.devices_allowed() {
-            self.kink.estim = Some(self.kink.now + 1_100);
+        if self.kink.touch.estim && self.kink.estim.is_some() && self.devices_allowed() {
+            self.kink.estim = Some(self.kink.now + ms);
+            if std::mem::replace(&mut self.kink.touch.estim_power, power) != power {
+                self.kink_estim_power(out, power);
+            }
             return;
         }
         if self.kink.estim.is_none() && !self.integ.estim_active {
             self.kink_estim(out, power, 1);
-            self.kink.feet.estim = self.kink.estim.is_some();
+            (self.kink.touch.estim, self.kink.touch.estim_power) = (self.kink.estim.is_some(), power);
         }
-    }
-
-    fn feet_shock(&mut self, out: &mut Vec<Action>, cfg: &StepCfg, hard: u8) {
-        let now = self.kink.now;
-        let s = &mut self.kink.feet.shocks;
-        // Also when the clock was set back.
-        s.retain(|t| (0..HOUR).contains(&(now - t)));
-        let shocker = cfg.shocker.trim();
-        if !cfg.shock || shocker.is_empty() || s.len() >= SHOCK_MOST || s.last().is_some_and(|t| now - t < SHOCK_GAP) {
-            return;
-        }
-        let did = self.on_shock(shocker.to_owned(), cfg.act, share(cfg.power, hard), cfg.ms, Instant::now());
-        if did.iter().any(|a| matches!(a, Action::Shock { .. })) {
-            self.kink.feet.shocks.push(now);
-        }
-        out.extend(did);
     }
 
     /// The foot is gone: so is what it ran.
     fn feet_rest(&mut self, out: &mut Vec<Action>) {
         self.feet_off(out);
-        self.kink.feet.runs = None;
+        self.kink.touch.stays = false;
     }
 
     fn feet_off(&mut self, out: &mut Vec<Action>) {
-        if self.kink.buzz.as_ref().is_some_and(|b| b.what == Some(Felt::Foot)) {
+        if self.kink.buzz.as_ref().is_some_and(|b| b.what.is_some_and(Felt::feet)) {
             self.kink_still(out);
         }
         // A step's own second plays to its end, unless all has to stop.
         if self.kink.estim.is_none() {
-            self.kink.feet.estim = false;
+            self.kink.touch.estim = false;
         }
-        if self.kink.feet.estim && (self.body_quiet() || self.kink.feet.runs.is_some()) {
-            self.kink.feet.estim = false;
+        if self.kink.touch.estim && (self.body_quiet() || self.kink.touch.stays) {
+            self.kink.touch.estim = false;
             self.kink_estim_off(out);
         }
     }
 
     // ---- worship ----
 
-    pub(super) fn worship_start(&mut self, cfg: &KinkSettings, mins: u8) -> i64 {
+    pub(super) fn worship_start(&mut self, cfg: &KinkSettings, mins: u8, with: WorshipWith) -> i64 {
         let now = self.kink.now;
         let mins = i64::from(mins.clamp(1, cfg.worship.max_min.clamp(1, MAX_WORSHIP_MIN)));
-        self.kink.feet.devotion = Some(Devotion { from: now, until: now + mins * 60_000, ms: 0 });
+        self.kink.feet.devotion = Some(Devotion { from: now, until: now + mins * 60_000, ms: 0, with });
         self.kink.feet.done = None;
         mins
     }
@@ -421,6 +414,9 @@ impl Engine {
             return;
         }
         let pct = d.pct();
+        if d.with != WorshipWith::Any && pct >= ENOUGH {
+            self.kink.book.size.orders = self.kink.book.size.orders.saturating_add(1);
+        }
         let c = self.kink_cfg().clone();
         if c.worship.auto {
             let (deal, what) = if pct >= ENOUGH { (&c.collar.reward, "Your reward") } else { (&c.collar.punish, "Your punishment") };
@@ -436,7 +432,7 @@ impl Engine {
         self.kink.feet.done = None;
     }
 
-    fn worship_tick(&mut self, out: &mut Vec<Action>, cfg: &KinkSettings, at: bool, quiet: bool, dt: i64, now: i64) {
+    fn worship_tick(&mut self, out: &mut Vec<Action>, cfg: &KinkSettings, at: (bool, bool), quiet: bool, dt: i64, now: i64) {
         if !cfg.is(|c| c.collar.on && c.worship.on) || quiet || !self.devices_allowed() {
             self.worship_over(out, false);
             self.kink.feet.done = None;
@@ -446,7 +442,7 @@ impl Engine {
             self.kink.feet.done = None;
         }
         let Some(d) = &mut self.kink.feet.devotion else { return };
-        if at {
+        if d.with.right(at.0, at.1) {
             d.ms += dt;
             self.kink.book.size.worship_ms += dt;
         }
@@ -461,8 +457,9 @@ impl Engine {
         let f = &self.kink.feet;
         let worship = (c.collar.on && c.worship.on && (f.live.found || f.devotion.is_some())).then(|| Worship {
             max_min: c.worship.max_min.clamp(1, MAX_WORSHIP_MIN),
-            now: f.devotion.as_ref().map(|d| WorshipNow { until: d.until.div_euclid(1000), pct: d.pct() }),
+            now: f.devotion.as_ref().map(|d| WorshipNow { until: d.until.div_euclid(1000), pct: d.pct(), with: d.with, right: f.live.worship.as_ref().is_some_and(|w| w.now) }),
             done: f.done.map(|d| d.0),
+            orders: true,
         });
         let feet = (c.steps.on && c.steps.show && f.live.found).then_some(FeetSeen { stomped: self.kink.book.size.stomped, trapped: f.under.trapped() });
         (worship, feet)
@@ -471,10 +468,16 @@ impl Engine {
     /// Which of the holder's buttons it was.
     pub(super) fn worship_act(&mut self, out: &mut Vec<Action>, cfg: &KinkSettings, name: &str, act: KinkAct) -> String {
         match act {
-            KinkAct::Worship { mins } => {
-                let mins = self.worship_start(cfg, mins);
-                self.vr(out, Topic::Kinks, 0, "Worship", format!("At their feet for {mins} min."));
+            KinkAct::Worship { mins, with } => {
+                let mins = self.worship_start(cfg, mins, with);
+                self.vr(out, Topic::Kinks, 0, "Worship", format!("At their feet for {mins} min.{}", order(with)));
                 format!("{name} wants worship for {mins} min")
+            }
+            KinkAct::Order { with } => {
+                if let Some(d) = &mut self.kink.feet.devotion {
+                    d.with = with;
+                }
+                format!("{name} says:{}", if with == WorshipWith::Any { " Do as you like." } else { order(with) })
             }
             _ => {
                 self.worship_over(out, false);
@@ -484,8 +487,13 @@ impl Engine {
     }
 }
 
-fn share(power: u8, hard: u8) -> u8 {
-    (u16::from(power.min(100)) * u16::from(hard.min(100))).div_ceil(100) as u8
+fn order(with: WorshipWith) -> &'static str {
+    match with {
+        WorshipWith::Any => "",
+        WorshipWith::Hands => " Use your hands.",
+        WorshipWith::Mouth => " Use your mouth.",
+        WorshipWith::Both => " Use your hands and mouth.",
+    }
 }
 
 /// Only what vibrates: a squeeze can't follow a step.
@@ -497,19 +505,20 @@ fn vibes(function: &str) -> Option<f32> {
 mod tests {
     use super::super::super::tests::desc_with;
     use super::super::tests::{Rig, TOY};
+    use super::super::touch::SHOCK_MOST;
     use super::*;
     use crate::engine::kink::{Kink, KinkCmd};
     use crate::integrations::coyote::EstimCmd;
     use crate::integrations::{Event, ToySource};
     use crate::kink::Deal;
     use nyamote_protocol::bridge::{EstimLive, ShockAction};
-    use nyamote_protocol::kink::Answer;
+    use nyamote_protocol::kink::{Answer, KinkWho};
     use nyamote_protocol::value::{ParamKind, Value};
     use ParamKind::{Bool, Float};
 
     const SENSORS: &[(&str, ParamKind)] = &[
         (NEAR, Float), (GIANT, Bool), (ON, Bool), (COCK, Bool), (STEP[0], Bool), (STEP[1], Bool), (REST[0], Bool), (REST[2], Bool), (JOB[0], Bool),
-        (AT[0], Bool), (AT[2], Bool), ("VelocityMagnitude", Float), ("ZArousal", Float), ("ZisStimulated", Bool), ("OGB/Orf/Steppies/PenOthers", Float),
+        (HANDS[0], Bool), (MOUTH, Bool), ("Nyamote/Feet/TickleL", Float), ("Laugh", Bool), ("Toes", Bool), ("VelocityMagnitude", Float), ("ZArousal", Float), ("ZisStimulated", Bool), ("OGB/Orf/Steppies/PenOthers", Float),
     ];
 
     fn rig(change: impl Fn(&mut KinkSettings)) -> Rig {
@@ -526,8 +535,8 @@ mod tests {
 
     /// Every device may be moved by feet.
     fn all(k: &mut KinkSettings) {
-        (k.steps.toys, k.steps.vest, k.steps.estim, k.steps.shock) = (true, true, true, true);
-        (k.steps.toys_power, k.steps.shocker) = (100, "sh1".into());
+        (k.steps.hurt.toys, k.steps.hurt.vest, k.steps.hurt.estim, k.steps.hurt.shock) = (true, true, true, true);
+        (k.steps.hurt.toys_power, k.steps.hurt.shocker) = (100, "sh1".into());
         (k.feet.toys, k.feet.power) = (true, 100);
     }
 
@@ -715,18 +724,181 @@ mod tests {
         assert!(book(&r.e.kink).footjob_ms > 1_500);
     }
 
+    fn tickle(r: &mut Rig, secs: i64) -> Vec<Action> {
+        (0..secs * 20).flat_map(|n| { set(r, "Nyamote/Feet/TickleL", if n % 4 < 2 { 0.4 } else { 0.7 }); r.tick() }).collect()
+    }
+
+    #[test]
+    fn tickled_until_they_laugh() {
+        let mut r = rig(|k| (k.feet.laugh.param, k.feet.toys, k.feet.power) = ("Laugh".into(), true, 100));
+        let out = tickle(&mut r, 6);
+        assert!(toys(&out).is_empty() && r.val("Laugh") == 0.0 && r.e.kink.feet.live.ticklish > 50 && r.e.tickled() > 0.5);
+        let out = tickle(&mut r, 4);
+        assert!(toys(&out).iter().any(|l| *l > 0.0) && r.val("Laugh") == 1.0 && r.e.kink.feet.live.laughs);
+        assert_eq!(book(&r.e.kink).laughs, 1);
+        r.run(5);
+        assert!(r.val("Laugh") == 0.0 && r.e.integ.toy_levels.is_empty() && !r.e.kink.feet.live.laughs);
+        tickle(&mut r, 15);
+        assert_eq!(book(&r.e.kink).laughs, 1, "they rest");
+        // Off, or for the stream, no toy moves.
+        for (change, laughs) in [((|k| k.feet.tickle = false) as fn(&mut KinkSettings), 0), (|k| k.feet.toys = false, 1)] {
+            let mut r = rig(|k| (k.feet.toys, k.feet.power) = (true, 100));
+            r.change(change);
+            assert!(!moves(&tickle(&mut r, 12)));
+            assert_eq!(book(&r.e.kink).laughs, laughs);
+        }
+        let mut r = rig(all);
+        assert!(r.e.soles_stream());
+        assert!(!moves(&r.run(12)));
+        assert_eq!(book(&r.e.kink).laughs, 1);
+    }
+
+    const RUB: KinkAct = KinkAct::Foot { how: FootTouch::Rub };
+
+    /// A finger that stays, ten messages a second.
+    fn finger(r: &mut Rig, how: FootTouch, collar: bool, secs: i64) -> Vec<Action> {
+        (0..secs * 10).flat_map(|_| { let mut o = r.act(KinkAct::Foot { how }, collar); o.extend(r.ticks(2)); o }).collect()
+    }
+
+    fn panel(k: &mut KinkSettings) {
+        (k.feet.panel, k.feet.touch, k.feet.panel_toys, k.feet.panel_power) = (true, KinkWho::Collar, true, 100);
+        k.feet.react.param = "Toes".into();
+    }
+
+    #[test]
+    fn a_stream_never_shows_who_did_it() {
+        let mut r = rig(panel);
+        r.settings(|s| s.xsoverlay.enabled = true);
+        let last = |r: &Rig| r.e.kink.live.last.clone().map(|l| l.0);
+        r.act(RUB, true);
+        assert_eq!(last(&r).as_deref(), Some("Fox rubs your feet"));
+        r.settings(|s| s.stream = crate::integrations::StreamMode::On);
+        assert_eq!(last(&r), None);
+        r.run(61);
+        for act in [RUB, KinkAct::Inflate { part: nyamote_protocol::kink::SwellPart::Belly }, KinkAct::Reward, KinkAct::Command { id: 1 }] {
+            let out = r.act(act, true);
+            assert!(!format!("{out:?}").contains("Fox"), "{act:?}: {out:?}");
+            assert!(last(&r).is_none_or(|l| l.starts_with("Someone")));
+        }
+        assert!(last(&r).is_some());
+    }
+
+    #[test]
+    fn a_viewer_touches_the_soles_and_it_fades() {
+        let mut r = rig(panel);
+        r.settings(|s| (s.adult.coyote.enabled, s.adult.coyote.max, s.adult.kink.feet.panel_estim) = (true, [40, 40], true));
+        r.e.on_integration(Event::Estim(Some(EstimLive::default())), Instant::now());
+        assert!(!moves(&finger(&mut r, FootTouch::Rub, false, 2)) && r.val("Toes") == 0.0, "only the holder");
+        let out = finger(&mut r, FootTouch::Rub, true, 3);
+        let t = toys(&out);
+        assert!(t.iter().any(|l| *l > 0.0) && t.iter().all(|l| *l <= 0.5) && r.val("Toes") == 1.0 && r.e.integ.estim_active, "{t:?}");
+        assert!((2_800..3_300).contains(&book(&r.e.kink).soles_ms), "{}", book(&r.e.kink).soles_ms);
+        r.ticks(14);
+        assert!(r.e.integ.toy_levels.is_empty() && !r.e.integ.estim_active && r.e.kink.feet.soles.touched().is_none(), "gone after half a second");
+        r.run(1);
+        assert_eq!(r.val("Toes"), 0.0);
+        finger(&mut r, FootTouch::Tickle, true, 10);
+        assert_eq!(book(&r.e.kink).laughs, 1);
+        assert!(r.e.kink_status().unwrap().soles.unwrap().ticklish.is_some());
+        // Half a minute, then a rest.
+        r.run(60);
+        let on: Vec<bool> = (0..45).map(|_| { finger(&mut r, FootTouch::Rub, true, 1); !r.e.integ.toy_levels.is_empty() }).collect();
+        assert!(on[2..28].iter().filter(|x| **x).count() > 20 && !on[32..38].iter().any(|x| *x), "{on:?}");
+        r.change(|k| k.feet.panel = false);
+        r.run(1);
+        assert!(!moves(&finger(&mut r, FootTouch::Rub, true, 2)));
+    }
+
+    #[test]
+    fn steps_all_the_time_give_the_coyote_a_rest() {
+        let mut r = rig(|k| k.steps.hurt.estim = true);
+        r.e.on_integration(Event::Estim(Some(EstimLive::default())), Instant::now());
+        // A step every 0.65 s, for 80 seconds.
+        let on: Vec<bool> = (0..123).map(|_| { walk(&mut r, 1); r.e.integ.estim_active }).collect();
+        let longest = |is: bool| on.split(|x| *x != is).map(<[bool]>::len).max().unwrap() as f32 * 0.65;
+        assert!((25.0..32.0).contains(&longest(true)) && (8.0..11.0).contains(&longest(false)), "{on:?}");
+        // After a pause it starts anew.
+        r.run(15);
+        walk(&mut r, 1);
+        assert!(r.e.integ.estim_active);
+    }
+
+    #[test]
+    fn a_touch_on_a_panel_never_runs_as_strong_as_a_step() {
+        let strong = |out: &[Action]| out.iter().filter_map(|a| if let Action::Estim(EstimCmd::Strength { strength, .. }) = a { Some(*strength) } else { None }).collect::<Vec<_>>();
+        let mut r = rig(|k| {
+            panel(k);
+            (k.steps.hurt.estim, k.steps.hurt.estim_power, k.feet.panel_estim, k.feet.panel_estim_power) = (true, 100, true, 10);
+        });
+        r.e.on_integration(Event::Estim(Some(EstimLive::default())), Instant::now());
+        assert!(strong(&walk(&mut r, 1)).iter().any(|s| *s > 4));
+        let out = strong(&finger(&mut r, FootTouch::Rub, true, 3));
+        assert!(r.e.integ.estim_active && out.last() == Some(&4), "{out:?}");
+        // Someone stands on them meanwhile, and stays when the finger is gone.
+        set(&mut r, NEAR, 0.9);
+        set(&mut r, ON, 1.0);
+        let out = strong(&finger(&mut r, FootTouch::Rub, true, 3));
+        assert!(r.e.integ.estim_active && out.iter().all(|s| *s <= 4), "{out:?}");
+        assert_eq!(strong(&r.run(3)).last(), Some(&40));
+    }
+
+    #[test]
+    fn nothing_reaches_the_soles_when_it_must_not() {
+        let stops: [(&str, fn(&mut Rig)); 6] = [
+            ("Safety mode", |r| drop(r.e.set_safe_mode(true))),
+            ("the panel lock", |r| set(r, nyamote_protocol::rules::PANEL_LOCK, 1.0)),
+            ("a trigger", |r| set(r, "Nyamote/Safety/1", 1.0)),
+            ("aftercare", |r| {
+                r.change(|k| k.care.on = true);
+                r.e.kink_command(KinkCmd::Care { on: true });
+            }),
+            ("a break", pause),
+            ("not sharing", |r| drop(r.e.set_sharing(false, nyamote_protocol::bridge::StopReason::Wearer))),
+        ];
+        for (what, stop) in stops {
+            let mut r = rig(panel);
+            assert!(moves(&finger(&mut r, FootTouch::Rub, true, 1)), "{what}");
+            stop(&mut r);
+            r.run(1);
+            assert!(r.e.integ.toy_levels.is_empty(), "{what}");
+            let out = finger(&mut r, FootTouch::Tickle, true, 12);
+            assert!(!toys(&out).iter().any(|l| *l > 0.0) && book(&r.e.kink).laughs == 0, "{what}");
+        }
+        assert!(!rig(|_| ()).act(RUB, true).iter().any(|a| matches!(a, Action::Osc(_))), "off");
+    }
+
+    #[test]
+    fn only_the_ordered_way_counts() {
+        let mut r = rig(|k| k.worship.max_min = 2);
+        r.act(KinkAct::Worship { mins: 2, with: WorshipWith::Mouth }, true);
+        set(&mut r, HANDS[0], 1.0);
+        r.run(20);
+        let now = |r: &Rig| r.e.kink_status().unwrap().worship.unwrap().now.unwrap();
+        assert!(now(&r).pct == 0 && !now(&r).right && now(&r).with == WorshipWith::Mouth);
+        r.act(KinkAct::Order { with: WorshipWith::Hands }, false);
+        assert_eq!(now(&r).with, WorshipWith::Mouth, "only the holder");
+        r.act(KinkAct::Order { with: WorshipWith::Both }, true);
+        r.run(10);
+        assert!(now(&r).pct == 0 && !now(&r).right);
+        set(&mut r, MOUTH, 1.0);
+        r.run(70);
+        assert!(now(&r).pct > 50 && now(&r).right);
+        r.run(25);
+        assert_eq!(book(&r.e.kink).orders, 1);
+    }
+
     #[test]
     fn worship_counts_and_the_holder_decides() {
         let mut r = rig(|k| (k.worship.max_min, k.collar.reward) = (2, Deal { buzz: 50, ..Deal::default() }));
-        let go = KinkAct::Worship { mins: 30 };
+        let go = KinkAct::Worship { mins: 30, with: WorshipWith::Any };
         r.act(go, false);
         assert!(r.e.kink.feet.devotion.is_none(), "only the holder");
         r.act(go, true);
-        set(&mut r, AT[2], 1.0);
+        set(&mut r, MOUTH, 1.0);
         r.run(30);
         let w = r.e.kink_status().unwrap().worship.unwrap();
         assert!((24..=26).contains(&w.now.unwrap().pct), "{w:?}");
-        set(&mut r, AT[2], 0.0);
+        set(&mut r, MOUTH, 0.0);
         let out = r.run(91);
         let w = r.e.kink_status().unwrap().worship.unwrap();
         assert!(w.now.is_none() && (24..=26).contains(&w.done.unwrap()) && toys(&out).is_empty(), "{w:?}");
@@ -758,16 +930,16 @@ mod tests {
                 k.collar.reward = Deal { buzz: 50, ..Deal::default() };
                 k.collar.punish = Deal { shocker: "sh1".into(), ..Deal::default() };
             });
-            r.act(KinkAct::Worship { mins: 1 }, true);
-            set(&mut r, AT[0], 1.0);
+            r.act(KinkAct::Worship { mins: 1, with: WorshipWith::Any }, true);
+            set(&mut r, HANDS[0], 1.0);
             r.run(secs);
-            set(&mut r, AT[0], 0.0);
+            set(&mut r, HANDS[0], 0.0);
             let out = r.run(62 - secs);
             assert_eq!((!toys(&out).is_empty(), shocks(&out)), (reward, usize::from(!reward)), "{secs} s");
         }
         // Off by itself: nothing happens.
         let mut r = rig(|k| k.collar.punish = Deal { shocker: "sh1".into(), ..Deal::default() });
-        r.act(KinkAct::Worship { mins: 1 }, true);
+        r.act(KinkAct::Worship { mins: 1, with: WorshipWith::Any }, true);
         assert!(!moves(&r.run(65)));
         assert!(!r.act(KinkAct::Answer { say: Answer::Yes }, true).iter().any(|a| matches!(a, Action::Shock { .. })));
     }

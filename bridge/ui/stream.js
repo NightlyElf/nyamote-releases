@@ -15,8 +15,11 @@ const streamPage = (() => {
     control: ['Change a control', 'avatar', () => ({ do: 'control', param: '', value: 1, secs: 30 })],
     wheel: ['Spin the wheel', 'avatar', () => ({ do: 'wheel', actions: (cfg()?.actions ?? []).filter((a) => a.does.do !== 'wheel' && a.id !== open).slice(0, 12).map((a) => a.id) })],
     grow: ['Grow', 'avatar', () => ({ do: 'grow', smaller: false, steps: 1, per: 0 })],
+    sweat: ['Sweat', 'avatar', () => ({ do: 'sweat', amount: 80, secs: 60 })],
+    heat: ['Heat', 'avatar', () => ({ do: 'heat', minutes: 10 })],
     body: ['Body', 'avatar', () => ({ do: 'body', what: 'kick' })],
     toys: ['Toys', 'devices', () => ({ do: 'toys', shape: 'wave', strength: 50, secs: 10 })],
+    pattern: ['Saved pattern', 'devices', () => ({ do: 'pattern', pattern: saved()[0]?.[0] ?? 0, strength: 50, secs: 10 })],
     levels: ['Tip levels for toys', 'devices', () => ({ do: 'levels', steps: LADDER.map(([min, shape, strength, secs]) => ({ min, shape, strength, secs })) })],
     edge: ['Edge', 'devices', () => ({ do: 'edge', strength: 80, rise: 15, deny_s: 30, secs: 600 })],
     deny: ['Deny', 'devices', () => ({ do: 'deny', secs: 30 })],
@@ -34,10 +37,10 @@ const streamPage = (() => {
   const ADULT = ['tug', 'guess', 'edge', 'counts', 'belly', 'prey'];
   const SHAPES = [['steady', 'Steady'], ['pulse', 'Pulse'], ['wave', 'Wave'], ['climb', 'Climb']];
   const LADDER = [[10, 'steady', 20, 5], [50, 'pulse', 40, 10], [100, 'wave', 60, 20], [500, 'climb', 100, 60]];
-  const BODY = [['kick', 'The baby kicks'], ['belly', 'Belly swells'], ['breasts', 'Breasts swell'], ['balls', 'Balls swell'], ['milk', 'Milk me']];
+  const BODY = [['kick', 'The baby kicks'], ['belly', 'Belly swells'], ['breasts', 'Breasts swell'], ['balls', 'Balls swell'], ['milk', 'Milk me'], ['tickle', 'Tickle me']];
   /** What a combo makes longer. */
-  const LASTS = ['control', 'toys', 'levels', 'vest', 'estim'];
-  const ALWAYS = ['toys', 'levels', 'edge', 'deny', 'tug', 'guess', 'body', 'estim', 'shock'];
+  const LASTS = ['control', 'sweat', 'toys', 'pattern', 'levels', 'vest', 'estim'];
+  const ALWAYS = ['heat', 'toys', 'pattern', 'levels', 'edge', 'deny', 'tug', 'guess', 'body', 'estim', 'shock'];
   /** What people pay with, and which of these the best guess can pick. */
   const PAID = KINDS.slice(0, 4);
   const BESIDE = ['guess', 'auction'];
@@ -52,6 +55,8 @@ const streamPage = (() => {
   const widget = { show: 'alert', nsfw: false, colour: '#a970ff', of: '' };
 
   const cfg = () => integ?.streaming;
+  /** The wearer's own toy patterns from the website. */
+  const saved = () => status?.integrations?.patterns?.saved ?? [];
   const live = () => status?.integrations?.show ?? {};
   const send = async (cmd, args) => {
     try { await invoke(cmd, args); showError('stream-error', null); } catch (err) { showError('stream-error', err); }
@@ -197,7 +202,7 @@ const streamPage = (() => {
         }), el('p', { class: `hint foot-note${d.looks.length < 2 ? ' warn' : ''}` }, looks.length ? 'Pick 2 to 4 presets.' : 'This avatar has no presets.'),
         numberRow('Lasts', d.secs, 10, 300, f('secs'), 's')];
       case 'control': {
-        const p = avatarParams.find((x) => x.name === d.param), kind = p?.kind ?? (Number.isInteger(d.value) && d.value > 1 ? 'int' : 'bool');
+        const p = avatarParams.find((x) => x.name === d.param), kind = p?.kind ?? (!Number.isInteger(d.value) ? 'float' : d.value > 1 ? 'int' : 'bool');
         const pick = pickButton(d.param, 'Pick one', { title: 'Control to change', fits: (x) => x.writable }, (name) => {
           saveInteg((n) => put(n, (x) => { x.does.param = name.slice(0, 128); x.does.value = 1; }));
         });
@@ -209,6 +214,15 @@ const streamPage = (() => {
       }
       case 'toys':
         return [selectRow('Pattern', d.shape, SHAPES, f('shape')), numberRow('Strength', d.strength, 1, 100, f('strength'), '%'), time(120)];
+      case 'pattern': {
+        const list = saved(), known = list.some(([id]) => id === d.pattern);
+        return [selectRow('Pattern', String(d.pattern), [...(known ? [] : [[String(d.pattern), list.length ? 'Pick one' : 'None saved yet']]), ...list.map(([id, name]) => [String(id), name])], num_('pattern')),
+          numberRow('Strength', d.strength, 1, 100, f('strength'), '%'), time(120), el('p', { class: 'hint foot-note' }, 'Draw yours on the website, under Patterns.')];
+      }
+      case 'sweat':
+        return [numberRow('How much', d.amount, 1, 100, f('amount'), '%'), time(600), openRow('sweat', !!integ.sweat?.enabled, 'Sweat', 'Turn on Sweat, or nothing happens.')];
+      case 'heat':
+        return [numberRow('Lasts', d.minutes, 1, 60, f('minutes'), 'min'), !(integ.adult.kink.enabled && integ.adult.kink.heat.on) && openRow('kink', false, 'Kinks', 'Turn on Heat in Kinks first.')];
       case 'levels':
         return stepRows(a, put, s);
       case 'edge':

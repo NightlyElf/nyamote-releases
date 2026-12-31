@@ -175,6 +175,7 @@ impl Engine {
     pub(super) fn cocks_came(&mut self, out: &mut Vec<Action>, which: &[usize], now: i64) -> bool {
         let shots = self.shots(now);
         let done: Vec<(usize, Shot)> = which.iter().filter_map(|i| Some((*i, *shots.get(*i)?))).collect();
+        let full = self.balls_full(now);
         let Some(eggs) = Some(&done).filter(|d| !d.is_empty()).and_then(|d| self.sps.came(d, now, self.tunes.now())) else { return false };
         // Whoever has them in hears about each: that is a shot of its own, also in one person.
         let mut given: Vec<(f64, u32)> = done.iter().zip(&eggs).filter(|((i, _), _)| self.sps.cocks[*i].lately(now)).map(|((_, s), eggs)| (s.ml, *eggs)).collect();
@@ -186,7 +187,10 @@ impl Engine {
         }
         self.near_finished(out, &given);
         self.close_came(out);
-        self.react_came(done.iter().map(|(_, s)| s.ml).sum());
+        self.balls_came(full);
+        let ml = done.iter().map(|(_, s)| s.ml).sum();
+        self.musk_came(ml, now);
+        self.react_came(ml);
         self.arousal_came(out, now);
         self.vore_spent(out);
         true

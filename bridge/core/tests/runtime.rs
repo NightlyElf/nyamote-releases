@@ -238,10 +238,11 @@ async fn a_stream_action_comes_and_goes() {
 #[tokio::test]
 async fn a_foot_comes_down_and_a_stream_makes_them_grow() {
     use nyamote_bridge::engine::stream::StreamCmd;
+    use nyamote_bridge::integrations::{Stage, StageBy, StageDoes};
     use nyamote_bridge::stream::{Does, StreamAction};
     let (vrc, query, tree) = fake_vrchat().await;
     let sensors = [("Near", Value::Float(0.0)), ("On", Value::Bool(false)), ("Giant", Value::Bool(false))].map(|(n, v)| (format!("Nyamote/Feet/{n}"), v));
-    *tree.lock().unwrap() = build_tree(AV1, &sensors);
+    *tree.lock().unwrap() = build_tree(AV1, &[&sensors[..], &[("Nyamote/Feet/TickleL".into(), Value::Float(0.0)), ("Wings".into(), Value::Bool(false)), ("Laugh".into(), Value::Bool(false))]].concat());
     let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut opts = Options {
         server_url: Some(format!("http://{}", server.local_addr().unwrap())),
@@ -256,7 +257,9 @@ async fn a_foot_comes_down_and_a_stream_makes_them_grow() {
     };
     let k = &mut opts.integrations.adult.kink;
     (k.enabled, k.steps.on, k.steps.bigger, k.steps.show) = (true, true, false, true);
+    (k.feet.on, k.feet.laugh.param) = (true, "Laugh".into());
     opts.integrations.height.enabled = true;
+    opts.integrations.height.stages = [(AV1.to_owned(), vec![Stage { by: StageBy::Height, from: 1.7, up: true, does: StageDoes::Set { param: "Wings".into(), value: 1.0 } }])].into();
     opts.integrations.streaming.enabled = true;
     opts.integrations.streaming.actions = vec![StreamAction { id: 1, does: Does::Grow { smaller: false, steps: 1, per: 0 }, ..StreamAction::default() }];
     let handle = start(opts).await.unwrap();
@@ -292,6 +295,37 @@ async fn a_foot_comes_down_and_a_stream_makes_them_grow() {
     let m = osc_from(&vrc).await;
     assert_eq!(m.addr, "/avatar/eyeheight");
     assert!(matches!(m.args[..], [OscType::Float(h)] if h > 1.6 && h < 2.0), "{m:?}");
+
+    // That is past their stage, and back below it the wings go again.
+    for (tall, wings) in [(1.8, true), (1.5, false)] {
+        osc_to(&vrc, osc_in, "/avatar/parameters/EyeHeightAsMeters", OscType::Float(tall)).await;
+        let m = loop {
+            let m = osc_from(&vrc).await;
+            if m.addr.ends_with("/Wings") {
+                break m;
+            }
+        };
+        assert_eq!(m.args, [OscType::Bool(wings)]);
+    }
+
+    // Quick fingers on a sole, until they laugh.
+    let tickle = async {
+        for n in 0.. {
+            osc_to(&vrc, osc_in, "/avatar/parameters/Nyamote/Feet/TickleL", OscType::Float(if n % 2 == 0 { 0.4 } else { 0.8 })).await;
+            tokio::time::sleep(Duration::from_millis(120)).await;
+        }
+    };
+    let laugh = async {
+        loop {
+            let m = osc_from(&vrc).await;
+            if m.addr.ends_with("/Laugh") {
+                break m;
+            }
+        }
+    };
+    let m = tokio::select! { m = laugh => m, () = tickle => unreachable!() };
+    assert_eq!(m.args, [OscType::Bool(true)]);
+    wait_status(&mut status, "laughing", |s| s.integrations.kink.feet.laughs).await;
 }
 
 #[tokio::test]

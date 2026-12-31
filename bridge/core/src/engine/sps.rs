@@ -56,6 +56,8 @@ pub struct SpsLive {
     pub shot: f64,
     /// What it goes by: the height in metres, if VRChat told it, and how full they are in percent.
     pub tall: Option<f32>,
+    /// The wearer's own size of the balls that empty, in percent. None: no slider, or that is off.
+    pub empties: Option<u8>,
     pub full: u8,
     /// Each cock of theirs, when they have more than one.
     pub cocks: Vec<CockLive>,
@@ -83,7 +85,7 @@ pub(super) struct Shot {
     pub ml: f64,
     eggs: bool,
     /// The share of a full one, and the minutes it takes to fill up; none when that is off.
-    full: f64,
+    pub(super) full: f64,
     rest: Option<u16>,
 }
 
@@ -257,6 +259,8 @@ impl Engine {
         self.refresh_react();
         self.refresh_cum();
         self.refresh_robot();
+        self.refresh_sweat();
+        self.refresh_musk();
         self.refresh_arousal();
     }
 
@@ -298,15 +302,20 @@ impl Engine {
         let vore = self.arousal_tick(&mut out, deepest, now) || vore;
         self.react_tick(&mut out, now);
         let vore = self.robot_tick(&mut out, deepest, now) || vore;
+        let vore = self.sweat_tick(&mut out, now) || vore;
+        let vore = self.musk_tick(&mut out, now) || vore;
         if self.near_tick(&mut out, &zones, &depths, now) {
             self.vore_save(&mut out);
         }
         let vore = self.close_tick(&mut out, now) || vore;
         self.stream_tick(&mut out, now);
-        self.vest_tick(&mut out, deepest);
+        self.vest_tick(&mut out, deepest, now);
         self.voice_watch(&mut out, &zones, &depths, now);
         self.teach_tick(&mut out, now);
         self.size_watch(&mut out, now);
+        super::height::one_height(&mut out, 0);
+        // A safety trigger or a break lets go of it.
+        out.extend(self.drive_leash());
         self.caption_watch(&mut out, now);
         self.count_news(&mut out);
         self.changed_tick(now);
@@ -377,9 +386,11 @@ impl Engine {
         s.shown_at = now;
         let shots = if cock { self.shots(now) } else { Vec::new() };
         let once: Vec<Shot> = self.all_at_once().into_iter().filter_map(|i| shots.get(i).copied()).collect();
+        let empties = self.balls_own();
         let s = &mut self.sps;
         let session = s.book.now.as_ref().map(|n| (n.sum.thrusts, (n.length_ms() / 1000) as u64));
         let live = SpsLive {
+            empties,
             zones: s.zones.len(),
             active: s.tracker.depth > 0.0,
             depth: percent(s.tracker.depth),

@@ -106,6 +106,10 @@ pub const SYSTEMS: &[System] = &[
     },
     System { name: "Boop sensor", patterns: &["*Boop*", "*boop*", "*BOOP*"], adult: false, role: Role::Counter(CounterKind::Boop) },
     System { name: "Arousal system", patterns: &["*Arousal*", "*arousal*"], adult: true, role: Role::Shown },
+    System { name: "RealSweat", patterns: &["Cooki/*"], adult: false, role: Role::Shown },
+    System { name: "THE MUSK SYSTEM", patterns: &["THE MUSK SYSTEM/*"], adult: true, role: Role::Shown },
+    System { name: "Pheromone Breath", patterns: &["Pheromone_Breath_*"], adult: true, role: Role::Shown },
+    System { name: "RealKissSystem", patterns: &["superneko.realkiss*"], adult: false, role: Role::Shown },
     System { name: "OSCLeash", patterns: &["Leash_*", "*_Leash_*"], adult: false, role: Role::Shown },
 ];
 

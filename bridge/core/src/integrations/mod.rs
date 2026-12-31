@@ -48,6 +48,8 @@ pub struct IntegrationSettings {
     pub vest: VestSettings,
     /// The avatar's lights follow the wearer.
     pub robot: crate::engine::RobotSettings,
+    /// The avatar sweats with the wearer.
+    pub sweat: crate::engine::SweatSettings,
     /// What avatars close together tell each other.
     pub nearby: crate::nearby::NearbySettings,
     pub adult: AdultSettings,
@@ -333,11 +335,51 @@ pub struct HeightSettings {
     pub back: bool,
     pub back_after: u16,
     pub back_over: u16,
+    /// Growing goes in so many pulses, 2 to 8. 0: smoothly.
+    pub spurts: u8,
+    /// The vest feels each.
+    pub spurt_vest: bool,
+    /// What happens at a height, by avatar.
+    pub stages: BTreeMap<String, Vec<Stage>>,
+}
+
+/// Most stages of one avatar.
+pub const MAX_STAGES: usize = 8;
+
+/// From a height up, or down to it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Stage {
+    #[serde(default)]
+    pub by: StageBy,
+    /// In metres, beats a minute or percent.
+    pub from: f32,
+    pub up: bool,
+    pub does: StageDoes,
+}
+
+/// What a stage goes by.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StageBy {
+    #[default]
+    Height,
+    Heart,
+    Arousal,
+    Sweat,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum StageDoes {
+    /// It goes back by itself.
+    Set { param: String, value: f32 },
+    /// A preset, and the one for the way back.
+    Look { look: i64, #[serde(default)] back: Option<i64> },
 }
 
 impl Default for HeightSettings {
     fn default() -> Self {
-        Self { enabled: false, min: 0.2, max: 5.0, by: StepBy::Percent, step: 10, add: 0.1, grow_s: 0, jackal_by: JackalStep::Next, jackal_speed: None, voice: false, mic: true, others: false, loud: 50, back: true, back_after: 10, back_over: 5 }
+        Self { enabled: false, min: 0.2, max: 5.0, by: StepBy::Percent, step: 10, add: 0.1, grow_s: 0, jackal_by: JackalStep::Next, jackal_speed: None, voice: false, mic: true, others: false, loud: 50, back: true, back_after: 10, back_over: 5, spurts: 0, spurt_vest: false, stages: BTreeMap::new() }
     }
 }
 
@@ -379,6 +421,8 @@ pub struct VestSettings {
     pub touches: bool,
     /// How deep SPS says something is.
     pub deep: bool,
+    /// Heavy pulses while they are close to a finish.
+    pub close: bool,
     /// An OWO vest uses electric pulses, so it has its own switch for the kicks, off until the wearer confirms it.
     pub owo_kicks: bool,
     /// The same for everything other avatars set off: headpats, boops, depth, struggles and hugs.
@@ -405,7 +449,7 @@ impl VestSettings {
 
 impl Default for VestSettings {
     fn default() -> Self {
-        Self { enabled: false, kind: Default::default(), owo_address: String::new(), max_level: 40, kicks: true, heart: false, touches: false, deep: false, owo_kicks: false, owo_others: false, kinks: false, owo_kinks: false }
+        Self { enabled: false, kind: Default::default(), owo_address: String::new(), max_level: 40, kicks: true, heart: false, touches: false, deep: false, close: false, owo_kicks: false, owo_others: false, kinks: false, owo_kinks: false }
     }
 }
 
@@ -430,6 +474,8 @@ pub struct AdultSettings {
     pub kink: crate::kink::KinkSettings,
     /// The Z Arousal Framework on the avatar.
     pub arousal: crate::engine::ArousalSettings,
+    /// The avatar's musk comes from cum, heat, sweat and feet.
+    pub musk: crate::engine::MuskSettings,
     pub chaster: ChasterSettings,
     pub emlalock: EmlalockSettings,
 }

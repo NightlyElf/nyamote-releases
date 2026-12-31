@@ -381,6 +381,7 @@ button.danger.solid { background: var(--danger); border-color: var(--danger); co
 .integ-detail:empty { display: none; }
 .integ-detail > .card { margin-bottom: 0; }
 .integ-detail > .card + .card { margin-top: 12px; }
+.integ-detail > .group { margin: 18px 2px 8px; font-size: 13px; font-weight: 600; color: var(--dim); }
 .integ-detail .about { padding: 2px 14px 12px; margin: 0; font-size: 12.5px; color: var(--dim); }
 @media (max-width: 900px) { .integ-wrap { flex-direction: column-reverse; } .integ-detail { width: 100%; position: static; } }
 

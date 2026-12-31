@@ -943,7 +943,11 @@ function vestCards(i, live) {
   const v = i.vest, set = (key) => (n, x) => { n.vest[key] = x; };
   const main = card(
     toggle('Haptic vest', 'Viewers can touch it on panels with the Haptic vest switch on.', v.enabled, set('enabled')),
-    v.enabled && selectRow('Vest', v.kind, [['bhaptics', 'bHaptics (TactSuit)'], ['owo', 'OWO Skin']], set('kind')),
+    v.enabled && selectRow('Vest', v.kind, [['bhaptics', 'bHaptics (TactSuit)'], ['owo', 'OWO Skin']], (n, x) => {
+      n.vest.kind = x;
+      // An OWO uses electric pulses, so these need their yes again.
+      if (x === 'owo') n.vest.close = n.height.spurt_vest = false;
+    }),
     v.enabled && v.kind === 'owo' && textRow('Address', v.owo_address, set('owo_address'), { placeholder: 'Found by itself' }),
     v.enabled && numberRow('Max strength', v.max_level, 0, 100, set('max_level'), '%'),
     v.enabled && v.kind === 'owo' && el('p', { class: 'hint warn foot-note' }, 'Electric pulses. Calibrate it in the OWO app first, and start low.'),
@@ -970,6 +974,8 @@ function vestCards(i, live) {
     owo && pulses('Avatar touches', 'Pick which ones after you turn it on.', 'owo_others', 'Let other avatars set off your vest?'),
     others && toggle('Headpats and boops', `On your shoulders and chest.${needs(i.counters.headpat.enabled || i.counters.boop.enabled, 'a headpat or boop counter')}`, v.touches, set('touches')),
     others && toggle('SPS depth', `Low in your belly.${needs(i.adult.sps.enabled || i.adult.thrust.enabled, 'SPS stats')}`, v.deep, set('deep')),
+    owo ? pulses('Close to finishing', `Heavy pulses low down.${needs(i.adult.sps.enabled || i.adult.arousal?.enabled, 'SPS stats or Z Arousal')}`, 'close', 'Let getting close set off your vest?')
+      : toggle('Close to finishing', `Heavy pulses low down.${needs(i.adult.sps.enabled || i.adult.arousal?.enabled, 'SPS stats or Z Arousal')}`, v.close, set('close')),
     others && toggle('Vore struggles', `In your belly.${needs(i.adult.vore.enabled, 'Vore')}`, i.adult.vore.vest, (n, x) => { n.adult.vore.vest = x; }),
     others && toggle('Hugs', `From avatars nearby, all around you.${needs(i.nearby.enabled, 'Avatar Comms')}`, i.nearby.hug, (n, x) => { n.nearby.hug = x; }),
     owo ? pulses('Kinks', `Pumps, treats and being locked up.${needs(i.adult.kink?.enabled, 'Kinks')}`, 'owo_kinks', 'Let viewers set off your vest with Kinks?')
@@ -1126,6 +1132,11 @@ const INTEGS = [
     state: robotState,
     cards: robotCards },
 
+  { id: 'sweat', name: 'Sweat', group: 'avatar',
+    on: (i) => !!i.sweat?.enabled,
+    state: sweatPage.state,
+    cards: sweatPage.cards },
+
   { id: 'nearby', name: 'Avatar Comms', group: 'avatar',
     on: (i) => i.nearby.enabled,
     state: (i, live) => !i.nearby.enabled ? ['off', 'Off'] : live.nearby?.ready ? ['ok', 'Ready'] : ['warn', status?.avatar_id ? 'Not on this avatar' : 'Waiting for VRChat'],
@@ -1242,6 +1253,10 @@ const INTEGS = [
     on: (i) => !!i.adult.arousal?.enabled,
     state: (i, live) => !i.adult.arousal?.enabled ? ['off', 'Off'] : live.arousal?.found ? ['ok', arousalText(live.arousal)] : ['warn', status?.avatar_id ? 'Not on this avatar' : 'Waiting for VRChat'],
     cards: arousalCards },
+  { id: 'musk', name: 'Musk', adult: true, group: 'avatar',
+    on: (i) => !!i.adult.musk?.enabled,
+    state: muskPage.state,
+    cards: muskPage.cards },
   { id: 'vore', name: 'Vore', adult: true, group: 'avatar',
     on: (i) => i.adult.vore.enabled,
     state: vorePage.state,
@@ -1385,7 +1400,7 @@ function lockCards(service, i, live) {
 /** What the settings pane is built from besides the settings. */
 function integShape(live) {
   return JSON.stringify([live.body?.who, live.body?.cock, live.vest, live.shockers_found ?? [], (live.toys ?? []).map((t) => t.id), live.locks ?? [], integSel === 'pregnancy' && pregShape(live),
-    integSel === 'speech' && speechShape(live), integSel === 'height' && [live.height?.jackal, live.height?.jackal_speed, live.height?.jackal_fine], ['counters', 'sps'].includes(integSel) && [status?.avatar_id, avId(), (live.counters ?? []).map((c) => c.source)], integSel === 'robot' && [live.robot?.robot, live.robot?.light, live.robot?.color, avId()], integSel === 'sps' && [live.arousal?.found, live.sps?.effect, live.sps?.throb, live.sps?.erect, live.sps?.condom, status?.avatar_id, live.body?.suggest, live.body?.balls?.[0]],
+    integSel === 'speech' && speechShape(live), integSel === 'height' && [live.height?.jackal, live.height?.jackal_speed, live.height?.jackal_fine, avId(), (status?.looks ?? []).map((l) => l.id)], ['counters', 'sps'].includes(integSel) && [status?.avatar_id, avId(), (live.counters ?? []).map((c) => c.source)], integSel === 'robot' && [live.robot?.robot, live.robot?.light, live.robot?.color, avId()], integSel === 'sweat' && sweatPage.shape(live), integSel === 'musk' && muskPage.shape(live), integSel === 'sps' && [live.arousal?.found, live.sps?.effect, live.sps?.throb, live.sps?.erect, live.sps?.condom, status?.avatar_id, live.body?.suggest, live.body?.balls?.[0]],
     integSel === 'vore' && [live.vore?.me_sensor, live.vore?.found, avId(), (live.vore?.ways ?? []).map((w) => [w.slider, w.sensor, w.tell])],
     integSel === 'kink' && kinkCards.shape(live)]);
 }
@@ -1542,7 +1557,7 @@ function spsCards(i, live) {
   cards.push(card(el('div', { class: 'row' }, el('span', {}, 'Finishing', el('span', { class: 'hint' }, cock ? 'Counts how often you finish, and how much.' : 'For a Male or Both figure.')),
     el('button', { class: 'small', onclick: () => showTab('body') }, 'Open Body')),
     cock && toggle('Less each time', 'You fill up again while you rest.', s.recover, (n, v) => { n.adult.sps.recover = v; }),
-    cock && s.recover && numberRow(['Refill takes', 'From empty to full.'], s.recover_min, 5, 600, (n, v) => { n.adult.sps.recover_min = v; }, 'min'),
+    cock && (s.recover || s.reacts?.empty) && numberRow(['Refill takes', 'From empty to full.'], s.recover_min, 5, 600, (n, v) => { n.adult.sps.recover_min = v; }, 'min'),
     cock && cumRow(i, 'SPS stats'),
     cock && el('p', { class: 'hint foot-note' }, `${pregPage.volume(nums().ml)} each time at 1.6 m, more when taller. It's a guess.`)));
   if (cock) cards.push(effectCard(i, status?.integrations?.sps?.effect), flat(reactCard(i, status?.integrations?.sps ?? {})));
@@ -1585,6 +1600,10 @@ function reactCard(i, live) {
     r.condom && gone(r.condom_param, live.condom),
     r.condom && numberRow(['Full after', 'How often you finish in it.'], r.loads ?? 3, 1, 20, set('loads'), 'times'),
     r.condom && el('p', { class: 'hint foot-note' }, 'A bigger load fills it sooner.'),
+    toggle('Balls empty', 'Smaller with each rope, back while you rest.', !!r.empty, set('empty')),
+    r.empty && avId() && live.empties == null && el('p', { class: 'hint warn foot-note' }, 'No balls slider found. You can pick one under Body.'),
+    r.empty && live.empties === 0 && el('p', { class: 'hint warn foot-note' }, 'Your balls slider is at 0, so nothing can shrink.'),
+    r.empty && numberRow(['Empty size', 'How big they still are, of your own size.'], r.empty_size ?? 0, 0, 90, set('empty_size'), '%'),
     (r.hard || r.throb || r.condom) && advanced('react', avId() && ((r.hard && !live.erect) || (r.throb && !live.throb) || (r.condom && !live.condom)),
       r.hard && foundRow('Erection', r.hard_param ?? '', live.erect, { title: 'Slider or toggle that makes it hard', fits: moves }, set('hard_param')),
       r.throb && foundRow('Throb', r.throb_param ?? '', live.throb, { title: 'What makes it throb', fits: moves }, set('throb_param')),
@@ -1870,8 +1889,10 @@ function statsSize(v) {
   const m = (x) => !x ? '-' : x < 1 ? `${Math.round(x * 100)} cm` : `${x.toFixed(2)} m`;
   return [el('section', { class: 'card pad stats-records' }, ...[
     ['Tallest', m(s.tallest)], ['Smallest', m(s.smallest)], ['As a giant', span(s.giant_ms)], ['Tiny', span(s.tiny_ms)], ['Steps grown', num.format(s.grown)],
+    s.stages > 0 && ['Stages reached', num.format(s.stages)], s.spurts > 0 && ['Growth spurts', num.format(s.spurts)],
     s.steps > 0 && ['Footsteps felt', num.format(s.steps)], s.stomped > 0 && ['Got stomped', count(s.stomped, 'time', 'times')], s.trapped_ms > 0 && ['Longest under a foot', span(s.trapped_ms)],
     s.stomping > 0 && ['Stomped others', count(s.stomping, 'time', 'times')], s.feet_ms > 0 && ['Your feet rubbed', span(s.feet_ms)], s.footjob_ms > 0 && ['Footjobs', span(s.footjob_ms)], s.worship_ms > 0 && ['Worshipping', span(s.worship_ms)],
+    s.orders > 0 && ['Orders followed', num.format(s.orders)], s.laughs > 0 && ['Laughed', count(s.laughs, 'time', 'times')], s.soles_ms > 0 && ['Viewers at your feet', span(s.soles_ms)],
   ].filter(Boolean).map(([k, x]) => el('div', { class: 'stat-line' }, el('span', { class: 'dim' }, k), el('span', {}, x)))),
   el('div', { class: 'awards' }, ...[...s.list].sort((a, b) => !!b.at - !!a.at).map((a) => el('div', { class: a.at ? 'got' : '' },
     el('img', { src: `awards/size_${a.id}.webp`, width: '64', height: '64', alt: '', loading: 'lazy' }),
@@ -2509,6 +2530,7 @@ function heightCards(i) {
     on && liveRow('Step', 'live-height-step'),
     on && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Try it'), el('span', { class: 'num' }, press('smaller', 'Smaller'), press('bigger', 'Bigger'))))];
   if (!on) return cards;
+  cards.push(stageCards.spurts(i, live), stageCards.stages(i));
   if (i.adult.kink?.enabled && i.adult.kink.grow.on || i.streaming?.actions.some((a) => a.does.do === 'grow')) {
     cards.push(card(toggle('Shrink back', 'After you grew from Kinks or a stream.', h.back, (n, v) => { n.height.back = v; }),
       h.back && numberRow(['After', 'With nothing new that makes you grow.'], h.back_after, 1, 600, (n, v) => { n.height.back_after = v; }, 'min'),
@@ -2665,6 +2687,8 @@ function renderLive() {
   set('live-shock-button', live.apps?.shock_button ? 'Running' : 'Not running');
   if (integ) set('live-vest', vestText(integ.vest, live));
   set('live-arousal', arousalText(live.arousal));
+  sweatPage.draw(live);
+  muskPage.draw(live);
   const e = live.estim;
   set('live-coyote', e ? `Connected, A ${e.strength[0] ?? 0} · B ${e.strength[1] ?? 0}${e.battery != null ? `, battery ${e.battery}%` : ''}` : 'Looking for the box (turn it on)');
   for (const c of live.counters ?? []) {

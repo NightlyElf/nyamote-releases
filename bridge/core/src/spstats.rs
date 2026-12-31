@@ -238,6 +238,10 @@ pub struct Book {
     pub reserve: Reserve,
     /// The same for the second cock and on.
     pub reserves: Vec<Reserve>,
+    /// What the balls on the avatar show: each finish empties them.
+    pub drained: Reserve,
+    /// When the wearer finished last, in ms. 0: never.
+    pub last_came: i64,
     /// How often the wearer finished together with linked partners, and how many of them did at once.
     pub synced: u32,
     pub synced_most: u8,

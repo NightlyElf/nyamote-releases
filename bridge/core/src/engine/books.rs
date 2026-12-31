@@ -22,6 +22,7 @@ impl Engine {
         }
         new.pregnancy.grown.append(&mut self.preg.book.grown);
         self.sps_swap(new.sps);
+        self.balls_forget();
         self.set_vore_book(new.vore);
         self.vore.live.rev = self.vore.live.rev.wrapping_add(1);
         self.set_kink_book(new.kinks);

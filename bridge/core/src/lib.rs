@@ -14,6 +14,7 @@ pub mod feet;
 pub mod finish;
 pub mod integrations;
 pub mod kink;
+pub mod kinky;
 pub mod link;
 pub mod oscquery_host;
 pub mod overlay;

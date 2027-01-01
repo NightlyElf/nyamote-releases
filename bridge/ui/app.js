@@ -1670,7 +1670,7 @@ const speciesOptions = (unset) => [...(unset ? [['', 'Not picked']] : []), ...Ob
 /** The ones that usually lay eggs when pregnant. */
 const LAYS = ['insectoid', 'reptile', 'dragon', 'avian'];
 
-const NEW_BODY = { species: null, eggs: null, balls: true, balls_param: '', sliders: {}, build: 'auto', hyper: false, pussy: [], cocks: {}, model: true };
+const NEW_BODY = { species: null, eggs: null, balls: true, balls_param: '', sliders: {}, build: 'auto', hyper: false, pussy: [], cocks: {}, model: true, lively: true };
 
 /** What one avatar is, to edit. What its parts look like only shows for the one worn now. */
 function bodyRows(i, live, cock, id, name, worn) {

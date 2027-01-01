@@ -34,6 +34,8 @@ pub struct Body {
     pub cocks: std::collections::BTreeMap<String, Wear>,
     /// Shows the avatar's own model on the Body page, when there is one (`models.rs`).
     pub model: bool,
+    /// The model moves and reacts to a touch. Only in the window.
+    pub lively: bool,
 }
 
 /// Whether a cock on the avatar is on, in the wearer's words.
@@ -46,7 +48,7 @@ pub enum Wear {
 
 impl Default for Body {
     fn default() -> Self {
-        Self { name: String::new(), species: None, eggs: None, balls: true, balls_param: String::new(), sliders: Default::default(), build: Default::default(), hyper: false, pussy: Default::default(), cocks: Default::default(), model: true }
+        Self { name: String::new(), species: None, eggs: None, balls: true, balls_param: String::new(), sliders: Default::default(), build: Default::default(), hyper: false, pussy: Default::default(), cocks: Default::default(), model: true, lively: true }
     }
 }
 

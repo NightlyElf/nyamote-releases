@@ -660,6 +660,10 @@ i.due { background: var(--warn) !important; }
 .model:active { cursor: grabbing; }
 .body-left .figure.pins { position: absolute; inset: 0; width: 100%; max-width: none; height: 100%; margin: 0; overflow: hidden; pointer-events: none; }
 .pins .spot { pointer-events: auto; }
+.pins .full { transition: stroke-dasharray .6s ease-out; }
+/* Readable on any avatar. */
+.pins text { fill: var(--text); stroke: var(--bg); stroke-width: 3.5px; paint-order: stroke; stroke-linejoin: round; font-size: 12px; font-weight: 600; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .pins .full { transition: none; } }
 /* From near the others only show the way. */
 .near .spot:not(.on, :hover, :focus-visible) { opacity: .45; }
 #body-figure { width: 100%; }

@@ -156,7 +156,7 @@ const bodyPage = (() => {
     dropModel();
     const mine = avatar = { id: picked, at, view: null, error: '', box: el('div', { class: 'model-box' }), place: () => {} };
     const fail = (e) => { if (avatar === mine) { Object.assign(mine, { view: null, error: String(e?.message ?? e) }); draw(true); } };
-    invoke('model', { id: picked }).then((data) => model3d.open(data, { moved: () => mine.place(), lost: () => fail('The model can\'t be drawn right now.') })).then((view) => {
+    invoke('model', { id: picked }).then((data) => model3d.open(data, { moved: () => mine.place(), lost: () => fail('The model can\'t be drawn right now.'), picked: touched })).then((view) => {
       if (avatar !== mine) return view.drop();
       mine.view = view;
       mine.box.replaceChildren(view.canvas);
@@ -165,8 +165,27 @@ const bodyPage = (() => {
     return mine;
   }
 
+  /** A press on a part of the model that only picks it. */
+  function touched(zone) {
+    const id = zone === 'groin' ? ['cock', 'pussy'].find((x) => document.querySelector(`.pins .spot[data-part=${x}]`)) : zone;
+    if (id && id !== part) { part = id; draw(true); $('body-parts').firstElementChild?.scrollIntoView({ block: 'nearest' }); }
+  }
+
+  /** What the game and the other systems do now, for the model to follow. Not for an avatar that isn't worn. */
+  function follow(i, here) {
+    const view = avatar?.view;
+    if (!view?.joined) return;
+    view.lively = i.adult.bodies[picked]?.lively !== false;
+    const l = live(), p = i.adult.pregnancy.enabled ? preg() : null, counted = (kind) => (here && l.counters?.find((c) => c.kind === kind)?.session) || 0;
+    view.tell({ week: p?.pregnant ? pregPage.weekOf(p) : 0, movement: here && p?.pregnant ? p.movement ?? 0 : 0, pats: counted('headpat'), boops: counted('boop'),
+      inside: here && (l.vore?.inside ?? []).some((x) => vores(i, 'belly').includes(x.kind)) });
+  }
+
+  /** The value a marker tells on the model. A plain size says nothing that the model doesn't show, and arousal is told once. */
+  const label = (i, s, list) => facts(i, s).find((x) => !x.startsWith('Size ') && !x.endsWith(' 0%') && !(s.id === 'pussy' && list.some((o) => o.id === 'cock') && x.startsWith('Arousal'))) ?? '';
+
   /** The model where the figure stands, with the markers over it. */
-  function ownFigure(mine, list, build, hyper) {
+  function ownFigure(i, mine, list, build, hyper) {
     const { view, box } = mine, pins = svg('svg', { class: 'figure pins', role: 'group', 'aria-label': 'Body' });
     box.classList.toggle('short', !!part && !ZOOM[part]);
     box.classList.toggle('near', !!ZOOM[part]);
@@ -179,12 +198,26 @@ const bodyPage = (() => {
       view.canvas.setAttribute('aria-label', ZOOM[part] ? `Your avatar, ${PARTS[part].toLowerCase()} from near` : 'Your avatar');
       view.show(Object.fromEntries(Object.keys(ZOOM).map((id) => [id, size(id)])), part, !mine.shown);
       mine.shown = true;
-      const marks = list.map((p) => [marker(p, hyper), p.id]);
+      const marks = list.map((p) => [marker(p, hyper), p.id]), had = mine.pcts ?? {};
+      for (const [g, id] of marks) {
+        const s = list.find((x) => x.id === id), words = label(i, s, list), full = g.querySelector('.full'), left = ['butt', 'thighs', 'balls'].includes(id);
+        // No words from near: they stand below the model then.
+        if (words && !ZOOM[part]) g.append(svg('text', { x: left ? -20 : 20, y: 4, 'text-anchor': left ? 'end' : 'start', 'aria-hidden': 'true' }, words));
+        // The ring goes on from where it was.
+        if (had[id] !== undefined && had[id] !== s.pct) { const to = full.getAttribute('stroke-dasharray'); full.setAttribute('stroke-dasharray', `${had[id]} 100`); requestAnimationFrame(() => requestAnimationFrame(() => full.setAttribute('stroke-dasharray', to))); }
+      }
+      mine.pcts = Object.fromEntries(list.map((s) => [s.id, s.pct]));
       pins.append(...marks.map(([g]) => g));
       mine.place = () => {
         for (const [g, id] of marks) {
           const at = ZOOM[id] ? view.where(id) : view.where('groin', (build === 'both' ? BELOW_BOTH : BELOW)[id]);
-          if (at) g.setAttribute('transform', `translate(${at.map((v) => v.toFixed(1)).join(' ')})`);
+          if (!at) continue;
+          g.setAttribute('transform', `translate(${at.map((v) => v.toFixed(1)).join(' ')})`);
+          // Words that wouldn't fit go to the other side.
+          const words = g.querySelector('text');
+          if (!words) continue;
+          const room = 24 + words.textContent.length * 7, before = words.getAttribute('text-anchor') === 'end', left = before ? at[0] > room || at[0] > view.canvas.clientWidth / 2 : at[0] + room > view.canvas.clientWidth && at[0] > room;
+          if (left !== before) { words.setAttribute('text-anchor', left ? 'end' : 'start'); words.setAttribute('x', left ? -20 : 20); }
         }
       };
       mine.place();
@@ -319,7 +352,7 @@ const bodyPage = (() => {
   // --- the parts ---
 
   const preg = () => live().pregnancy ?? live().preg?.kept ?? null;
-  const vores = (i, id) => (i.adult.vore.enabled ? TELLS[id] : []).filter((k) => i.adult.vore[k]?.on);
+  const vores = (i, id) => ((i.adult.vore.enabled && TELLS[id]) || []).filter((k) => i.adult.vore[k]?.on);
   /** How big they make it: the biggest counts, as on the avatar. */
   const voreSize = (i, id) => Math.max(0, ...(live().vore?.ways ?? []).filter((w) => vores(i, id).includes(w.kind)).map((w) => w.size));
 
@@ -474,7 +507,8 @@ const bodyPage = (() => {
     const m = models.get(id);
     if (!m) return [];
     return [toggle('Model', pregBook.streaming() ? 'Hidden while you stream.' : 'Your own avatar instead of the figure.', i.adult.bodies[id]?.model !== false, set('model')),
-      el('div', { class: 'row' }, el('span', { class: 'dim' }, `Sent ${ago(m.at)}`), el('button', { class: 'small', onclick: () => removeModel(id) }, 'Remove'))];
+      avatar?.view && id === picked && (avatar.view.joined ? toggle('Lively', 'It moves, and reacts when you touch it.', i.adult.bodies[id]?.lively !== false, set('lively')) : el('p', { class: 'hint' }, 'Send it again from Unity to bring it to life.')),
+      el('div', { class: 'row' }, el('span', { class: 'dim' }, `Sent ${ago(m.at)}`), el('button', { class: 'small', onclick: () => removeModel(id) }, 'Remove'))].filter(Boolean);
   }
 
   async function removeModel(id) {
@@ -564,6 +598,7 @@ const bodyPage = (() => {
     if (part && !list.some((s) => s.id === part)) part = '';
     const key = JSON.stringify([picked, part, all, bodies, i.adult.sps, i.adult.vore, i.adult.pregnancy.enabled, list, i.robot, i.counters, i.adult.kink, i.adult.arousal, old && [old.name, ago(old.at)], known && [sums?.today, sums?.total, sums?.pussy, sums?.cock, sums?.cocks, l.sps?.cocks, l.kink?.milk_ml, l.kink?.milked_ml, l.kink?.heat, l.kink?.heat_until && Math.round((l.kink.heat_until - Date.now()) / 6e4), l.kink?.used, l.preg?.times, l.sps?.shot, l.sps?.tall, l.sps?.full, l.body, l.vore?.ways, l.vore?.boost,
       (l.vore?.inside ?? []).map((p) => [p.kind, p.name]), preg()?.pregnant, l.preg?.ml, l.preg?.others, l.close?.today, l.close?.total, status?.integrations?.body?.holes, status?.integrations?.body?.cocks], pregBook.streaming(), status?.avatar_name, models.get(picked) && [models.get(picked).at, ago(models.get(picked).at), !!avatar?.view, avatar?.error]]);
+    follow(i, here);
     // A redraw would close a list that is open.
     if (key === shape || (!now && listOpen($('tab-body')))) return;
     shape = key;
@@ -580,9 +615,10 @@ const bodyPage = (() => {
     $('body-avatar').replaceChildren(...(all.length ? [pick] : [el('p', { class: 'hint' }, 'Put on an avatar, or add one.')]));
     const species = bodies[picked]?.species ?? 'humanoid';
     const build = buildOf(i), hyper = !!bodies[picked]?.hyper, mine = ownModel(i), model = !!mine && !mine.error;
-    if (model) ownFigure(mine, list, build, hyper);
+    if (model) ownFigure(i, mine, list, build, hyper);
     else $('body-figure').replaceChildren(figure(species, list, build, hyper));
     closeup(i, species, list, build, hyper, known, model);
+    follow(i, here);
     $('body-note').textContent = mine?.error ? mine.error : here ? (part ? PARTS[part] : `Pick a part.${models.has(picked) || pregBook.streaming() ? '' : ' Send your avatar from Unity to see it here.'}`) : old ? `Last worn ${ago(old.at)}.` : picked ? 'Wear it once to see what its body holds.' : '';
 
     const about = card(el('div', { class: 'row head' }, 'About this avatar'),

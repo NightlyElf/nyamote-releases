@@ -3,6 +3,9 @@
 //!
 //! A file is `NYAMODL1`, the length of the header (u32), the header (JSON, padded to 4 bytes) and then the blocks it
 //! names, all little endian. Right-handed, y up, the avatar looks along +z, in metres.
+//!
+//! Since Unity package 2.10 it can have joints, which let it move: where each one is and what it hangs on, up to four of
+//! them for each point, and how the eyelids close. What a point's weights leave over stays still.
 
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read};
@@ -17,6 +20,7 @@ const MAX_HEADER: usize = 1024 * 1024;
 /// The ones sent longest ago go first.
 const MAX_MODELS: usize = 30;
 const MAX_VERTICES: usize = 2_000_000;
+const MAX_JOINTS: usize = 128;
 /// The parts a model can grow: the same ones the page looks at from near.
 const GROWS: [&str; 4] = ["chest", "belly", "butt", "thighs"];
 
@@ -42,6 +46,36 @@ struct Header {
     spots: BTreeMap<String, [f32; 3]>,
     parts: Vec<Part>,
     images: Vec<Image>,
+    #[serde(default)]
+    joints: Vec<Joint>,
+    /// Only read when there are joints.
+    #[serde(default)]
+    skin: Skin,
+    #[serde(default)]
+    blink: Blink,
+}
+
+#[derive(Deserialize)]
+struct Joint {
+    /// The joint it hangs on, always one before it; -1 for none.
+    parent: i64,
+    at: [f32; 3],
+    tip: [f32; 3],
+}
+
+/// Four joints and how much each holds a point, as bytes.
+#[derive(Deserialize, Default)]
+struct Skin {
+    joints: usize,
+    weights: usize,
+}
+
+/// How far the points of the eyelids move.
+#[derive(Deserialize, Default)]
+struct Blink {
+    count: usize,
+    index: usize,
+    points: usize,
 }
 
 #[derive(Deserialize)]
@@ -160,6 +194,18 @@ fn check(data: &[u8], id: &str) -> Option<()> {
     }
     let parts = h.parts.iter().all(|p| p.from.checked_add(p.count).is_some_and(|end| end <= h.indices) && p.image < h.images.len() as i64);
     let images = h.images.iter().all(|i| i.at.checked_add(i.size).is_some_and(|end| end <= body.len()));
+    if !h.joints.is_empty() {
+        let hangs = h.joints.iter().enumerate().all(|(i, j)| (-1..i as i64).contains(&j.parent) && j.at.iter().chain(&j.tip).all(|x| x.is_finite()));
+        let known = block(h.skin.joints, h.vertices, 4)?.iter().all(|j| usize::from(*j) < h.joints.len());
+        let held = block(h.skin.weights, h.vertices, 4)?.chunks_exact(4).all(|w| w.iter().map(|x| u32::from(*x)).sum::<u32>() <= 255);
+        if h.joints.len() > MAX_JOINTS || !hangs || !known || !held {
+            return None;
+        }
+        let lids = block(h.blink.index, h.blink.count, 4)?.chunks_exact(4).all(|x| (u32::from_le_bytes([x[0], x[1], x[2], x[3]]) as usize) < h.vertices);
+        if h.blink.count > h.vertices || !lids || !floats(block(h.blink.points, h.blink.count, 12)?) {
+            return None;
+        }
+    }
     (fine && inside && parts && images && !h.parts.is_empty()).then_some(())
 }
 
@@ -184,6 +230,44 @@ mod tests {
         let mut head = h.to_string().into_bytes();
         head.resize(head.len().next_multiple_of(4), b' ');
         [MAGIC.as_slice(), &(head.len() as u32).to_le_bytes(), &head, &body].concat()
+    }
+
+    /// The same with two joints and an eyelid.
+    fn lively(change: impl FnOnce(&mut Value, &mut Vec<u8>)) -> Vec<u8> {
+        made(|h, b| {
+            let mut put = |data: &[u8]| { let at = b.len(); b.extend(data); at };
+            h["joints"] = json!([{ "parent": -1, "at": [0, 1, 0], "tip": [0, 2, 0], "kind": "head" }, { "parent": 0, "at": [0, 2, 0], "tip": [0, 3, 0], "kind": "ear" }]);
+            h["skin"] = json!({ "joints": put(&[0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]), "weights": put(&[200, 55, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0]) });
+            h["blink"] = json!({ "count": 1, "index": put(&2u32.to_le_bytes()), "points": put(&[0; 12]) });
+            change(h, b);
+        })
+    }
+
+    #[test]
+    fn joints_are_checked_and_can_be_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let ok = |data: &[u8]| { put(dir.path(), ID, data); read(dir.path(), ID).is_ok() };
+        assert!(ok(&lively(|_, _| ())) && ok(&made(|_, _| ())));
+        // Unity writes an empty list and zeros when there are none.
+        assert!(ok(&made(|h, _| { h["joints"] = json!([]); h["skin"] = json!({ "joints": 0, "weights": 0 }); h["blink"] = json!({ "count": 0, "index": 0, "points": 0 }); })));
+        type Change = fn(&mut Value, &mut Vec<u8>);
+        let at = |h: &Value, a: &str, b: &str| h[a][b].as_u64().unwrap() as usize;
+        let changes: [(&str, Change); 11] = [
+            ("hangs on itself", |h, _| h["joints"][1]["parent"] = json!(1)), ("hangs on a later one", |h, _| h["joints"][0]["parent"] = json!(1)), ("below none", |h, _| h["joints"][0]["parent"] = json!(-2)),
+            ("no place", |h, _| h["joints"][0]["at"] = json!([0, 1])), ("too far", |h, _| h["joints"][0]["at"] = json!([0, 1e300, 0])),
+            ("too many", |h, _| h["joints"] = (0..=MAX_JOINTS).map(|_| json!({ "parent": -1, "at": [0, 1, 0], "tip": [0, 2, 0] })).collect()),
+            ("no weights", |h, _| h["skin"]["weights"] = json!(1_000_000)), ("no lids", |h, _| h["blink"]["points"] = json!(1_000_000)), ("huge", |h, _| h["blink"]["count"] = json!(u64::MAX)),
+            ("no skin", |h, _| h["skin"] = json!({ "joints": 4 })), ("odd", |h, _| h["skin"]["joints"] = json!(1)),
+        ];
+        for (what, change) in changes {
+            assert!(!ok(&lively(change)), "{what}");
+        }
+        assert!(!ok(&lively(|h, b| b[at(h, "skin", "joints")] = 2)), "a joint that isn't there");
+        assert!(!ok(&lively(|h, b| b[at(h, "skin", "weights") + 2] = 1)), "more than all of it");
+        assert!(!ok(&lively(|h, b| b[at(h, "blink", "index")] = 3)), "a point that isn't there");
+        assert!(!ok(&lively(|h, b| { let p = at(h, "blink", "points"); b[p..p + 4].copy_from_slice(&f32::NAN.to_le_bytes()); })), "not a number");
+        let whole = lively(|_, _| ());
+        assert!((0..whole.len()).all(|cut| !ok(&whole[..cut])), "cut off");
     }
 
     fn put(dir: &Path, id: &str, data: &[u8]) {

@@ -664,6 +664,22 @@ fn forget_body(state: State<'_, App>, id: String) {
     state.bridge.send(Command::ForgetBody(id));
 }
 
+/// The avatars in 3D that our Unity package put on this PC. They never leave it.
+#[tauri::command(async)]
+fn models(state: State<'_, App>) -> Vec<nyamote_bridge::models::Info> {
+    nyamote_bridge::models::list(&state.data_dir.join("models"))
+}
+
+#[tauri::command(async)]
+fn model(state: State<'_, App>, id: String) -> CmdResult<tauri::ipc::Response> {
+    nyamote_bridge::models::read(&state.data_dir.join("models"), &id).map(tauri::ipc::Response::new)
+}
+
+#[tauri::command(async)]
+fn remove_model(state: State<'_, App>, id: String) -> CmdResult<()> {
+    nyamote_bridge::models::remove(&state.data_dir.join("models"), &id)
+}
+
 /// Show a notification in XSOverlay.
 #[tauri::command]
 fn test_overlay(state: State<'_, App>) {
@@ -1005,6 +1021,9 @@ pub fn run(context: tauri::Context, extra: Extra) {
             sps_stats,
             bodies,
             forget_body,
+            models,
+            model,
+            remove_model,
             reset_sps,
             vore,
             kink,

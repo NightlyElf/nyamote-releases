@@ -32,6 +32,8 @@ pub struct Body {
     pub pussy: std::collections::BTreeSet<String>,
     /// Cocks the wearer says are always on or never, by name. Of the others the bridge notices it.
     pub cocks: std::collections::BTreeMap<String, Wear>,
+    /// Shows the avatar's own model on the Body page, when there is one (`models.rs`).
+    pub model: bool,
 }
 
 /// Whether a cock on the avatar is on, in the wearer's words.
@@ -44,7 +46,7 @@ pub enum Wear {
 
 impl Default for Body {
     fn default() -> Self {
-        Self { name: String::new(), species: None, eggs: None, balls: true, balls_param: String::new(), sliders: Default::default(), build: Default::default(), hyper: false, pussy: Default::default(), cocks: Default::default() }
+        Self { name: String::new(), species: None, eggs: None, balls: true, balls_param: String::new(), sliders: Default::default(), build: Default::default(), hyper: false, pussy: Default::default(), cocks: Default::default(), model: true }
     }
 }
 

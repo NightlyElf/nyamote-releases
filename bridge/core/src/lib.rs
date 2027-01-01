@@ -21,6 +21,7 @@ pub mod overlay;
 pub mod pair;
 pub mod platform;
 pub mod plays;
+pub mod models;
 pub mod nearby;
 pub mod vore;
 pub mod pregnancy;

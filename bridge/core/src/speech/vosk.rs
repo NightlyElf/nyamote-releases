@@ -17,6 +17,7 @@ struct Api {
     find_word: unsafe extern "C" fn(Ptr, *const c_char) -> c_int,
     recognizer_new: unsafe extern "C" fn(Ptr, f32, *const c_char) -> Ptr,
     recognizer_free_text: unsafe extern "C" fn(Ptr, f32) -> Ptr,
+    set_words: unsafe extern "C" fn(Ptr, c_int),
     accept: unsafe extern "C" fn(Ptr, *const c_short, c_int) -> c_int,
     result: unsafe extern "C" fn(Ptr) -> *const c_char,
     partial: unsafe extern "C" fn(Ptr) -> *const c_char,
@@ -43,14 +44,14 @@ impl Drop for Loaded {
 pub struct Model(Arc<Loaded>);
 
 #[cfg(target_os = "linux")]
-fn plain(path: &Path) -> Result<PathBuf> {
+pub(super) fn plain(path: &Path) -> Result<PathBuf> {
     Ok(path.to_owned())
 }
 
 /// A path the C library can open: it reads names in the PC's old code page, so any other letter in it
 /// (a user name, say) needs the short name Windows keeps beside it.
 #[cfg(windows)]
-fn plain(path: &Path) -> Result<PathBuf> {
+pub(super) fn plain(path: &Path) -> Result<PathBuf> {
     use windows::core::HSTRING;
     use windows::Win32::Storage::FileSystem::GetShortPathNameW;
     if path.to_str().is_some_and(str::is_ascii) {
@@ -82,6 +83,7 @@ impl Model {
                 find_word: *lib.get(b"vosk_model_find_word\0")?,
                 recognizer_new: *lib.get(b"vosk_recognizer_new_grm\0")?,
                 recognizer_free_text: *lib.get(b"vosk_recognizer_new\0")?,
+                set_words: *lib.get(b"vosk_recognizer_set_words\0")?,
                 accept: *lib.get(b"vosk_recognizer_accept_waveform_s\0")?,
                 result: *lib.get(b"vosk_recognizer_result\0")?,
                 partial: *lib.get(b"vosk_recognizer_partial_result\0")?,
@@ -119,6 +121,17 @@ impl Model {
     }
 }
 
+/// One word, as [`Recognizer::words`] tells it.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+pub struct Word {
+    pub word: String,
+    /// How sure it is, 0 to 1.
+    pub conf: f32,
+    /// Seconds.
+    pub start: f32,
+    pub end: f32,
+}
+
 pub struct Recognizer {
     ptr: Ptr,
     model: Model,
@@ -135,6 +148,20 @@ impl Recognizer {
         self.text(self.model.0.api.result, "text")
     }
 
+    /// From now on [`Self::words`] works.
+    pub fn with_words(self) -> Self {
+        // SAFETY: the recogniser is ours.
+        unsafe { (self.model.0.api.set_words)(self.ptr, 1) };
+        self
+    }
+
+    /// Like [`Self::result`], or [`Self::finish`] at the `end`, word by word.
+    pub fn words(&mut self, end: bool) -> Vec<Word> {
+        let api = &self.model.0.api;
+        let v = self.json(if end { api.final_result } else { api.result });
+        serde_json::from_value(v["result"].clone()).unwrap_or_default()
+    }
+
     /// What it heard so far.
     pub fn partial(&mut self) -> String {
         self.text(self.model.0.api.partial, "partial")
@@ -146,15 +173,19 @@ impl Recognizer {
     }
 
     fn text(&self, f: unsafe extern "C" fn(Ptr) -> *const c_char, key: &str) -> String {
+        self.json(f)[key].as_str().map(str::to_owned).unwrap_or_default()
+    }
+
+    fn json(&self, f: unsafe extern "C" fn(Ptr) -> *const c_char) -> serde_json::Value {
         // SAFETY: the string stays until the next call on this recogniser, and is copied here.
         let json = unsafe {
             let p = f(self.ptr);
             if p.is_null() {
-                return String::new();
+                return serde_json::Value::Null;
             }
             CStr::from_ptr(p).to_string_lossy().into_owned()
         };
-        serde_json::from_str::<serde_json::Value>(&json).ok().and_then(|v| v[key].as_str().map(str::to_owned)).unwrap_or_default()
+        serde_json::from_str(&json).unwrap_or_default()
     }
 }
 

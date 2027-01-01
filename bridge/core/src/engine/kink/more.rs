@@ -53,7 +53,8 @@ pub struct MoreLive {
     /// What each moves on this avatar, without VRCFury's number.
     pub found: BTreeMap<Look, Vec<String>>,
     /// The avatar feels hands at the butt, a mouth, and wax.
-    pub slaps: bool,
+    /// What feels a hand on the butt.
+    pub slaps: Option<String>,
     pub mouth: bool,
     pub drips: bool,
     pub trance: Option<TranceLive>,
@@ -158,6 +159,14 @@ pub(in crate::engine) struct MoreKept {
 }
 
 impl Engine {
+    /// A hand on the butt: what the wearer picked, or a name we know.
+    fn slaps(&self, name: &str) -> bool {
+        match self.kink_cfg().more.spank.sensor.trim() {
+            "" => SLAPS.contains(&plain(name)),
+            own => name == own || plain(name) == plain(own),
+        }
+    }
+
     fn more_has(&self, name: &str) -> bool {
         self.avatar.as_ref().is_some_and(|a| a.params.contains_key(name))
     }
@@ -209,7 +218,7 @@ impl Engine {
 
     /// A value from VRChat. A touch may be shorter than a tick, so its start is kept.
     pub(in crate::engine) fn more_param(&mut self, name: &str, before: Option<Value>, value: Value) {
-        let felt = SLAPS.contains(&plain(name)) || Drip::ALL.iter().any(|d| d.felt() == name);
+        let felt = self.slaps(name) || Drip::ALL.iter().any(|d| d.felt() == name);
         if felt && value.as_f32() > 0.5 && before.is_some_and(|b| b.as_f32() <= 0.5) && self.kink.more.hits.len() < 16 {
             self.kink.more.hits.push(plain(name).to_owned());
         }
@@ -601,7 +610,7 @@ impl Engine {
         let live = if cfg.enabled {
             MoreLive {
                 found: m.found.iter().map(|(l, f)| (*l, f.names())).collect(),
-                slaps: self.avatar.iter().flat_map(|a| a.params.keys()).any(|n| SLAPS.contains(&plain(n))),
+                slaps: self.avatar.iter().flat_map(|a| a.params.keys()).find(|n| self.slaps(n)).cloned(),
                 mouth: Place::ALL.iter().any(|p| self.more_has(p.felt())),
                 drips: Drip::ALL.iter().any(|d| self.more_has(d.felt())),
                 trance: m.trance.map(|t| TranceLive { until: t.until, pct: five(cfg.more.trance.deep(now - t.from)) }),
@@ -756,6 +765,23 @@ mod tests {
         r.e.on_integration(Event::Toys { source: ToySource::Intiface, toys: vec![super::super::super::integ::vibe(TOY)] }, Instant::now());
         r.run(2);
         r
+    }
+
+    #[test]
+    fn another_sensor_can_be_picked_for_slaps_or_none() {
+        let mut r = worn(&[(SLAP, Bool), ("VF2_Butt/Hit", Bool)], |k| k.spank.on = true);
+        r.run(6);
+        let count = |r: &mut Rig, name: &str| {
+            let was = r.e.kink.book.more.spanks;
+            slap(r, name);
+            r.run(2);
+            r.e.kink.book.more.spanks - was
+        };
+        assert_eq!((count(&mut r, SLAP), count(&mut r, "VF2_Butt/Hit")), (1, 0));
+        r.change(|k| k.more.spank.sensor = "VF1_Butt/Hit".into());
+        assert_eq!((count(&mut r, SLAP), count(&mut r, "VF2_Butt/Hit")), (0, 1));
+        r.change(|k| k.more.spank.sensor = "-".into());
+        assert_eq!((count(&mut r, SLAP), count(&mut r, "VF2_Butt/Hit")), (0, 0));
     }
 
     fn slap(r: &mut Rig, name: &str) -> Vec<Action> {

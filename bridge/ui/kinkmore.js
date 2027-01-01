@@ -21,13 +21,12 @@ const kinkMore = (() => {
   }
 
   /** What shows it on this avatar, and picking another. `looks`: [look, its name]. */
-  function shows(key, k, m, looks, { needs = true, ours = true } = {}) {
+  function shows(key, k, m, looks, { needs = true, ours = true, more = [] } = {}) {
     const found = (look) => m.found?.[look] ?? [];
     const none = avId() && looks.every(([look]) => !found(look).length);
-    const pick = (look) => (n, v) => { const p = n.adult.kink.more.picks; if (v.trim()) p[look] = v; else delete p[look]; };
     return [none && needs && note(`Nothing found on this avatar. Pick it under Advanced${ours ? ', or add ours with the Unity package' : ''}.`, true),
-      advanced(`kink-${key}-looks`, none && needs, ...looks.map(([look, name]) =>
-        foundRow(name, k.more.picks?.[look] ?? '', names(found(look)), { title: name, fits: (p) => p.kind !== 'int' && p.writable }, pick(look))))];
+      advanced(`kink-${key}-looks`, none && needs, ...more, ...looks.map(([look, name]) =>
+        foundRow(name, { key: `look.${look}`, all: k.more.picks?.[look], found: names(found(look)), title: name, fits: (p) => p.kind !== 'int' && p.writable })))];
   }
 
   const sensors = (there, what) => avId() && !there && note(`This avatar can't feel ${what}. Add it with our Unity package.`, true);
@@ -54,7 +53,7 @@ const kinkMore = (() => {
         numberRow('Red for', s.fade_min, 1, 60, set('fade_min'), 'min'),
         toggle('Show on panels', 'Viewers see how many today.', s.show, set('show')),
         ...kinkCards.tools.deviceRows(i, s, set, 'spanks'),
-        ...shows('spank', k, m, [['red', 'Red skin']], { ours: false }),
+        ...shows('spank', k, m, [['red', 'Red skin']], { ours: false, more: [foundRow('Hand', { key: 'slap', all: s.sensor, found: m.slaps, title: 'Sensor that feels a slap', fits: (p) => p.kind !== 'int' })] }),
         row('So far', el('span', { id: 'live-kink-spank' }, '-'))] : []));
   }
 

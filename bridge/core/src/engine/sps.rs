@@ -201,7 +201,8 @@ impl Engine {
     pub fn sps_view(&self, now: i64) -> View {
         // The stats go by the names of the holes, over all avatars.
         let picked = self.integ.settings.adult.bodies.values().flat_map(|b| b.pussy.iter().cloned()).collect();
-        View { size: self.size_view(), ..View::of(&self.sps.book, now, &picked) }
+        let cocks = self.integ.settings.adult.bodies.values().flat_map(|b| b.cocks.keys().cloned()).collect();
+        View { size: self.size_view(), ..View::of(&self.sps.book, now, &picked, &cocks) }
     }
 
     /// Another PC's stats in place of these. The session going on here is over.

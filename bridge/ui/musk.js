@@ -24,14 +24,13 @@ const muskPage = (() => {
   function cards(i, l) {
     const s = i.adult.musk, a = i.adult, set = (f) => (n, v) => { n.adult.musk[f] = v; };
     const needs = (on, what) => (on ? '' : ` Needs ${what}.`);
-    const pick = (spot) => (n, v) => { if (v.trim()) n.adult.musk.picks[spot] = v; else delete n.adult.musk.picks[spot]; };
     const main = card(toggle('Musk', 'Your avatar\'s musk comes from cum, and more if you want.', !!s?.enabled, set('enabled')),
       s?.enabled && liveRow('Now', 'live-musk'),
       s?.enabled && numberRow(['Fades after', 'A bigger load lasts longer.'], s.minutes, 1, 60, set('minutes'), 'min'),
       s?.enabled && numberRow(['Most', 'For musk with a strength slider.'], s.most, 1, 100, set('most'), '%'),
       s?.enabled && avId() && none(l) && el('p', { class: 'hint warn foot-note' }, 'No musk found. Pick it below, or add ours with the Unity package.'),
       s?.enabled && advanced('musk', avId() && none(l), ...SPOTS.map(([spot, name]) =>
-        foundRow(name, s.picks?.[spot] ?? '', names(of(l, spot).found), { title: `Musk: ${name.toLowerCase()}`, fits: (p) => p.kind !== 'int' && p.writable }, pick(spot)))));
+        foundRow(name, { key: `musk.${spot}`, all: s.picks?.[spot], found: names(of(l, spot).found), title: `Musk: ${name.toLowerCase()}`, fits: (p) => p.kind !== 'int' && p.writable }))));
     if (!s?.enabled) return [main];
     const kink = !!a.kink?.enabled, sps = a.sps.enabled;
     return [main,

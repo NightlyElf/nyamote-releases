@@ -22,9 +22,9 @@ const sweatPage = (() => {
       s.enabled && liveRow('Now', 'live-sweat'),
       s.enabled && numberRow('Most', s.most, 1, 100, set('most'), '%'),
       s.enabled && now.auto && el('p', { class: 'hint foot-note' }, 'Its Auto Mode is on, so it sweats by itself.'),
-      s.enabled && (!avId() || !!now.param) && !s.param && toggle('Replace Auto', 'Nyamote does it instead of its Auto Mode.', s.over_auto, set('over_auto')),
+      s.enabled && (!avId() || !!now.param) && !pickOf(i, 'sweat', s.param) && toggle('Replace Auto', 'Nyamote does it instead of its Auto Mode.', s.over_auto, set('over_auto')),
       s.enabled && advanced('sweat', avId() && !now.param,
-        foundRow('Slider', s.param, now.param, { title: 'Slider for the sweat', fits: (p) => p.kind === 'float' && p.writable }, set('param'))));
+        foundRow('Slider', { key: 'sweat', all: s.param, found: now.param, title: 'Slider for the sweat', fits: (p) => p.kind === 'float' && p.writable })));
     if (!s.enabled) return [main];
     return [main, card(el('div', { class: 'row head' }, 'Sweat from'),
       toggle('Heart rate', `From 95 bpm.${needs(i.heart_rate.enabled, 'Heart Rate')}`, s.heart, set('heart')),

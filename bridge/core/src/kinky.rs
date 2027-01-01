@@ -170,6 +170,8 @@ impl TranceCfg {
 #[serde(default)]
 pub struct SpankCfg {
     pub on: bool,
+    /// What feels the hand; empty: [`SLAPS`].
+    pub sensor: String,
     pub arousal: bool,
     /// Minutes until a red butt is back to normal.
     pub fade_min: u8,
@@ -180,7 +182,7 @@ pub struct SpankCfg {
 
 impl Default for SpankCfg {
     fn default() -> Self {
-        Self { on: false, arousal: true, fade_min: 10, show: false, hurt: Hurt::default() }
+        Self { on: false, sensor: String::new(), arousal: true, fade_min: 10, show: false, hurt: Hurt::default() }
     }
 }
 

@@ -76,6 +76,7 @@ pub use sps::SpsLive;
 pub use body::SeenBody;
 pub use close::CloseLive;
 pub use cum::CumEffect;
+pub(crate) use musk::Spot;
 pub(crate) use cum::plain;
 pub use react::CockReacts;
 pub use rehearse::{RehearseCmd, RehearseLive};
@@ -1257,7 +1258,7 @@ mod tests {
     use nyamote_protocol::{Access, ParamKind};
 
     pub(super) const AV: &str = "avtr_3e1f0c2a-7b31-4d6e-9a0b-1234567890ab";
-    const AV2: &str = "avtr_9b0c1d2e-3f40-4a5b-8c6d-7e8f90a1b2c3";
+    pub(super) const AV2: &str = "avtr_9b0c1d2e-3f40-4a5b-8c6d-7e8f90a1b2c3";
 
     pub(super) fn desc_with(params: &[(&str, ParamKind)]) -> AvatarDesc {
         let value = |k: &ParamKind| match k {

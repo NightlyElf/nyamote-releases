@@ -309,7 +309,7 @@ impl Engine {
             RehearseCmd::Start => {
                 if !self.rehearsing() {
                     out.extend(self.stop_toys());
-                    let settings = self.integ.settings.clone();
+                    let settings = self.integ.saved.clone();
                     let books = Books {
                         sps: self.sps.book.clone(),
                         vore: self.vore.book.clone(),

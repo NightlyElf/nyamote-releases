@@ -196,6 +196,10 @@ impl Engine {
                     (live.pack2, live.mb2) = (p, mb);
                 }
             }
+            SpeechEvent::Better(p, mb) => {
+                let live = &mut self.status.integrations.speech;
+                (live.better, live.better_mb) = (p, mb);
+            }
             SpeechEvent::SizeState(s) => {
                 self.kink_ear(s.clone());
                 self.status.integrations.height.state = s;

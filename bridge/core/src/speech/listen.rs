@@ -17,16 +17,17 @@ pub struct Listener {
 }
 
 impl Listener {
-    pub fn start(settings: SpeechSettings, root: PathBuf, events: mpsc::UnboundedSender<SpeechEvent>) -> Self {
+    /// `mic`: the one the wearer picked, or empty.
+    pub fn start(settings: SpeechSettings, mic: String, root: PathBuf, events: mpsc::UnboundedSender<SpeechEvent>) -> Self {
         let (near, rx) = std_mpsc::channel();
         #[cfg(any(windows, target_os = "linux"))]
         std::thread::Builder::new()
             .name("speech".into())
-            .spawn(move || ear::run(&settings, &root, &rx, &events))
+            .spawn(move || ear::run(&settings, &mic, &root, &rx, &events))
             .map_or_else(|e| tracing::warn!("speech: {e}"), drop);
         #[cfg(not(any(windows, target_os = "linux")))]
         {
-            let _ = (settings, root, rx);
+            let _ = (settings, mic, root, rx);
             let _ = events.send(SpeechEvent::State(super::State::Unsupported));
         }
         Self { near }
@@ -122,7 +123,7 @@ mod ear {
         Ok(out)
     }
 
-    pub fn run(s: &SpeechSettings, root: &Path, near: &std_mpsc::Receiver<bool>, events: &mpsc::UnboundedSender<SpeechEvent>) {
+    pub fn run(s: &SpeechSettings, picked: &str, root: &Path, near: &std_mpsc::Receiver<bool>, events: &mpsc::UnboundedSender<SpeechEvent>) {
         super::super::sound::init();
         let mut now = State::Off;
         let mut tell = |state: State| {
@@ -160,7 +161,7 @@ mod ear {
             }
             let Some(r) = &ready else { continue };
             loop {
-                match session(s, r, near, events, &mut tell) {
+                match session(s, picked, r, near, events, &mut tell) {
                     Ok(true) => break,
                     Ok(false) => return,
                     Err(e) => tell(State::Failed(format!("{e:#}"))),
@@ -179,6 +180,7 @@ mod ear {
     /// Listens until nobody is in any more (true) or the listener is dropped (false).
     fn session(
         s: &SpeechSettings,
+        picked: &str,
         r: &[Ready],
         near: &std_mpsc::Receiver<bool>,
         events: &mpsc::UnboundedSender<SpeechEvent>,
@@ -186,7 +188,7 @@ mod ear {
     ) -> Result<bool> {
         let mut looked: Option<Instant> = None;
         let mut game: Option<(u32, Ear)> = None;
-        let mut mic = if s.mic { Some(Ear::new(r, Source::Mic)?) } else { None };
+        let mut mic = if s.mic { Some(Ear::new(r, Source::Mic(picked))?) } else { None };
         let _open = mic.is_some().then(|| MicOpen::new(MicUse::Cum, events));
         loop {
             // VRChat may start, or start again.
@@ -232,7 +234,7 @@ mod ear {
     impl Ear {
         fn new(r: &[Ready], source: Source) -> Result<Self> {
             let text = r.iter().map(|r| Ok(Reader::new(r.model.recognizer(&r.grammar)?))).collect::<Result<_>>()?;
-            Ok(Self { sound: Sound::open(source)?, text, backup: Backup::default(), mic: source == Source::Mic })
+            Ok(Self { sound: Sound::open(source)?, text, backup: Backup::default(), mic: matches!(source, Source::Mic(_)) })
         }
 
         fn hear(&mut self, r: &[Ready], events: &mpsc::UnboundedSender<SpeechEvent>) -> Result<()> {
@@ -344,10 +346,10 @@ mod ear {
             use super::super::super::{size, Listener};
             let packs = std::path::PathBuf::from(std::env::var("NYAMOTE_SPEECH_DIR").unwrap()).join("packs");
             let (tx, mut rx) = mpsc::unbounded_channel();
-            let l = Listener::start(SpeechSettings { enabled: true, mic: true, ..Default::default() }, packs.clone(), tx.clone());
+            let l = Listener::start(SpeechSettings { enabled: true, mic: true, ..Default::default() }, String::new(), packs.clone(), tx.clone());
             l.near(true);
             let want = size::Want { mine: true, others: true, loud: 20, ..Default::default() };
-            let both = (l, size::SizeListener::start(want, packs, tx));
+            let both = (l, size::SizeListener::start(want, String::new(), packs, tx));
             let (secs, start) = (std::env::var("NYAMOTE_SECONDS").unwrap().parse().unwrap(), Instant::now());
             while start.elapsed() < Duration::from_secs(secs) {
                 std::thread::sleep(Duration::from_millis(50));

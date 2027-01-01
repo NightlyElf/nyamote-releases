@@ -53,7 +53,7 @@ impl Engine {
         // What the integrations find on it: another engine puts it on, which is connected to nothing. What that one
         // wants to do is thrown away.
         let mut other = Engine::new("", false);
-        let _ = other.set_integrations(self.integ.settings.clone());
+        let _ = other.set_integrations(self.integ.saved.clone());
         let _ = other.on_avatar(AvatarDesc { id: Some(l.id.clone()), name: l.name.clone(), params: l.params.clone() });
         let _ = other.sps_tick(1_000_000);
         self.last.found = Some(Box::new(other.status().integrations));

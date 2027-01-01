@@ -245,12 +245,13 @@ pub struct TeachListener {
 }
 
 impl TeachListener {
-    pub fn start(lang: Lang, id: u32, root: PathBuf, events: mpsc::UnboundedSender<SpeechEvent>) -> Self {
+    /// `mic`: the one the wearer picked, or empty.
+    pub fn start(lang: Lang, id: u32, mic: String, root: PathBuf, events: mpsc::UnboundedSender<SpeechEvent>) -> Self {
         let (alive, rx) = std_mpsc::channel();
         #[cfg(any(windows, target_os = "linux"))]
         std::thread::Builder::new()
             .name("teach".into())
-            .spawn(move || ear::run(lang, id, &root, &rx, &events))
+            .spawn(move || ear::run(lang, id, &mic, &root, &rx, &events))
             .map_or_else(|e| tracing::warn!("teach it: {e}"), drop);
         #[cfg(not(any(windows, target_os = "linux")))]
         {
@@ -276,21 +277,21 @@ mod ear {
     use super::super::{pack, Lang, MicOpen, MicUse, SpeechEvent, State};
     use super::{MOST_S, TIMES};
 
-    pub fn run(lang: Lang, id: u32, root: &Path, alive: &std_mpsc::Receiver<()>, events: &mpsc::UnboundedSender<SpeechEvent>) {
+    pub fn run(lang: Lang, id: u32, mic: &str, root: &Path, alive: &std_mpsc::Receiver<()>, events: &mpsc::UnboundedSender<SpeechEvent>) {
         super::super::sound::init();
-        let end = match lesson(lang, id, root, alive, events) {
+        let end = match lesson(lang, id, mic, root, alive, events) {
             Ok(()) => State::Off,
             Err(e) => State::Failed(format!("{e:#}")),
         };
         let _ = events.send(SpeechEvent::TeachState(id, end));
     }
 
-    fn lesson(lang: Lang, id: u32, root: &Path, alive: &std_mpsc::Receiver<()>, events: &mpsc::UnboundedSender<SpeechEvent>) -> Result<()> {
+    fn lesson(lang: Lang, id: u32, mic: &str, root: &Path, alive: &std_mpsc::Receiver<()>, events: &mpsc::UnboundedSender<SpeechEvent>) -> Result<()> {
         let _ = events.send(SpeechEvent::TeachState(id, State::Loading));
         let (dll, dir) = pack::installed(root, lang).context("Download the language pack first.")?;
         let model = Model::load(&dll, &dir)?;
         let mut rec = model.dictation()?;
-        let mut sound = Sound::open(Source::Mic)?;
+        let mut sound = Sound::open(Source::Mic(mic))?;
         let _open = MicOpen::new(MicUse::Teach, events);
         let _ = events.send(SpeechEvent::TeachState(id, State::Listening));
         let (start, mut times) = (Instant::now(), 0);

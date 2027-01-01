@@ -20,6 +20,7 @@ pub mod oscquery_host;
 pub mod overlay;
 pub mod pair;
 pub mod platform;
+pub mod picks;
 pub mod plays;
 pub mod models;
 pub mod nearby;

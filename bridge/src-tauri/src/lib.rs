@@ -692,6 +692,18 @@ fn download_speech(state: State<'_, App>, lang: nyamote_bridge::speech::Lang) {
     state.bridge.send(Command::DownloadSpeech(lang));
 }
 
+/// The same for the better recogniser.
+#[tauri::command]
+fn download_better(state: State<'_, App>) {
+    state.bridge.send(Command::DownloadBetter);
+}
+
+/// The microphones to pick from.
+#[tauri::command]
+async fn microphones() -> Vec<nyamote_bridge::speech::Mic> {
+    nyamote_bridge::speech::microphones()
+}
+
 /// "Teach it": more ways to spell a phrase.
 #[tauri::command]
 fn teach(state: State<'_, App>, cmd: nyamote_bridge::engine::TeachCmd) {
@@ -1030,6 +1042,8 @@ pub fn run(context: tauri::Context, extra: Extra) {
             meet,
             vore_book,
             download_speech,
+            download_better,
+            microphones,
             teach,
             resize,
             test_overlay,

@@ -23,6 +23,8 @@ pub struct LiveIntegrations {
     pub oyasumi: bool,
     /// The leash is walking the wearer now.
     pub leashed: bool,
+    /// What says on this avatar that it is grabbed.
+    pub leash: Option<String>,
     pub toys: Vec<Toy>,
     /// Shockers on the wearer's OpenShock account: (id, name).
     pub shockers_found: Vec<(String, String)>,
@@ -70,7 +72,11 @@ pub struct LiveIntegrations {
 /// Integration state kept by the engine.
 #[derive(Debug, Default)]
 pub(super) struct Integ {
+    /// As they are on the avatar worn now, and as the window sent them.
     pub settings: IntegrationSettings,
+    pub saved: IntegrationSettings,
+    /// The avatar `settings` is for.
+    pub fits: Option<String>,
     /// What the server was last told.
     pub sent: Option<IntegrationState>,
     /// Toy functions away from zero: (toy, function) → level.
@@ -107,11 +113,25 @@ impl Engine {
         &self.integ.settings
     }
 
+    /// Lay what was picked for the avatar worn now over the settings.
+    fn fit_settings(&mut self) {
+        self.integ.fits = self.avatar.as_ref().map(|a| a.id.clone());
+        self.integ.settings = crate::picks::worn(&self.integ.saved, self.integ.fits.as_deref());
+        self.integ.settings.adult.pregnancy.plan.nums = self.tune().into();
+    }
+
+    /// Another avatar, or none. Before anything looks at its names.
+    pub(super) fn refit_settings(&mut self) {
+        if self.avatar.as_ref().map(|a| a.id.as_str()) != self.integ.fits.as_deref() {
+            self.fit_settings();
+        }
+    }
+
     /// New integration settings from the window.
     pub fn set_integrations(&mut self, settings: IntegrationSettings) -> Vec<Action> {
         let mut out = Vec::new();
-        self.integ.settings = self.rehearse_settings(settings);
-        self.integ.settings.adult.pregnancy.plan.nums = self.tune().into();
+        self.integ.saved = self.rehearse_settings(settings);
+        self.fit_settings();
         self.set_streaming();
         self.stream_set(&mut out);
         self.fertile_sent = None;

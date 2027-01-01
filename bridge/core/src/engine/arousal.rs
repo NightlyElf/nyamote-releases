@@ -3,6 +3,7 @@
 //! Its own engine does the raising, so the sensitivity set on the avatar stays.
 
 use nyamote_protocol::prefabs::words;
+use nyamote_protocol::rules::is_reserved;
 use nyamote_protocol::value::{ParamKind, Value};
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +32,8 @@ const LATELY: i64 = 30_000;
 #[serde(default)]
 pub struct ArousalSettings {
     pub enabled: bool,
+    /// How aroused they are; empty: found by name.
+    pub param: String,
     /// A climax of the avatar counts as the wearer finishing.
     pub count: bool,
     /// The wearer finishing makes the avatar climax.
@@ -45,7 +48,7 @@ pub struct ArousalSettings {
 
 impl Default for ArousalSettings {
     fn default() -> Self {
-        Self { enabled: false, count: true, finish: true, calm: true, depth: false, toys: false }
+        Self { enabled: false, param: String::new(), count: true, finish: true, calm: true, depth: false, toys: false }
     }
 }
 
@@ -53,6 +56,8 @@ impl Default for ArousalSettings {
 pub struct ArousalLive {
     /// The avatar has it.
     pub found: bool,
+    /// Its slider on this avatar.
+    pub param: Option<String>,
     /// In steps of 5 percent.
     pub pct: u8,
     /// The wearer locked it.
@@ -92,12 +97,16 @@ impl Engine {
 
     pub(super) fn refresh_arousal(&mut self) {
         let on = self.integ.settings.adult.arousal.enabled || self.hard_by_arousal() || self.cum_by_arousal();
+        let pick = self.integ.settings.adult.arousal.param.trim();
         let z = &mut self.arousal;
         (z.level, z.lock, z.touch, z.cap, z.keep, z.parts) = Default::default();
         let Some(a) = self.avatar.as_ref().filter(|_| on) else { return };
         // Its versions write the same names with other capitals.
         let named = |name: &str, kind| a.params.values().find(|p| p.kind == kind && p.access.writable() && plain(&p.name).eq_ignore_ascii_case(name)).map(|p| p.name.clone());
-        z.level = named("ZArousal", ParamKind::Float);
+        z.level = match pick {
+            "" => named("ZArousal", ParamKind::Float),
+            own => a.params.get(own).or_else(|| a.params.values().find(|p| plain(&p.name) == plain(own))).filter(|p| p.kind == ParamKind::Float && p.access.writable() && !is_reserved(&p.name)).map(|p| p.name.clone()),
+        };
         z.lock = named("ZLockArousal", ParamKind::Bool);
         z.cap = named("SoftCap", ParamKind::Bool);
         z.keep = named("ZLockErection", ParamKind::Bool);
@@ -195,6 +204,7 @@ impl Engine {
         let shown = cfg.enabled && self.arousal.level.is_some();
         let live = ArousalLive {
             found: shown,
+            param: self.arousal.level.clone().filter(|_| shown),
             pct: self.aroused().filter(|_| shown).map_or(0, |v| (v * 20.0).round() as u8 * 5),
             locked: shown && self.arousal_locked(),
         };
@@ -492,5 +502,26 @@ mod tests {
         r.level(1.0);
         assert!(r.run(10).is_empty() && !r.e.status.integrations.arousal.found);
         assert_eq!(r.came(), 0);
+    }
+
+    #[test]
+    fn another_slider_can_be_picked_or_none() {
+        let mut r = Rig::new(|s| s.adult.arousal.param = "My/Lust".into());
+        assert!(!r.e.status().integrations.arousal.found, "not on this avatar");
+        let mut all = FRAMEWORK.to_vec();
+        all.extend([("VF4_My/Lust", Float), ("My/Flag", Bool)]);
+        r.e.on_avatar(desc_with(&all));
+        r.e.on_param("VF4_My/Lust", Value::Float(0.5));
+        r.e.on_param("ZArousal", Value::Float(0.9));
+        r.run(1);
+        let live = r.e.status().integrations.arousal.clone();
+        assert_eq!((live.param.as_deref(), live.pct), (Some("VF4_My/Lust"), 50));
+        for none in ["-", "My/Flag", "EyeHeightAsMeters"] {
+            let mut s = r.e.integ.saved.clone();
+            s.adult.arousal.param = none.into();
+            r.e.set_integrations(s);
+            r.run(1);
+            assert!(!r.e.status().integrations.arousal.found, "{none}");
+        }
     }
 }

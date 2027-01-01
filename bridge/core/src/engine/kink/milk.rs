@@ -9,6 +9,7 @@ use nyamote_protocol::ParamInfo;
 
 use super::super::hold::Who;
 use super::super::{plain, Action, Engine};
+use crate::picks::NOTHING;
 use super::{By, KinkSettings, Topic};
 
 /// Milk Addict's, left and right: 0 to 1.
@@ -84,12 +85,24 @@ impl Engine {
             _ => None,
         };
         let estrus = find(ESTRUS, &ours(ParamKind::Bool)).filter(|_| cfg.is(|c| c.heat.on));
-        let squeezes: Vec<Vec<String>> = if milk { SQUEEZES.iter().map(|l| l.iter().map(|n| find(n, &|_| true).unwrap_or_else(|| (*n).to_owned())).collect()).collect() } else { Vec::new() };
+        let pick = cfg.milk.sensor.trim();
+        let squeezes: Vec<Vec<String>> = if milk && !pick.is_empty() {
+            let a = self.avatar.as_ref();
+            let there = a.and_then(|a| a.params.get(pick).or_else(|| a.params.values().find(|p| plain(&p.name) == plain(pick))));
+            // Sensors aren't always in VRChat's list.
+            (pick != NOTHING).then(|| vec![there.map_or(pick, |p| p.name.as_str()).to_owned()]).into_iter().collect()
+        } else if milk { SQUEEZES.iter().map(|l| l.iter().map(|n| find(n, &|_| true).unwrap_or_else(|| (*n).to_owned())).collect()).collect() } else { Vec::new() };
         let t = &mut self.kink.tie;
-        if squeezes.len() != t.since.len() {
+        if squeezes != t.squeezes {
             t.since = vec![None; squeezes.len()];
         }
         (t.gauges, t.estrus, t.squeezes) = (gauges, estrus, squeezes);
+    }
+
+    /// What feels a hand or a mouth at the breasts, for the window.
+    pub(super) fn milk_felt(&self) -> Option<String> {
+        let a = self.avatar.as_ref()?;
+        self.kink.tie.squeezes.iter().flatten().find(|n| a.params.contains_key(*n)).cloned()
     }
 
     /// The avatar was loaded: what it says now is no change.
@@ -370,6 +383,27 @@ mod tests {
             let mut s = sides;
             settle(&mut s, full);
             assert!(((s[0] + s[1]) / 2.0 - full).abs() < 0.01 && s.iter().all(|v| (0.0..=1.0).contains(v)), "{s:?}");
+        }
+    }
+
+    #[test]
+    fn another_sensor_can_be_picked_or_none() {
+        let names = [("NipSuckL", Bool), ("VF8_Chest/Grab", Bool)];
+        let count = |r: &mut Rig, name: &str| {
+            let was = r.e.kink.book.milkings;
+            r.run(4);
+            r.e.kink.book.milk = 800.0;
+            r.e.on_param(name, Value::Bool(true));
+            r.run(1);
+            r.e.on_param(name, Value::Bool(false));
+            r.run(1);
+            r.e.kink.book.milkings - was
+        };
+        let mut r = rig(&names, |k| k.milk.on = true);
+        for (pick, want) in [("", [1, 0]), ("VF1_Chest/Grab", [0, 1]), ("-", [0, 0])] {
+            r.change(|k| k.milk.sensor = pick.into());
+            r.run(1);
+            assert_eq!(names.map(|n| count(&mut r, n.0)), want, "{pick}");
         }
     }
 }

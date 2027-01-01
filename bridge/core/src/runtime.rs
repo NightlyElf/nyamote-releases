@@ -182,6 +182,8 @@ pub enum Command {
     PregCheck(oneshot::Sender<Vec<crate::engine::Check>>),
     /// Download the speech recogniser and this language.
     DownloadSpeech(Lang),
+    /// The better recogniser.
+    DownloadBetter,
     /// "Teach it": a lesson, or forgetting one.
     Teach(crate::engine::TeachCmd),
     /// The wearer pressed Bigger or Smaller.
@@ -609,6 +611,9 @@ impl Runtime {
                         self.running.size_ready(*lang);
                         self.running.caption_ready(*lang);
                     }
+                    if let Event::Speech(SpeechEvent::Better(Pack::Ready, _)) = &ev {
+                        self.running.better_ready();
+                    }
                     let actions = self.engine.on_integration(ev, Instant::now());
                     self.apply(actions);
                 }
@@ -919,6 +924,10 @@ impl Runtime {
             }
             Command::DownloadSpeech(lang) => {
                 self.running.speech_download(lang);
+                Vec::new()
+            }
+            Command::DownloadBetter => {
+                self.running.better_download();
                 Vec::new()
             }
             Command::Teach(cmd) => self.engine.teach_command(cmd),

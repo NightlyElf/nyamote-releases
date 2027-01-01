@@ -10,7 +10,7 @@ use nyamote_protocol::prefabs::{self, CounterKind};
 use nyamote_protocol::value::{ParamKind, Value};
 use serde::Serialize;
 
-use super::{Action, Engine};
+use super::{plain, Action, Engine};
 use crate::integrations::xsoverlay::Topic;
 
 /// A counter as the window shows it.
@@ -111,6 +111,8 @@ impl Engine {
     /// Work out what each switched-on counter reads from on the avatar worn now. Called when the avatar
     /// or the settings change.
     pub(super) fn refresh_counters(&mut self) {
+        self.refit_settings();
+        self.refresh_leash();
         let c = &mut self.counters;
         c.watch.clear();
         c.sps = false;
@@ -129,9 +131,9 @@ impl Engine {
             let feed = |kind, p: ParamKind| if p == ParamKind::Int { Feed::Number(kind) } else { Feed::Edge(kind) };
             if !wanted.is_empty() {
                 // The wearer named the parameter; it counts only if this avatar has it.
-                if let Some(p) = a.params.get(wanted) {
-                    c.watch.insert(wanted.to_owned(), feed(kind, p.kind));
-                    c.sources[idx(kind)] = Some(wanted.to_owned());
+                if let Some(p) = a.params.get(wanted).or_else(|| a.params.values().find(|p| plain(&p.name) == plain(wanted))) {
+                    c.watch.insert(p.name.clone(), feed(kind, p.kind));
+                    c.sources[idx(kind)] = Some(p.name.clone());
                 }
                 continue;
             }
@@ -379,5 +381,24 @@ mod engine_tests {
         e.on_param("Hat", Value::Bool(true));
         assert_eq!(session(&e, CounterKind::Boop), (0, None));
         assert!(e.counters_listed().is_empty());
+    }
+
+    #[test]
+    fn the_wearers_own_survives_another_upload_and_none_counts_nothing() {
+        let mut e = engine(&[("VF9_My/Pat", ParamKind::Bool), ("HeadPat", ParamKind::Bool), ("ThrustCount", ParamKind::Int), ("OGB/Orf/Vag/PenOthers", ParamKind::Float)], &[CounterKind::Headpat, CounterKind::Thrust]);
+        let mut pick = |what: &str, name: &str| {
+            let mut s = e.integrations().clone();
+            s.counters.headpat.param = name.into();
+            s.adult.thrust.param = what.into();
+            e.set_integrations(s);
+            e.on_param("VF9_My/Pat", Value::Bool(true));
+            e.on_param("VF9_My/Pat", Value::Bool(false));
+            e.on_param("HeadPat", Value::Bool(true));
+            e.on_param("HeadPat", Value::Bool(false));
+            [CounterKind::Headpat, CounterKind::Thrust].map(|k| session(&e, k))
+        };
+        let [pats, thrusts] = pick("-", "VF2_My/Pat");
+        assert_eq!((pats, thrusts), ((1, Some("VF9_My/Pat".into())), (0, None)));
+        assert_eq!(pick("-", "-")[0], (1, None));
     }
 }

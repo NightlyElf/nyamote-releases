@@ -11,6 +11,7 @@ use anyhow::{bail, ensure, Context, Result};
 use libloading::os::unix::{Library, RTLD_LOCAL, RTLD_NOW};
 
 use super::listen::RATE;
+use super::Mic;
 
 /// The recogniser gets this much sound at a time.
 const STEP: usize = RATE / 10;
@@ -34,11 +35,15 @@ const LET_IT_SLEEP: c_int = 0x8000;
 /// Keep the library in memory: some don't like being unloaded.
 pub(super) const RTLD_NODELETE: c_int = 0x1000;
 
+/// How often to look whether the picked microphone is back.
+const BACK: Duration = Duration::from_secs(10);
+
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Source {
+pub enum Source<'a> {
     /// Everything VRChat plays, by its process id.
     Game(u32),
-    Mic,
+    /// This microphone. Empty, or while it is gone: the default one.
+    Mic(&'a str),
 }
 
 /// Once for each listening thread. Nothing to do here.
@@ -94,6 +99,15 @@ struct Volume {
     values: [u32; 32],
 }
 
+/// `pa_source_info`, up to the last field needed.
+#[repr(C)]
+struct SourceInfo {
+    name: *const c_char,
+    index: u32,
+    description: *const c_char,
+}
+
+type SourceCb = unsafe extern "C" fn(Ptr, *const SourceInfo, c_int, Ptr);
 type InputCb = unsafe extern "C" fn(Ptr, *const InputInfo, c_int, Ptr);
 
 /// Fills a struct with the functions of the library, by name.
@@ -126,6 +140,8 @@ api! {
     ctx_disconnect = "pa_context_disconnect": unsafe extern "C" fn(Ptr);
     ctx_unref = "pa_context_unref": unsafe extern "C" fn(Ptr);
     inputs = "pa_context_get_sink_input_info_list": unsafe extern "C" fn(Ptr, InputCb, Ptr) -> Ptr;
+    sources = "pa_context_get_source_info_list": unsafe extern "C" fn(Ptr, SourceCb, Ptr) -> Ptr;
+    op_cancel = "pa_operation_cancel": unsafe extern "C" fn(Ptr);
     op_unref = "pa_operation_unref": unsafe extern "C" fn(Ptr);
     prop = "pa_proplist_gets": unsafe extern "C" fn(Ptr, *const c_char) -> *const c_char;
     stream_new = "pa_stream_new": unsafe extern "C" fn(Ptr, *const c_char, *const Spec, *const c_void) -> Ptr;
@@ -172,6 +188,33 @@ unsafe extern "C" fn on_input(_: Ptr, info: *const InputInfo, end: c_int, look: 
     }
 }
 
+/// The microphones found so far, and whether that is all.
+#[derive(Default)]
+struct Mics {
+    found: Vec<Mic>,
+    done: bool,
+}
+
+unsafe extern "C" fn on_source(_: Ptr, info: *const SourceInfo, end: c_int, mics: Ptr) {
+    // SAFETY: `mics` outlives the question, see `Sound::mics`. The info is valid in here.
+    unsafe {
+        let mics = &mut *mics.cast::<Mics>();
+        if end != 0 || info.is_null() {
+            mics.done = true;
+            return;
+        }
+        let text = |p: *const c_char| if p.is_null() { String::new() } else { CStr::from_ptr(p).to_string_lossy().into_owned() };
+        let (id, name) = (text((*info).name), text((*info).description));
+        if is_mic(&id) {
+            mics.found.push(Mic { name: if name.is_empty() { id.clone() } else { name }, id });
+        }
+    }
+}
+
+pub fn mics() -> Result<Vec<Mic>> {
+    Sound::connect()?.mics()
+}
+
 /// One recording.
 struct Stream {
     ptr: Ptr,
@@ -189,6 +232,8 @@ pub struct Sound {
     /// Given to PulseAudio, so it stays in its place: made by `Box::into_raw`. Null for the microphone.
     look: *mut Look,
     looked: Option<Instant>,
+    /// The picked microphone while the default one stands in for it, and when it was last looked for.
+    gone: Option<(String, Instant)>,
 }
 
 impl Drop for Sound {
@@ -211,14 +256,14 @@ impl Drop for Sound {
 }
 
 impl Sound {
-    pub fn open(source: Source) -> Result<Self> {
+    fn connect() -> Result<Self> {
         let api = Api::load()?;
         // SAFETY: plain calls; what they return is checked and owned by `Sound`.
-        let mut s = unsafe {
+        let s = unsafe {
             let main = (api.loop_new)();
             ensure!(!main.is_null(), "PulseAudio didn't start");
             let ctx = (api.ctx_new)((api.loop_api)(main), c"Nyamote".as_ptr());
-            Self { api, main, ctx, streams: Vec::new(), look: null_mut(), looked: None }
+            Self { api, main, ctx, streams: Vec::new(), look: null_mut(), looked: None, gone: None }
         };
         ensure!(!s.ctx.is_null(), "PulseAudio didn't start");
         // SAFETY: the context is ours.
@@ -234,15 +279,50 @@ impl Sound {
             }
             s.turn(WAIT_MS)?;
         }
+        Ok(s)
+    }
+
+    pub fn open(source: Source) -> Result<Self> {
+        let mut s = Self::connect()?;
         match source {
             Source::Game(pid) => s.look = Box::into_raw(Box::new(Look { prop: s.api.prop, pid, found: Vec::new(), done: false })),
-            Source::Mic => s.open_mic(until)?,
+            Source::Mic(id) => {
+                let there = !id.is_empty() && s.mics()?.iter().any(|m| m.id == id);
+                if !id.is_empty() && !there {
+                    s.gone = Some((id.to_owned(), Instant::now()));
+                }
+                s.open_mic(there.then_some(id))?;
+            }
         }
         Ok(s)
     }
 
-    fn open_mic(&mut self, until: Instant) -> Result<()> {
-        let mic = self.record(None)?;
+    /// The microphones there are. What PulseAudio plays is left out.
+    fn mics(&self) -> Result<Vec<Mic>> {
+        let mut mics = Mics::default();
+        let until = Instant::now() + PATIENCE;
+        // SAFETY: `mics` lives until the question is answered or cancelled, both before this returns.
+        unsafe {
+            let all: *mut Mics = &mut mics;
+            let op = (self.api.sources)(self.ctx, on_source, all.cast());
+            ensure!(!op.is_null(), "PulseAudio didn't answer");
+            let mut went = Ok(0);
+            while !(*all).done && went.is_ok() && Instant::now() < until {
+                went = self.turn(WAIT_MS);
+            }
+            if !(*all).done {
+                (self.api.op_cancel)(op);
+            }
+            (self.api.op_unref)(op);
+            went?;
+        }
+        ensure!(mics.done, "PulseAudio didn't answer");
+        Ok(mics.found)
+    }
+
+    fn open_mic(&mut self, id: Option<&str>) -> Result<()> {
+        let until = Instant::now() + PATIENCE;
+        let mic = self.record(None, id)?;
         self.streams.push(mic);
         let ptr = self.streams[0].ptr;
         loop {
@@ -264,18 +344,19 @@ impl Sound {
         Ok(())
     }
 
-    /// Start recording the microphone, or one stream of a program.
-    fn record(&self, of: Option<u32>) -> Result<Stream> {
+    /// Start recording a microphone, or the default one, or one stream of a program.
+    fn record(&self, of: Option<u32>, mic: Option<&str>) -> Result<Stream> {
         let spec = Spec { format: S16LE, rate: RATE as u32, channels: 1 };
         let attr = Attr { max: u32::MAX, target: u32::MAX, prebuf: u32::MAX, least: u32::MAX, fragment: STEP as u32 };
         let name = CString::new("Speech recognition")?;
+        let mic = mic.map(CString::new).transpose()?;
         // SAFETY: the context is ready, and the structs live through the calls.
         unsafe {
             let ptr = (self.api.stream_new)(self.ctx, name.as_ptr(), &spec, null());
             ensure!(!ptr.is_null(), "the recording didn't start");
             let s = Stream { ptr, of, pcm: VecDeque::new(), last: Instant::now() };
             let ok = of.is_none_or(|i| (self.api.stream_of)(ptr, i) >= 0)
-                && (self.api.stream_record)(ptr, null(), &attr, DONT_MOVE | ADJUST_LATENCY | if of.is_some() { LET_IT_SLEEP } else { 0 }) >= 0;
+                && (self.api.stream_record)(ptr, mic.as_ref().map_or(null(), |m| m.as_ptr()), &attr, DONT_MOVE | ADJUST_LATENCY | if of.is_some() { LET_IT_SLEEP } else { 0 }) >= 0;
             if !ok {
                 self.close(&s);
                 bail!("the recording didn't start");
@@ -329,7 +410,7 @@ impl Sound {
             gone.iter().for_each(|s| self.close(s));
             for i in found {
                 if !self.streams.iter().any(|s| s.of == Some(i)) {
-                    let s = self.record(Some(i))?;
+                    let s = self.record(Some(i), None)?;
                     self.streams.push(s);
                 }
             }
@@ -358,6 +439,14 @@ impl Sound {
         // SAFETY: the context is ours.
         ensure!(unsafe { (self.api.ctx_state)(self.ctx) } == READY, "the connection to PulseAudio broke");
         self.follow()?;
+        if self.gone.as_ref().is_some_and(|g| g.1.elapsed() >= BACK) {
+            let back = self.mics()?;
+            if let Some((id, at)) = &mut self.gone {
+                *at = Instant::now();
+                // Whoever listens opens it again, and gets the right one.
+                ensure!(!back.iter().any(|m| m.id == *id), "Your microphone is back");
+            }
+        }
         let mut i = 0;
         while i < self.streams.len() {
             let s = &mut self.streams[i];
@@ -449,14 +538,16 @@ mod tests {
     #[test]
     #[ignore = "needs a sound server"]
     fn hears() {
-        let source = if std::env::var("NYAMOTE_SOUND").as_deref() == Ok("mic") { Source::Mic } else { Source::Game(u32::MAX) };
+        println!("microphones: {:?}", mics().map_err(|e| e.to_string()));
+        let picked = std::env::var("NYAMOTE_MIC").unwrap_or_default();
+        let source = if std::env::var("NYAMOTE_SOUND").as_deref() == Ok("mic") { Source::Mic(&picked) } else { Source::Game(u32::MAX) };
         let mut s = match Sound::open(source) {
             Ok(s) => s,
             Err(e) => return println!("error: {e:#}"),
         };
         if std::env::var("NYAMOTE_SOUND").as_deref() == Ok("gone") {
             // A stream that ended just before it was asked for.
-            let gone = s.record(Some(99999)).unwrap();
+            let gone = s.record(Some(99999), None).unwrap();
             s.streams.push(gone);
             s.looked = Some(Instant::now() + Duration::from_secs(60));
         }

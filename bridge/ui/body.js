@@ -430,12 +430,21 @@ const bodyPage = (() => {
     })))];
   }
 
+  /** Plugs whose name says they are something else. */
+  function plugRows(i) {
+    const other = i.adult.sps.enabled && picked === avId() ? status.integrations?.body?.plugs ?? [] : [];
+    return other.length ? [advanced('body-plugs', false, ...other.map((plug) => toggle(plug, 'This is my cock.', false, (n) => {
+      const x = n.adult.bodies[picked] = { ...NEW_BODY, ...n.adult.bodies[picked], name: n.adult.bodies[picked]?.name || avatarNow()?.name || '' };
+      x.cocks = { ...x.cocks, [plug]: 'on' };
+    })))] : [];
+  }
+
   /** Each cock found on the avatar: whether it is on, how full it is and what it did. */
   function cockRows(i) {
     const all = i.adult.sps.enabled && picked === avId() ? status.integrations?.body?.cocks ?? [] : [];
-    if (all.length < 2) return [];
+    if (!all.length) return plugRows(i);
     const now = new Map((live().sps?.cocks ?? []).map((c) => [c.name, c])), past = new Map(sums?.cocks ?? []), t = sums?.total ?? {};
-    return [line('Found', `${all.length} cocks`),
+    return [all.length > 1 && line('Found', `${all.length} cocks`),
       ...all.flatMap(({ name, set, on }) => {
         const c = now.get(name), s = past.get(name);
         return [selectRow([name, ''], set ?? '', [['', `Automatic${on === null ? '' : on ? ': on' : ': off'}`], ['on', 'Always on'], ['off', 'Never on']], (n, v) => {
@@ -445,8 +454,8 @@ const bodyPage = (() => {
         }), c && (set === 'on' || on !== false) && bar('Full', i.adult.sps.recover ? c.full : 100, pregPage.volume(c.shot)),
         s?.total.came > 0 && line('Came', `${s.today.came} today, ${count(s.total.came, 'time', 'times')} in all, ${pregPage.volume(s.total.ml)}`)];
       }),
-      t.cocks_ms > 0 && line('Two in at once', span(t.cocks_ms)), t.pair_ms > 0 && line('In two people at once', span(t.pair_ms)),
-      el('p', { class: 'hint foot-note' }, 'Each finishes by itself. Saying it makes all that are on cum.')];
+      ...plugRows(i), t.cocks_ms > 0 && line('Two in at once', span(t.cocks_ms)), t.pair_ms > 0 && line('In two people at once', span(t.pair_ms)),
+      all.length > 1 && el('p', { class: 'hint foot-note' }, 'Each finishes by itself. Saying it makes all that are on cum.')];
   }
 
   /** Between the legs, with or without a cock. */
@@ -500,7 +509,7 @@ const bodyPage = (() => {
   function figureRows(i, id, name) {
     const b = i.adult.bodies[id], set = (f) => (n, v) => { n.adult.bodies[id] = { ...NEW_BODY, ...n.adult.bodies[id], name, [f]: v }; };
     return [selectRow(['Figure', 'Male and Both have a cock.'], b?.build ?? 'auto', [['auto', { male: 'Automatic: Male', female: 'Automatic: Female', both: 'Automatic: Both' }[found()] ?? 'Automatic'], ['plain', 'Neutral'], ['male', 'Male'], ['female', 'Female'], ['both', 'Both']], set('build')),
-      toggle('Hyper sizes', 'The figure grows much further with your sliders.', !!b?.hyper, set('hyper')), ...modelRows(i, id, set)];
+      toggle('Hyper sizes', 'The figure grows much further with your sliders.', !!b?.hyper, set('hyper')), ...(cock(i) ? [] : plugRows(i)), ...modelRows(i, id, set)];
   }
 
   function modelRows(i, id, set) {
@@ -524,7 +533,7 @@ const bodyPage = (() => {
       const s = found.find((x) => x.part === SIZE[id]), pick = (id === 'balls' ? mine.balls_param : mine.sliders?.[SIZE[id]]) ?? '';
       // Picked in the Vore settings before sliders were only picked here. A new pick takes its place.
       const kinds = VORES[id] ?? [], old = kinds.map((k) => vore[k].slider).find((x) => x && x === s?.slider), own = pick || old || '';
-      gone ||= here && !!pick && !s;
+      gone ||= here && !!pick && pick !== NOTHING && !s;
       const save = (v) => saveInteg((n) => {
         const x = n.adult.bodies[picked] = { ...NEW_BODY, ...n.adult.bodies[picked], name: n.adult.bodies[picked]?.name || avatarNow()?.name || '' };
         if (id === 'balls') x.balls_param = v.slice(0, 128);
@@ -532,7 +541,7 @@ const bodyPage = (() => {
         if (s && kinds.length) for (const k of kinds) n.adult.vore[k].slider = '';
       });
       return el('div', { class: `row body-size${part === id ? ' on' : ''}`, 'data-size': id }, el('span', { class: 'dim' }, PARTS[id]), el('b', {}, s ? `${s.pct}%` : '-'),
-        picked === avId() && pickButton(own, s ? `Automatic: ${s.slider}` : 'Automatic: none found', { title: `Slider for your ${PARTS[id].toLowerCase()}`, auto: 'Find it on the avatar', fits: (p) => p.kind === 'float' && (p.writable || !vore.enabled) }, save));
+        picked === avId() && pickButton(own, s ? `Automatic: ${s.slider}` : 'Automatic: none found', { title: `Slider for your ${PARTS[id].toLowerCase()}`, auto: 'Find it on the avatar', none: true, fits: (p) => p.kind === 'float' && (p.writable || !vore.enabled) }, save));
     }), gone && el('p', { class: 'hint warn foot-note' }, 'A slider you picked is not on the avatar you wear.'),
     ...clashes.of('body'), el('p', { class: 'hint foot-note' }, !here ? 'As they were when you last wore it.' : vore.enabled ? 'The figure follows these, and vore moves them.' : 'The figure follows these sliders.'));
   }

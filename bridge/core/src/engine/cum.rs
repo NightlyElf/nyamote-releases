@@ -320,6 +320,11 @@ impl Engine {
         self.cum.ours.iter().filter(|o| o.0 == *id).map(|o| o.2 - self.cum.now).filter(|ms| *ms > 0).max()
     }
 
+    /// The wearer wants none on this avatar.
+    pub(super) fn cum_none(&self) -> bool {
+        self.integ.settings.adult.sps.effect.param.trim() == crate::picks::NOTHING
+    }
+
     /// Nothing starts it but the arousal framework, at its top.
     pub(super) fn cum_by_arousal(&self) -> bool {
         self.cum_cfg().is_some_and(|c| c.param.trim().is_empty()) && self.cum.effect.is_none() && self.cum.each.is_empty() && self.avatar.is_some()

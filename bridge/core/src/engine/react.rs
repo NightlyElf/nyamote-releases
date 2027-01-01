@@ -426,7 +426,7 @@ impl Engine {
     /// The toggle for coming in a condom, while one is on.
     pub(super) fn cum_inside(&self) -> Option<String> {
         let p = &self.react.parts;
-        p.cum_in.clone().filter(|_| p.worn.as_ref().is_some_and(|w| self.is_on(w)))
+        p.cum_in.clone().filter(|_| !self.cum_none() && p.worn.as_ref().is_some_and(|w| self.is_on(w)))
     }
 
     /// The wearer finished, with this much.

@@ -33,6 +33,8 @@ pub struct BodyLive {
     pub holes: Vec<(String, bool)>,
     /// The plugs on the avatar that are a cock.
     pub cocks: Vec<CockSeen>,
+    /// The other plugs, by a name that says something else.
+    pub plugs: Vec<String>,
     /// What the avatar has, for an automatic figure.
     pub found: Build,
     /// They leave eggs in others.
@@ -93,6 +95,8 @@ pub(super) struct Found {
     has: Build,
     /// The plugs that are a cock, also those the wearer doesn't have on.
     cocks: Vec<String>,
+    /// The other plugs.
+    plugs: Vec<String>,
     balls: Option<String>,
     shape: Vec<(Part, String)>,
     /// What the window last heard.
@@ -127,7 +131,7 @@ impl Engine {
         let body = self.body().cloned().unwrap_or_default();
         let picks = Part::ALL.map(|part| (part, self.size_pick(part)));
         let f = &mut self.found;
-        (f.hints, f.has, f.cocks, f.balls, f.shape) = (Vec::new(), Build::Auto, Vec::new(), None, Vec::new());
+        (f.hints, f.has, f.cocks, f.plugs, f.balls, f.shape) = (Vec::new(), Build::Auto, Vec::new(), Vec::new(), None, Vec::new());
         let Some(a) = self.avatar.as_ref().filter(|_| wanted) else { return };
         let params = || a.params.values().map(|p| (p.name.as_str(), p.kind));
         let zones = depth::zones(a.params.keys().map(String::as_str));
@@ -135,8 +139,10 @@ impl Engine {
         f.hints = species::hints(a.name.as_deref(), plugs, params());
         f.shape = picks.into_iter().filter_map(|(part, pick)| Some((part, pick.unwrap_or_else(|| part.slider(params()))?))).collect();
         // Sorted by name; an avatar can list one plug in two ways.
-        f.cocks = zones.iter().filter(|z| z.kind == ZoneKind::Plug && is_cock(&z.name)).map(|z| z.name.clone()).collect();
+        f.cocks = zones.iter().filter(|z| z.kind == ZoneKind::Plug && (is_cock(&z.name) || body.cocks.contains_key(&z.name))).map(|z| z.name.clone()).collect();
         f.cocks.dedup();
+        f.plugs = zones.iter().filter(|z| z.kind == ZoneKind::Plug && !f.cocks.contains(&z.name)).map(|z| z.name.clone()).collect();
+        f.plugs.dedup();
         let cock = f.cocks.iter().any(|n| !body.without(n)) || f.shape.iter().any(|(p, _)| *p == Part::Cock);
         f.has = Build::found(cock, zones.iter().any(|z| z.kind == ZoneKind::Socket && (vaginal(&z.name) || body.pussy.contains(&z.name))));
         if body.balls && self.integ.settings.adult.sps.enabled && body.build.cock(f.has) {
@@ -217,6 +223,7 @@ impl Engine {
             pussy: body.map(|b| b.build).unwrap_or_default().pussy(self.has()),
             holes: self.odd_holes(body),
             cocks: self.all_cocks().iter().map(|n| CockSeen { name: n.clone(), set: body.and_then(|b| b.cocks.get(n).copied()), on: self.cock_on(n) }).collect(),
+            plugs: self.found.plugs.clone(),
             found: self.has(),
             eggs: body.is_some_and(|b| b.lays(self.tune())),
             balls: self.last_balls(),
@@ -504,5 +511,23 @@ mod tests {
         e.set_integrations(IntegrationSettings::default());
         e.forget_body(&id);
         assert!(saves(&ticks(&mut e, &mut now, 1300)).is_empty() && e.bodies(now).is_empty() && e.bodies_end(now).is_empty());
+    }
+
+    #[test]
+    fn a_plug_with_another_name_can_be_their_cock() {
+        let params = [("OGB/Pen/HandyHorse/PenOthers", ParamKind::Float), ("OGB/Pen/Tongue/PenOthers", ParamKind::Float)];
+        let mut e = ready();
+        let mut s = IntegrationSettings::default();
+        s.adult.sps.enabled = true;
+        e.set_integrations(s.clone());
+        e.on_avatar(desc_with(&params));
+        let v = e.body_view();
+        assert!(!v.cock && v.cocks.is_empty());
+        assert_eq!(v.plugs, ["HandyHorse", "Tongue"]);
+        s.adult.bodies.insert(super::super::tests::AV.into(), Body { cocks: [("HandyHorse".to_owned(), Wear::On)].into(), ..Body::default() });
+        e.set_integrations(s);
+        let v = e.body_view();
+        assert!(v.cock && v.cocks.len() == 1 && e.my_cocks() == ["HandyHorse"]);
+        assert_eq!(v.plugs, ["Tongue"]);
     }
 }

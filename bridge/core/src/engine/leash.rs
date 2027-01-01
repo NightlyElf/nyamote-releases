@@ -7,7 +7,7 @@
 
 use nyamote_protocol::Value;
 
-use super::{Action, Engine, OscOut};
+use super::{plain, Action, Engine, OscOut};
 use crate::integrations::xsoverlay::Topic;
 use crate::integrations::LeashSettings;
 
@@ -15,6 +15,8 @@ use crate::integrations::LeashSettings;
 const PREFIX: &str = "Leash";
 /// Parameter suffixes after `Leash_`, in the order of [`Leash::values`].
 const SUFFIXES: [&str; 8] = ["IsGrabbed", "Stretch", "X+", "X-", "Y+", "Y-", "Z+", "Z-"];
+/// From here on they are the directions. Several leashes can share one set of those.
+const TURNS: usize = 2;
 /// A pull this weak in the ground plane has no clear direction.
 const MIN_DIRECTION: f32 = 0.05;
 /// When the up and down contacts add up to this, the leash points too steeply up or down to walk.
@@ -24,6 +26,10 @@ const TOO_STEEP: f32 = 0.5;
 #[derive(Debug, Default)]
 pub(super) struct Leash {
     values: [f32; 8],
+    /// The start of its names, when the wearer picked another one.
+    own: Option<String>,
+    /// That one has no directions of its own: then those of the usual name count.
+    shared: bool,
     /// Last sent to VRChat.
     sent: Walk,
 }
@@ -39,6 +45,18 @@ pub(super) struct Walk {
 impl Leash {
     fn get(&self, suffix: &str) -> f32 {
         SUFFIXES.iter().position(|s| *s == suffix).map_or(0.0, |i| self.values[i])
+    }
+
+    /// Which of the values this parameter is.
+    fn index(&self, name: &str) -> Option<usize> {
+        let of = |start: &str| {
+            let suffix = plain(name).strip_prefix(start)?.strip_prefix('_')?;
+            SUFFIXES.iter().position(|s| *s == suffix)
+        };
+        match &self.own {
+            None => of(PREFIX),
+            Some(own) => of(own).or_else(|| of(PREFIX).filter(|i| self.shared && *i >= TURNS)),
+        }
     }
 }
 
@@ -66,13 +84,29 @@ pub(super) fn pull(s: &LeashSettings, l: &Leash) -> Walk {
 }
 
 impl Engine {
+    /// The avatar or the settings changed.
+    pub(super) fn refresh_leash(&mut self) {
+        let s = &self.integ.settings.leash;
+        let pick = plain(s.param.trim());
+        let own = (!pick.is_empty()).then(|| pick.strip_suffix("_IsGrabbed").unwrap_or(pick).to_owned());
+        let start = own.as_deref().unwrap_or(PREFIX);
+        let has = |suffix: &str| self.avatar.iter().flat_map(|a| a.params.keys()).find(|n| plain(n).strip_prefix(start).and_then(|r| r.strip_prefix('_')) == Some(suffix)).cloned();
+        let shared = own.is_some() && !SUFFIXES[TURNS..].iter().any(|s| has(s).is_some());
+        self.status.integrations.leash = has(SUFFIXES[0]).filter(|_| s.enabled);
+        let l = &mut self.leash;
+        if l.own != own {
+            // Another leash: nobody holds that one yet.
+            l.values = [0.0; 8];
+        }
+        (l.own, l.shared) = (own, shared);
+    }
+
     /// A parameter from VRChat that may be one of the leash's.
     pub(super) fn on_leash_param(&mut self, name: &str, value: Value) -> Vec<Action> {
         if !self.integ.settings.leash.enabled {
             return Vec::new();
         }
-        let Some(suffix) = name.strip_prefix(PREFIX).and_then(|r| r.strip_prefix('_')) else { return Vec::new() };
-        let Some(i) = SUFFIXES.iter().position(|x| *x == suffix) else { return Vec::new() };
+        let Some(i) = self.leash.index(name) else { return Vec::new() };
         let v = value.as_f32();
         self.leash.values[i] = if v.is_finite() { v } else { 0.0 };
         self.drive_leash()
@@ -147,6 +181,47 @@ mod tests {
         let mut e = ready();
         assert!(!e.integrations().leash.enabled);
         assert!(grab(&mut e, 1.0, 0.0, 1.0).is_empty());
+    }
+
+    #[test]
+    fn another_leash_can_be_picked_or_none() {
+        use super::super::tests::{desc_with, AV, AV2};
+        use nyamote_protocol::value::ParamKind::{Bool, Float};
+        let names = [("Leash_IsGrabbed", Bool), ("Leash_Stretch", Float), ("Leash_Z+", Float), ("VF7_Tail_IsGrabbed", Bool), ("VF7_Tail_Stretch", Float)];
+        let pull = |e: &mut Engine, who: &str| {
+            e.on_param(&format!("{who}_IsGrabbed"), Value::Bool(true));
+            e.on_param("Leash_Z+", Value::Float(1.0));
+            e.on_param(&format!("{who}_Stretch"), Value::Float(1.0));
+            let walks = e.leash.sent.vertical > 0.0;
+            e.on_param(&format!("{who}_IsGrabbed"), Value::Bool(false));
+            walks
+        };
+        let mut e = ready();
+        on(&mut e);
+        e.on_avatar(desc_with(&names));
+        assert_eq!(e.status().integrations.leash.as_deref(), Some("Leash_IsGrabbed"));
+        assert!(pull(&mut e, "Leash") && !pull(&mut e, "VF7_Tail"));
+        let pick = |e: &mut Engine, avatar: &str, what: &str| {
+            let mut s = e.integ.saved.clone();
+            s.picks.clear();
+            s.picks.insert(avatar.into(), [("leash".to_owned(), what.to_owned())].into());
+            e.set_integrations(s);
+        };
+        // With another number than when it was picked, and the directions of the usual one.
+        pick(&mut e, AV, "VF3_Tail_IsGrabbed");
+        assert_eq!(e.status().integrations.leash.as_deref(), Some("VF7_Tail_IsGrabbed"));
+        assert!(pull(&mut e, "VF7_Tail") && !pull(&mut e, "Leash"));
+        pick(&mut e, AV, "-");
+        assert!(!pull(&mut e, "VF7_Tail") && !pull(&mut e, "Leash") && e.status().integrations.leash.is_none());
+        pick(&mut e, AV2, "-");
+        assert!(pull(&mut e, "Leash"), "picks of another avatar");
+        // Put on that one, and its pick counts at once.
+        let mut other = desc_with(&names);
+        other.id = Some(AV2.into());
+        e.on_avatar(other);
+        assert!(!pull(&mut e, "Leash"));
+        e.on_avatar(desc_with(&names));
+        assert!(pull(&mut e, "Leash"));
     }
 
     #[test]

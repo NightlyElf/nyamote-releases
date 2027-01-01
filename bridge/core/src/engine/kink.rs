@@ -151,6 +151,8 @@ pub struct KinkLive {
     /// What leaks when full of milk, and in heat.
     pub leak_milk: Option<String>,
     pub leak_heat: Option<String>,
+    /// What feels a hand or a mouth at the breasts.
+    pub milked: Option<String>,
     /// Milk systems on this avatar.
     pub milk_with: Vec<&'static str>,
     /// Toggles that look like bondage and aren't in the list yet.
@@ -348,7 +350,7 @@ impl Engine {
         self.kink.sliders = SwellPart::ALL.map(|part| {
             let found = self.found.slider(body(part).0).map(str::to_owned);
             // A pregnancy system's belly has a size beyond the pregnancy itself.
-            found.or_else(|| (part == SwellPart::Belly && extra).then(|| PREG_EXTRA.to_owned()))
+            found.or_else(|| (part == SwellPart::Belly && extra && self.size_pick(body(part).0).is_none()).then(|| PREG_EXTRA.to_owned()))
         });
         let marks = match &self.avatar {
             Some(a) if cfg.is(|c| c.uses.on) => marks(&cfg.uses.param, a.params.values().filter(|p| p.access.writable() && !is_reserved(&p.name)).map(|p| (p.name.as_str(), p.kind))),
@@ -1479,6 +1481,7 @@ impl Engine {
                 marks_on: k.marks.clone(),
                 leak_milk: k.leaks[0].clone(),
                 leak_heat: k.leaks[1].clone(),
+                milked: self.milk_felt(),
                 milk_with: k.milk_with.clone(),
                 finds: k.finds.clone(),
                 learning: k.learn.is_some(),

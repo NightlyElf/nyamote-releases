@@ -65,8 +65,13 @@ pub struct Running {
     caption: Option<(Lang, bool, Option<CaptionListener>)>,
     /// Only while the wearer teaches it a phrase.
     teach: Option<TeachListener>,
+    /// The microphone for all of them. Empty: the default one.
+    mic: String,
+    /// The better recogniser is wanted, for the captions.
+    better: bool,
     speech_tx: mpsc::UnboundedSender<SpeechEvent>,
-    download: Option<Task<Lang>>,
+    /// A language, or the better recogniser.
+    download: Option<Task<Option<Lang>>>,
 }
 
 impl Running {
@@ -80,7 +85,7 @@ impl Running {
                 }
             }
         });
-        Self { speech_dir, speech: None, speech_near: false, size: None, langs: Vec::new(), size_missing: Vec::new(), caption: None, teach: None, speech_tx, download: None, events, apps: None, sleep: None, music: None, heart: None, shock: None, pishock: None, intiface: None, lovense: None, coyote: None, vest: None, chaster: None, emlalock: None, xs: None, xs_settings: XsOverlaySettings::default() }
+        Self { speech_dir, speech: None, speech_near: false, size: None, langs: Vec::new(), size_missing: Vec::new(), caption: None, teach: None, mic: String::new(), better: false, speech_tx, download: None, events, apps: None, sleep: None, music: None, heart: None, shock: None, pishock: None, intiface: None, lovense: None, coyote: None, vest: None, chaster: None, emlalock: None, xs: None, xs_settings: XsOverlaySettings::default() }
     }
 
     /// Start what was turned on, stop what was turned off, restart what changed.
@@ -239,7 +244,24 @@ impl Running {
             if let (Some(dir), true) = (&self.speech_dir, cfg!(windows)) {
                 langs.iter().for_each(|l| self.pack_state(dir, *l));
             }
+            if !langs.is_empty() {
+                self.better_state();
+            }
             self.langs = langs;
+        }
+
+        if self.mic != s.speech.mic {
+            self.mic.clone_from(&s.speech.mic);
+            self.better = s.speech.better;
+            self.speech_ready();
+            if let Some((w, old)) = self.size.take() {
+                drop(old);
+                self.size_start(w);
+            }
+            self.caption_again();
+        } else if self.better != s.speech.better {
+            self.better = s.speech.better;
+            self.caption_again();
         }
 
         self.xs_settings = s.xsoverlay.clone();
@@ -249,6 +271,29 @@ impl Running {
             } else {
                 None
             };
+        }
+    }
+
+    /// Whether the better recogniser is there. A download that runs tells it itself.
+    fn better_state(&self) {
+        if let Some(dir) = self.speech_dir.as_ref().filter(|_| crate::speech::CAN_LISTEN && self.download.as_ref().is_none_or(|d| d.key.is_some() || d.handle.is_finished())) {
+            let there = pack::better(dir).is_some();
+            let _ = self.speech_tx.send(SpeechEvent::Better(if there { Pack::Ready } else { Pack::Missing }, pack::better_mb(dir)));
+        }
+    }
+
+    /// It is there: news only after a download, since it is told at the start too.
+    pub fn better_ready(&mut self) {
+        if self.better && self.download.as_ref().is_some_and(|d| d.key.is_none()) {
+            self.download = None;
+            self.caption_again();
+        }
+    }
+
+    /// The captions start over: with another microphone or recogniser.
+    fn caption_again(&mut self) {
+        if let Some((lang, open, _)) = self.caption.take() {
+            self.caption(Some((lang, open)));
         }
     }
 
@@ -278,13 +323,13 @@ impl Running {
         let Some(dir) = self.speech_dir.clone() else { return };
         self.pack_state(&dir, s.lang);
         s.second.into_iter().for_each(|l| self.pack_state(&dir, l));
-        let l = Listener::start(s.clone(), dir, self.speech_tx.clone());
+        let l = Listener::start(s.clone(), self.mic.clone(), dir, self.speech_tx.clone());
         self.speech = Some((s, l));
     }
 
     /// Whether the language is there. A download that runs tells it itself.
     fn pack_state(&self, dir: &std::path::Path, lang: Lang) {
-        if self.download.as_ref().is_none_or(|d| d.key != lang || d.handle.is_finished()) {
+        if self.download.as_ref().is_none_or(|d| d.key != Some(lang) || d.handle.is_finished()) {
             let there = pack::installed(dir, lang).is_some();
             let _ = self.speech_tx.send(SpeechEvent::Pack(lang, if there { Pack::Ready } else { Pack::Missing }, pack::size_mb(dir, lang)));
         }
@@ -320,7 +365,7 @@ impl Running {
         langs().for_each(|l| self.pack_state(&dir, l));
         self.size_missing = langs().filter(|l| pack::installed(&dir, *l).is_none()).collect();
         // Without the language there is nothing to run yet: `size_ready` starts it.
-        let l = (self.size_missing.len() < langs().count()).then(|| SizeListener::start(w.clone(), dir, self.speech_tx.clone()));
+        let l = (self.size_missing.len() < langs().count()).then(|| SizeListener::start(w.clone(), self.mic.clone(), dir, self.speech_tx.clone()));
         self.size = Some((w, l));
     }
 
@@ -341,7 +386,7 @@ impl Running {
         let Some((lang, id)) = want else { return };
         let dir = self.speech_dir.clone().filter(|_| crate::speech::CAN_LISTEN);
         match dir {
-            Some(dir) => self.teach = Some(TeachListener::start(lang, id, dir, self.speech_tx.clone())),
+            Some(dir) => self.teach = Some(TeachListener::start(lang, id, self.mic.clone(), dir, self.speech_tx.clone())),
             None => {
                 let _ = self.speech_tx.send(SpeechEvent::TeachState(id, SpeechState::Unsupported));
             }
@@ -373,7 +418,8 @@ impl Running {
         }
         let dir = self.speech_dir.clone()?;
         self.pack_state(&dir, lang);
-        pack::installed(&dir, lang).is_some().then(|| CaptionListener::start(lang, dir, self.speech_tx.clone()))
+        let there = pack::installed(&dir, lang).is_some() || (self.better && pack::better(&dir).is_some());
+        there.then(|| CaptionListener::start(lang, self.mic.clone(), self.better, dir, self.speech_tx.clone()))
     }
 
     /// A language pack is there now.
@@ -412,7 +458,27 @@ impl Running {
                 }
             }
         });
-        self.download = Some(Task { key: lang, handle });
+        self.download = Some(Task { key: Some(lang), handle });
+    }
+
+    /// The wearer pressed Download for the better recogniser.
+    pub fn better_download(&mut self) {
+        let Some(dir) = self.speech_dir.clone().filter(|_| crate::speech::CAN_LISTEN) else { return };
+        if self.download.as_ref().is_some_and(|d| !d.handle.is_finished()) {
+            return;
+        }
+        let tx = self.speech_tx.clone();
+        let handle = tokio::spawn(async move {
+            let tell = |p| drop(tx.send(SpeechEvent::Better(p, pack::better_mb(&dir))));
+            match pack::download_better(&dir, |n| tell(Pack::Downloading(n))).await {
+                Ok(()) => tell(Pack::Ready),
+                Err(e) => {
+                    tracing::warn!("better speech: {e:#}");
+                    tell(Pack::Failed(format!("{e:#}")));
+                }
+            }
+        });
+        self.download = Some(Task { key: None, handle });
     }
 
     /// The pack is there now: a listener that already gave up starts over.

@@ -53,25 +53,23 @@ const vorePage = (() => {
   function wayCard(v, kind, l) {
     const w = v[kind], set = (f) => (n, x) => { n.adult.vore[kind][f] = x; };
     const found = (l.vore?.ways ?? []).find((x) => x.kind === kind)?.slider;
-    const pick = (f) => (x) => saveInteg((n) => { n.adult.vore[kind][f] = x.slice(0, 128); });
+    const pick = (f) => pickOf(integ, `${f}.${kind}`, w[f]), picked = (f) => pick(f) && pick(f) !== NOTHING;
     // As found on this avatar: VRCFury can change the start of a name.
-    const own = (l.vore?.ways ?? []).find((x) => x.kind === kind) ?? {}, auto = (name) => name ? `Automatic: ${name}` : 'None';
+    const own = (l.vore?.ways ?? []).find((x) => x.kind === kind) ?? {};
     const systems = (l.vore?.found?.kinds?.[KINDS.indexOf(kind)] ?? []).join(', ');
-    const note = avId() && ['sensor', 'tell'].some((f) => w[f] && !own[f]) ? notOn() : '';
+    const note = avId() && ['sensor', 'tell'].some((f) => picked(f) && !own[f]) ? notOn() : '';
     return card(toggle(NAME[kind], `They end up in your ${WHERE[kind]}.`, w.on, set('on')),
       avId() && (w.on || systems) && systemRow(systems),
       w.on && avId() && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Size slider'),
         el('span', { class: 'num' }, el('span', { class: `ellipsis${found ? ' mono' : ' warn'}`, title: found ?? '' }, found ?? 'None found'), btn(found ? 'Change' : 'Pick one', () => showTab('body')))),
       w.on && numberRow(['Biggest', 'How far your size slider goes.'], w.max, 10, 100, set('max'), '%'),
-      w.on && !own.system && (w.sensor || own.sensor) && toggle('Auto let out', 'When the sensor or toggle goes off again.', w.follow, set('follow')),
+      w.on && !own.system && (picked('sensor') || own.sensor) && toggle('Auto let out', 'When the sensor or toggle goes off again.', w.follow, set('follow')),
       w.on && kind === 'cock' && toggle('SPS eats', 'Whoever is all the way on your plug for 3 seconds.', w.sps, set('sps')),
       w.on && kind === 'cock' && el('p', { class: 'hint foot-note' }, `Digest someone and you cum ${nums().boost}x as much, a few times.${spsCock(integ) ? '' : ' Needs SPS stats and a cock on the Body page.'}`),
       note && el('p', { class: 'hint warn foot-note' }, note),
       w.on && advanced(`vore-${kind}`, false,
-        el('div', { class: 'row' }, el('span', {}, 'Eats by itself', el('span', { class: 'hint' }, 'When this sensor or toggle goes on.')),
-          pickButton(w.sensor, auto(own.system ?? own.sensor), { title: 'Sensor that eats someone', auto: 'None', fits: (p) => p.kind !== 'int' }, pick('sensor'))),
-        el('div', { class: 'row' }, el('span', {}, 'Tell another system', el('span', { class: 'hint' }, 'Set while someone is inside.')),
-          pickButton(w.tell, auto(own.tell), { title: 'Parameter to set', auto: 'None', fits: (p) => p.writable && p.name !== found }, pick('tell')))));
+        foundRow(['Eats by itself', 'When this sensor or toggle goes on.'], { key: `sensor.${kind}`, all: w.sensor, found: own.system ?? own.sensor, title: 'Sensor that eats someone', fits: (p) => p.kind !== 'int' }),
+        foundRow(['Tell another system', 'Set while someone is inside.'], { key: `tell.${kind}`, all: w.tell, found: own.tell, title: 'Parameter to set', fits: (p) => p.writable && p.name !== found })));
   }
 
   function cards(i, l) {
@@ -97,7 +95,7 @@ const vorePage = (() => {
         v.eaten.on && toggle('Show on panels', 'Never who.', v.eaten.show, eset('show')),
         v.eaten.on && (l.vore?.shows || v.eaten.prey_thing) && toggle('Move PreyThing', 'Shows your digestion, when Avatar Comms tells how far you are.', v.eaten.prey_thing, eset('prey_thing')),
         v.eaten.on && advanced('eaten', avId() && !l.vore?.me_sensor,
-          foundRow('Sensor', v.eaten.sensor, l.vore?.me_sensor, { title: 'Sensor that feels you got eaten', fits: (p) => p.kind !== 'int' }, eset('sensor')))),
+          foundRow('Sensor', { key: 'eaten', all: v.eaten.sensor, found: l.vore?.me_sensor, title: 'Sensor that feels you got eaten', fits: (p) => p.kind !== 'int' }))),
       chatboxLink('How many are inside, and for how long.')];
   }
 

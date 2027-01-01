@@ -426,11 +426,13 @@ pub struct MilkCfg {
     pub leak: bool,
     /// Its toggle; empty: found by name.
     pub leak_param: String,
+    /// What feels a hand or a mouth at the breasts; empty: that of a system we know.
+    pub sensor: String,
 }
 
 impl Default for MilkCfg {
     fn default() -> Self {
-        Self { on: false, who: KinkWho::Everyone, fill_h: 4, full_ml: 800, grow: true, max: 60, pregnant: true, leak: false, leak_param: String::new() }
+        Self { on: false, who: KinkWho::Everyone, fill_h: 4, full_ml: 800, grow: true, max: 60, pregnant: true, leak: false, leak_param: String::new(), sensor: String::new() }
     }
 }
 

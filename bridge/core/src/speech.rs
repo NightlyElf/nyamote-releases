@@ -11,6 +11,8 @@ mod backup;
 pub mod caption;
 mod listen;
 pub mod pack;
+#[cfg(any(windows, target_os = "linux"))]
+mod parakeet;
 pub mod phrases;
 pub mod size;
 #[cfg(any(windows, target_os = "linux"))]
@@ -63,6 +65,32 @@ pub struct SpeechSettings {
     /// More ways to spell them, from "Teach it": the phrase, and the spelling. Kept in a file of its own.
     #[serde(skip)]
     pub learned: Vec<(Kind, String, String)>,
+}
+
+/// A microphone of this PC.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Mic {
+    /// As the system knows it.
+    pub id: String,
+    pub name: String,
+}
+
+/// The microphones that are there now. It opens none of them.
+pub fn microphones() -> Vec<Mic> {
+    #[cfg(any(windows, target_os = "linux"))]
+    {
+        // On a thread of its own: Windows wants that set up in a way the window's threads may not be.
+        let look = || {
+            sound::init();
+            sound::mics().unwrap_or_else(|e| {
+                tracing::warn!("microphones: {e:#}");
+                Vec::new()
+            })
+        };
+        std::thread::spawn(look).join().unwrap_or_default()
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    Vec::new()
 }
 
 /// What has the microphone open.
@@ -151,6 +179,8 @@ pub enum SpeechEvent {
     State(State),
     /// The pack of a language, and how many MB are still to be downloaded.
     Pack(Lang, Pack, u32),
+    /// The same for the better recogniser.
+    Better(Pack, u32),
     /// Phrases with words the language pack doesn't know.
     Unknown(Vec<String>),
     /// One of the wearer's phrases.
@@ -211,9 +241,51 @@ pub struct SpeechLive {
     /// The same for the second language.
     pub pack2: Pack,
     pub mb2: u32,
+    /// The same for the better recogniser.
+    pub better: Pack,
+    pub better_mb: u32,
     pub unknown: Vec<String>,
     pub heard: Vec<Heard>,
     /// The language's usual phrases.
     pub count: Vec<&'static str>,
     pub close: Vec<&'static str>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What this PC has. Nothing is opened.
+    #[test]
+    #[ignore = "needs a sound card"]
+    fn the_microphones_here() {
+        let all = microphones();
+        println!("{} found, {} with a name", all.len(), all.iter().filter(|m| !m.name.is_empty()).count());
+        assert!(all.iter().all(|m| !m.id.is_empty()));
+    }
+
+    /// A picked microphone that isn't there: the default one is used.
+    #[test]
+    #[ignore = "needs a microphone"]
+    #[cfg(windows)]
+    fn a_missing_microphone_is_no_end() {
+        std::thread::spawn(|| {
+            sound::init();
+            let pcm = |id: &str| {
+                let mut s = sound::Sound::open(sound::Source::Mic(id)).unwrap();
+                let (start, mut n) = (std::time::Instant::now(), 0);
+                while start.elapsed().as_millis() < 700 {
+                    s.wait();
+                    n += s.pull().unwrap().len();
+                }
+                n
+            };
+            assert!(pcm("{0.0.1.00000000}.{00000000-0000-0000-0000-000000000000}") > 0 && pcm("nonsense") > 0);
+            for m in microphones() {
+                println!("{} samples", pcm(&m.id));
+            }
+        })
+        .join()
+        .unwrap();
+    }
 }

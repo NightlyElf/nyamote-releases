@@ -702,7 +702,7 @@ async function loadParams() {
 }
 
 /** Opens the list. Resolves the picked name, '' for "find it automatically", or null when closed. */
-async function pickParam({ title, value = '', auto = '', fits = () => true, sensor = null, skip = [] }) {
+async function pickParam({ title, value = '', auto = '', none = false, fits = () => true, sensor = null, skip = [] }) {
   await loadParams();
   document.querySelector('.ask-scrim')?.dispatchEvent(new Event('cancel'));
   const all = avatarParams.filter((p) => fits(p) && (p.name === value || !skip.includes(p.name)));
@@ -729,6 +729,7 @@ async function pickParam({ title, value = '', auto = '', fits = () => true, sens
       const known = avatarParams.some((p) => p.name === typed);
       list.replaceChildren(...[
         auto && !q && row(auto, 'Automatic', '', !value),
+        none && !q && row('Nothing', 'Leave it alone', NOTHING, value === NOTHING),
         ...found.slice(0, PICK_SHOWN).map((p) => row(p.name, `${sensor && p.sensor === sensor ? 'Suggested · ' : ''}${p.kind}`, p.name, p.name === value)),
         found.length > PICK_SHOWN && el('p', { class: 'hint' }, `${found.length - PICK_SHOWN} more. Search to find them.`),
         typed && !known && row(`Use "${typed}"`, avId() ? 'Not on this avatar' : '', typed, false),
@@ -739,7 +740,7 @@ async function pickParam({ title, value = '', auto = '', fits = () => true, sens
     const scrim = el('div', { class: 'ask-scrim', onclick: (e) => { if (e.target === scrim) done(null); } },
       el('div', { class: 'card ask pick', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
         el('h2', {}, title),
-        avId() && el('p', {}, `Parameters on ${avatarNow().name || (status.avatar_id ? 'the avatar you wear' : 'the avatar you wore last')}`),
+        avId() && el('p', {}, `${none ? 'Only for' : 'Parameters on'} ${avatarNow().name || (status.avatar_id ? 'the avatar you wear' : 'the avatar you wore last')}`),
         search, list,
         el('div', { class: 'acts' }, el('button', { onclick: () => done(null) }, 'Cancel'))));
     scrim.addEventListener('cancel', () => done(null));
@@ -785,12 +786,19 @@ function pickAvatar(title, skip = []) {
   });
 }
 
+/** What someone picks when nothing fits. The same in `picks.rs`. */
+const NOTHING = '-';
+
+/** What is picked for `key` on the avatar shown. `all` is from before each avatar had its own. */
+const pickOf = (i, key, all) => i.picks?.[avId()]?.[key] ?? all ?? '';
+
 /** The button that shows the chosen parameter and opens the list. */
 function pickButton(value, empty, opts, set) {
-  return el('button', { class: `small pick-btn${value ? ' mono' : ''}`, title: value || empty, onclick: async () => {
+  const text = value === NOTHING ? 'Nothing' : value || empty;
+  return el('button', { class: `small pick-btn${value && value !== NOTHING ? ' mono' : ''}`, title: text, onclick: async () => {
     const name = await pickParam({ ...opts, value });
     if (name !== null && name !== value) set(name);
-  } }, value || empty);
+  } }, text);
 }
 
 /** Why a chosen parameter does nothing right now, or ''. */
@@ -1074,14 +1082,16 @@ const INTEGS = [
       i.sleep.enabled && liveRow('Oyasumi\'s Status', 'live-asleep'))] },
   { id: 'leash', name: 'OSCLeash', group: 'avatar',
     on: (i) => i.leash.enabled,
-    state: (i, live) => !i.leash.enabled ? ['off', 'Off'] : ['ok', live.apps?.oscleash ? (live.leashed ? 'Pulled by OSCLeash' : 'The OSCLeash app walks you') : live.leashed ? 'Pulling' : 'Ready'],
-    cards: (i) => [card(
+    state: (i, live) => !i.leash.enabled ? ['off', 'Off'] : status?.avatar_id && !live.leash && !live.apps?.oscleash ? ['warn', 'No leash on this avatar'] : ['ok', live.apps?.oscleash ? (live.leashed ? 'Pulled by OSCLeash' : 'The OSCLeash app walks you') : live.leashed ? 'Pulling' : 'Ready'],
+    cards: (i, live) => [card(
       toggle('OSCLeash', 'No OSCLeash app needed. If it runs, it walks you instead :3',
         i.leash.enabled, (n, v) => { n.leash.enabled = v; }),
       i.leash.enabled && numberRow('Top speed', i.leash.strength, 1, 100, (n, v) => { n.leash.strength = v; }, '%'),
       i.leash.enabled && numberRow(['Slack', 'How far the leash stretches before you walk.'], i.leash.deadzone, 0, 90, (n, v) => { n.leash.deadzone = v; }, '%'),
       i.leash.enabled && numberRow(['Run past', 'You run when it stretches further.'], i.leash.run ?? 70, 1, 100, (n, v) => { n.leash.run = v; }, '%'),
-      i.leash.enabled && liveRow('Status', 'live-leash'))] },
+      i.leash.enabled && liveRow('Status', 'live-leash'),
+      i.leash.enabled && advanced('leash', avId() && !live.leash,
+        foundRow('Leash', { key: 'leash', all: i.leash.param, found: live.leash, title: 'Which leash pulls you', fits: (p) => p.kind === 'bool' && p.name.endsWith('_IsGrabbed') })))] },
   { id: 'height', name: 'Height', group: 'avatar',
     on: (i) => i.height.enabled,
     state: (i, live) => {
@@ -1400,7 +1410,7 @@ function lockCards(service, i, live) {
 /** What the settings pane is built from besides the settings. */
 function integShape(live) {
   return JSON.stringify([live.body?.who, live.body?.cock, live.vest, live.shockers_found ?? [], (live.toys ?? []).map((t) => t.id), live.locks ?? [], integSel === 'pregnancy' && pregShape(live),
-    integSel === 'speech' && speechShape(live), integSel === 'height' && [live.height?.jackal, live.height?.jackal_speed, live.height?.jackal_fine, avId(), (status?.looks ?? []).map((l) => l.id)], ['counters', 'sps'].includes(integSel) && [status?.avatar_id, avId(), (live.counters ?? []).map((c) => c.source)], integSel === 'robot' && [live.robot?.robot, live.robot?.light, live.robot?.color, avId()], integSel === 'sweat' && sweatPage.shape(live), integSel === 'musk' && muskPage.shape(live), integSel === 'sps' && [live.arousal?.found, live.sps?.effect, live.sps?.throb, live.sps?.erect, live.sps?.condom, status?.avatar_id, live.body?.suggest, live.body?.balls?.[0]],
+    integSel === 'speech' && speechShape(live), integSel === 'height' && [live.height?.jackal, live.height?.jackal_speed, live.height?.jackal_fine, avId(), (status?.looks ?? []).map((l) => l.id)], ['counters', 'sps'].includes(integSel) && [status?.avatar_id, avId(), (live.counters ?? []).map((c) => c.source)], integSel === 'robot' && [live.robot?.robot, live.robot?.light, live.robot?.color, avId()], integSel === 'leash' && [live.leash, avId()], integSel === 'arousal' && [live.arousal?.param, avId()], integSel === 'sweat' && sweatPage.shape(live), integSel === 'musk' && muskPage.shape(live), integSel === 'sps' && [live.arousal?.found, live.sps?.effect, live.sps?.throb, live.sps?.erect, live.sps?.condom, status?.avatar_id, live.body?.suggest, live.body?.balls?.[0]],
     integSel === 'vore' && [live.vore?.me_sensor, live.vore?.found, avId(), (live.vore?.ways ?? []).map((w) => [w.slider, w.sensor, w.tell])],
     integSel === 'kink' && kinkCards.shape(live)]);
 }
@@ -1517,10 +1527,8 @@ function counterCard(kind, title, hint, cfg, at, live) {
         }
       } }, 'Reset')),
     cfg.enabled && advanced(`counter-${kind}`, status?.avatar_id && !counterLive(live, kind)?.source,
-      el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Parameter'),
-        pickButton(cfg.param, 'Automatic', { title: `Parameter for ${title.toLowerCase()}`, sensor: kind,
-          auto: kind === 'thrust' ? 'Find it on the avatar (or SPS)' : 'Find it on the avatar' },
-          (v) => saveInteg((n) => { at(n).param = v.slice(0, 128); })))));
+      foundRow('Parameter', { key: kind, all: cfg.param, found: counterLive(live, kind)?.source, title: `Parameter for ${title.toLowerCase()}`, sensor: kind,
+        auto: kind === 'thrust' ? 'Find it on the avatar (or SPS)' : 'Find it on the avatar' })));
 }
 
 // --- SPS stats --------------------------------------------------------------
@@ -1570,34 +1578,48 @@ function spsCards(i, live) {
 function effectCard(i, found) {
   const c = i.adult.sps.effect, set = (f) => (n, v) => { n.adult.sps.effect[f] = v; };
   return card(toggle('Cum effect', 'Starts Thicc Water, or another toggle, when you finish.', c.on, set('on')),
-    c.on && c.param && !found && avId() && el('p', { class: 'hint warn foot-note' }, notOn()),
+    c.on && goneNote('cum', c.param, found),
     c.on && numberRow(['Lasts', 'How long the effect stays on.'], c.secs, 1, 60, set('secs'), 's'),
     c.on && cumRow(i, 'Cum effect'),
     c.on && toggle('By movement', 'A guess from how you move. It can be wrong.', c.auto, set('auto')),
     c.on && toggle('From my menu', 'Starting it there counts as one time, during a session.', c.count, set('count')),
     c.on && advanced('effect', avId() && !found,
-      foundRow('Toggle', c.param, found, { title: 'Toggle of the cum effect', auto: 'Find Thicc Water', fits: (p) => p.kind === 'bool' && p.writable }, set('param'))));
+      foundRow('Toggle', { key: 'cum', all: c.param, found, title: 'Toggle of the cum effect', auto: 'Find Thicc Water', fits: (p) => p.kind === 'bool' && p.writable })));
 }
 
-/** A row to pick a parameter, with what was found by itself. */
-function foundRow(name, value, found, opts, set) {
-  return el('div', { class: 'row' }, el('span', { class: 'dim' }, name),
-    pickButton(value, found ? `Automatic: ${found}` : avId() ? 'Automatic: none found' : 'Automatic', { auto: 'Find it on the avatar', ...opts }, (v) => saveInteg((n) => set(n, v.slice(0, 128)))));
+/** A row to pick a parameter for this avatar, with what was found by itself. `key`: what it is for, see `picks.rs`. */
+function foundRow(name, { key, all, found, ...opts }) {
+  const id = avId(), value = pickOf(integ, key, all);
+  const btn = pickButton(value, found ? `Automatic: ${found}` : id ? 'Automatic: none found' : 'Wear an avatar first', { auto: 'Find it on the avatar', none: true, ...opts }, (v) => saveInteg((n) => {
+    const mine = { ...n.picks?.[id] };
+    // An empty one stands against the one for all avatars.
+    if (v || all) mine[key] = v.slice(0, 128); else delete mine[key];
+    n.picks = { ...n.picks, [id]: mine };
+    if (!Object.keys(mine).length) delete n.picks[id];
+  }));
+  btn.disabled = !id;
+  const [title, hint] = [name].flat();
+  return el('div', { class: 'row' }, el('span', { class: hint ? '' : 'dim' }, title, hint && el('span', { class: 'hint' }, hint)), btn);
+}
+
+/** Says that what was picked isn't on this avatar. */
+function goneNote(key, all, found) {
+  const own = pickOf(integ, key, all);
+  return own && own !== NOTHING && !found && avId() && el('p', { class: 'hint warn foot-note' }, notOn());
 }
 
 /** What the cock does by itself: throb, and fill a condom. */
 function reactCard(i, live) {
   const r = i.adult.sps.reacts ?? {}, set = (f) => (n, v) => { n.adult.sps.reacts = { ...n.adult.sps.reacts, [f]: v }; };
   const moves = (p) => p.kind !== 'int' && p.writable;
-  const gone = (own, found) => own && !found && avId() && el('p', { class: 'hint warn foot-note' }, notOn());
   return card(toggle('Get hard', 'While someone touches or uses you, or a viewer runs your toy.', !!r.hard, set('hard')),
-    r.hard && gone(r.hard_param, live.erect),
+    r.hard && goneNote('hard', r.hard_param, live.erect),
     r.hard && el('p', { class: 'hint foot-note' }, i.adult.arousal?.enabled && status?.integrations?.arousal?.found ? 'Z Arousal does this by itself on this avatar.' : 'Soft again after a minute of nothing.'),
     toggle('Throb', 'When you get close: a guess from how long and fast someone rides you.', !!r.throb, set('throb')),
-    r.throb && gone(r.throb_param, live.throb),
+    r.throb && goneNote('throb', r.throb_param, live.throb),
     r.throb && el('p', { class: 'hint foot-note' }, 'Turn it off in your avatar\'s menu first.'),
     toggle('Condom fills', 'By how much you cum, while your avatar wears one.', !!r.condom, set('condom')),
-    r.condom && gone(r.condom_param, live.condom),
+    r.condom && goneNote('condom', r.condom_param, live.condom),
     r.condom && numberRow(['Full after', 'How often you finish in it.'], r.loads ?? 3, 1, 20, set('loads'), 'times'),
     r.condom && el('p', { class: 'hint foot-note' }, 'A bigger load fills it sooner.'),
     toggle('Balls empty', 'Smaller with each rope, back while you rest.', !!r.empty, set('empty')),
@@ -1605,9 +1627,9 @@ function reactCard(i, live) {
     r.empty && live.empties === 0 && el('p', { class: 'hint warn foot-note' }, 'Your balls slider is at 0, so nothing can shrink.'),
     r.empty && numberRow(['Empty size', 'How big they still are, of your own size.'], r.empty_size ?? 0, 0, 90, set('empty_size'), '%'),
     (r.hard || r.throb || r.condom) && advanced('react', avId() && ((r.hard && !live.erect) || (r.throb && !live.throb) || (r.condom && !live.condom)),
-      r.hard && foundRow('Erection', r.hard_param ?? '', live.erect, { title: 'Slider or toggle that makes it hard', fits: moves }, set('hard_param')),
-      r.throb && foundRow('Throb', r.throb_param ?? '', live.throb, { title: 'What makes it throb', fits: moves }, set('throb_param')),
-      r.condom && foundRow('Condom', r.condom_param ?? '', live.condom, { title: 'What fills the condom', fits: moves }, set('condom_param'))));
+      r.hard && foundRow('Erection', { key: 'hard', all: r.hard_param, found: live.erect, title: 'Slider or toggle that makes it hard', fits: moves }),
+      r.throb && foundRow('Throb', { key: 'throb', all: r.throb_param, found: live.throb, title: 'What makes it throb', fits: moves }),
+      r.condom && foundRow('Condom', { key: 'condom', all: r.condom_param, found: live.condom, title: 'What fills the condom', fits: moves })));
 }
 
 function robotCards(i, live) {
@@ -1616,8 +1638,8 @@ function robotCards(i, live) {
   const main = card(toggle('Robot support', 'Your robot\'s lights follow you. Works best with Torinyan\'s robots.', !!r.enabled, set('enabled')),
     r.enabled && avId() && !l.robot && speciesRow(i, 'Only works on a robot. Is this one? Pick that species.'),
     r.enabled && advanced('robot', l.robot && !l.light,
-      foundRow('Light', r.light_param ?? '', l.light, { title: 'Slider for the light', fits: slider }, set('light_param')),
-      foundRow('Color', r.color_param ?? '', l.color, { title: 'Slider for the color', fits: slider }, set('color_param'))));
+      foundRow('Light', { key: 'light', all: r.light_param, found: l.light, title: 'Slider for the light', fits: slider }),
+      foundRow('Color', { key: 'color', all: r.color_param, found: l.color, title: 'Slider for the color', fits: slider })));
   if (!r.enabled) return [main];
   const needs = (on, what) => (on ? '' : ` Needs ${what}.`);
   const a = i.adult;
@@ -1639,6 +1661,8 @@ const arousalText = (a) => (!a?.found ? unworn('Not on this avatar') : `${a.pct}
 function arousalCards(i) {
   const z = i.adult.arousal ?? {}, a = i.adult, set = (f) => (n, v) => { n.adult.arousal = { ...n.adult.arousal, [f]: v }; };
   const main = card(toggle('Z Arousal', 'Works with the Z Arousal Framework on your avatar.', !!z.enabled, set('enabled')), z.enabled && liveRow('Now', 'live-arousal'),
+    z.enabled && advanced('arousal', avId() && !status?.integrations?.arousal?.found,
+      foundRow('Arousal', { key: 'arousal', all: z.param, found: status?.integrations?.arousal?.param, title: 'Slider for how aroused you are', fits: (p) => p.kind === 'float' && p.writable })),
     z.enabled && el('p', { class: 'hint foot-note' }, '"Throb" in SPS stats and Robot support follow it too.'));
   if (!z.enabled) return [main];
   const needs = (on, what) => (on ? '' : ` Needs ${what}.`), cock = spsCock(i);
@@ -2210,7 +2234,7 @@ function speechText(s) {
 function packText(p) {
   p ??= {};
   if (p.is === 'ready') return 'Downloaded';
-  if (p.is === 'downloading') return `Downloading, ${p.n}%`;
+  if (p.is === 'downloading') return p.n === 100 ? 'Unpacking' : `Downloading, ${p.n}%`;
   return p.is === 'failed' ? `Didn't work: ${p.n}` : 'Not downloaded';
 }
 
@@ -2218,7 +2242,7 @@ function packText(p) {
 function speechShape(live) {
   const s = live?.speech ?? {};
   const t = live?.teach ?? {};
-  return [t.on, t.heard, t.learned, s.state?.is === 'unsupported', s.pack?.is, s.mb, s.pack2?.is, s.mb2, s.unknown, s.heard?.[0]?.at, s.heard?.length];
+  return [mics, s.better?.is, s.better_mb, t.on, t.heard, t.learned, s.state?.is === 'unsupported', s.pack?.is, s.mb, s.pack2?.is, s.mb2, s.unknown, s.heard?.[0]?.at, s.heard?.length];
 }
 
 /** One language and one download for everything that listens, and a switch for each of those. */
@@ -2402,7 +2426,7 @@ function meetAsks(s) {
 const captionSwitch = (i) => toggle('Live captions', 'Shows every word you say, uncensored, so deaf friends can read along.', i.chatbox.captions, (n, v) => { n.chatbox.captions = v; });
 
 function captionText(c, s) {
-  if (s?.pack?.is !== 'ready') return 'Needs the language pack';
+  if (s?.pack?.is !== 'ready' && !(integ?.speech.better && s?.better?.is === 'ready')) return 'Needs the language pack';
   const still = { no_vrchat: 'VRChat isn\'t running', muted: 'You are muted in VRChat', mute_unknown: 'Mute and unmute once in VRChat', safety: 'Paused: Safety mode is on' }[c?.still];
   if (c?.state?.is === 'failed') return c.state.why;
   return still ?? { loading: 'Starting', listening: 'Listening' }[c?.state?.is] ?? 'Not listening';
@@ -2414,10 +2438,33 @@ function chatboxLink(what) {
     el('button', { class: 'small', onclick: () => goTo('chatbox') }, 'Open Chatbox')));
 }
 
+/** The microphones of this PC, asked for when the page opens. */
+let mics = [], micsAt = 0;
+function loadMics() {
+  if (Date.now() - micsAt < 5000) return;
+  micsAt = Date.now();
+  invoke('microphones').then((list) => {
+    if (JSON.stringify(list ?? []) === JSON.stringify(mics)) return;
+    mics = list ?? [];
+    renderInteg();
+  }).catch(() => { /* The default one is still there. */ });
+}
+
+/** Which microphone everything here listens to. */
+function micRow(v) {
+  loadMics();
+  const gone = v.mic && !mics.some((m) => m.id === v.mic);
+  const row = selectRow(['Microphone', gone && mics.length ? 'Not connected, using the default one.' : ''], v.mic || '',
+    [['', 'Default'], ...mics.map((m) => [m.id, m.name]), ...(gone ? [[v.mic, v.mic_name || 'Your microphone']] : [])],
+    (n, id) => { n.speech.mic = id; n.speech.mic_name = mics.find((m) => m.id === id)?.name ?? (id ? n.speech.mic_name : ''); });
+  row.querySelector('select').addEventListener('pointerdown', loadMics);
+  return row;
+}
+
 function voiceCards(i, live) {
   const v = i.speech, s = live.speech ?? {};
   // One download at a time.
-  const busy = [s.pack, s.pack2].some((p) => p?.is === 'downloading');
+  const busy = [s.pack, s.pack2, s.better].some((p) => p?.is === 'downloading');
   const second = v.second !== v.lang && v.second;
   const name = (l) => SPEECH_LANGS.find(([id]) => id === l)?.[1] ?? l;
   const pack = (lang, p, mb, id) => [
@@ -2433,6 +2480,7 @@ function voiceCards(i, live) {
     }),
     v.enabled && selectRow('Second language', second || '', [['', 'None'], ...SPEECH_LANGS.filter(([id]) => id !== v.lang)], (n, lang) => { n.speech.second = lang || null; }),
     v.enabled && second && el('p', { class: 'hint foot-note' }, 'A backup for the first. Uses about twice the memory.'),
+    v.enabled && micRow(v),
     ...(v.enabled ? pack(v.lang, s.pack, s.mb, 'live-speech-pack') : []),
     ...(v.enabled && second ? pack(second, s.pack2, s.mb2, 'live-speech-pack2') : []),
     v.enabled && (s.pack?.is !== 'ready' || (second && s.pack2?.is !== 'ready')) && el('p', { class: 'hint foot-note' }, 'From github.com and alphacephei.com (Vosk).'))];
@@ -2443,8 +2491,14 @@ function voiceCards(i, live) {
     captionSwitch(i),
     i.chatbox.captions && openRow('chatbox', i.chatbox.enabled, 'Chatbox'),
     openRow('kink', !!(i.adult.kink?.enabled && i.adult.kink.words.on), 'Kinks', 'Trigger words are in Kinks.'),
-    liveRow('Microphone', 'live-mics'),
+    liveRow('In use', 'live-mics'),
     el('p', { class: 'hint foot-note' }, 'It opens only for what is on here. Speech recognition alone opens nothing.')));
+  cards.push(card(
+    toggle('Better captions', 'Far fewer wrong words in live captions. Knows 25 languages by itself.', v.better, (n, on) => { n.speech.better = on; }),
+    v.better && el('div', { class: 'row' }, el('span', { class: 'dim' }, 'Download'), el('span', { id: 'live-speech-better' }, packText(s.better))),
+    v.better && s.better?.is !== 'ready' && !busy && el('div', { class: 'row wrap' },
+      el('button', { class: 'small primary', onclick: () => invoke('download_better').catch(showIntegError) }, `Download (${s.better_mb} MB)`)),
+    v.better && el('p', { class: 'hint foot-note' }, 'Uses about 1 GB of memory while captions are on. Parakeet by NVIDIA (CC BY 4.0), from github.com.')));
   cards.push(cumCard(i, live));
   const lesson = teachCard(i, live);
   if (lesson) cards.push(lesson);
@@ -2707,6 +2761,7 @@ function renderLive() {
   set('live-teach', teachText(live.teach, live.speech));
   set('live-speech-pack', packText(live.speech?.pack));
   set('live-speech-pack2', packText(live.speech?.pack2));
+  set('live-speech-better', packText(live.speech?.better));
   set('meet-panel', meetKind() === 'panel' ? 'Stop' : 'Share');
   set('meet-partner', meetKind() === 'partner' ? 'Stop' : 'Start');
   drawPanels(live.meet?.panels ?? []);

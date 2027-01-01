@@ -146,7 +146,8 @@ impl Engine {
         w.wet = if ours { w.wet + (goal - w.wet).clamp(-secs / DRIES, secs / BUILDS) } else { 0.0 };
         let wet = w.wet * most;
         let live = SweatLive { param: w.live.param.clone(), auto, hidden, pct: (wet * 20.0).round() as u8 * 5 };
-        let new = live != w.live;
+        // Against what the window knows: the slider itself changes without us.
+        let new = live != self.status.integrations.sweat;
         w.live = live;
         let runs = wet >= 0.01;
         if new {

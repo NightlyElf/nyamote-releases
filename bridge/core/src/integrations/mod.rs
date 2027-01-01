@@ -56,6 +56,8 @@ pub struct IntegrationSettings {
     pub stream: StreamMode,
     /// The Streaming page: what tips, follows and chat commands may start.
     pub streaming: crate::stream::StreamSettings,
+    /// Parameters picked for one avatar, where the name was guessed wrong.
+    pub picks: crate::picks::Picks,
 }
 
 /// Hide people's names in the bridge window, for the ones who watch it on a stream.
@@ -232,25 +234,39 @@ pub struct LeashSettings {
     pub deadzone: u8,
     /// Stretch above this (1–100 %) runs; 100 never runs.
     pub run: u8,
+    /// What says that the leash is grabbed; empty: `Leash_IsGrabbed`.
+    pub param: String,
 }
 
 impl Default for LeashSettings {
     fn default() -> Self {
-        Self { enabled: false, strength: 50, deadzone: 15, run: 70 }
+        Self { enabled: false, strength: 50, deadzone: 15, run: 70, param: String::new() }
     }
 }
 
 /// Speech recognition on this PC, for the integrations that use it: each has its own switch
 /// (`height.voice`, `chatbox.captions`, `cum`, trigger words) that works only while this is on.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VoiceSettings {
     pub enabled: bool,
     pub lang: crate::speech::Lang,
     /// Listened for at the same time, and used when the first language heard nothing.
     pub second: Option<crate::speech::Lang>,
+    /// The microphone everything listens to, as the system knows it. Empty: the default one.
+    pub mic: String,
+    /// Its name, to show while it isn't there.
+    pub mic_name: String,
+    /// Use the better recogniser for the captions, once the wearer downloaded it.
+    pub better: bool,
     /// Phrases like "I'm cumming". Pregnancy, SPS stats and the cum effect each have a switch to use it.
     pub cum: crate::speech::SpeechSettings,
+}
+
+impl Default for VoiceSettings {
+    fn default() -> Self {
+        Self { enabled: false, lang: Default::default(), second: None, mic: String::new(), mic_name: String::new(), better: true, cum: Default::default() }
+    }
 }
 
 impl VoiceSettings {

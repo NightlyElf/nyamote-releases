@@ -23,6 +23,7 @@
   <script src="clash.js" defer></script>
   <script src="icons.js" defer></script>
   <script src="integ-icons.js" defer></script>
+  <script src="help.js" defer></script>
   <script src="find.js" defer></script>
   <script src="app.js" defer></script>
 </head>
@@ -263,7 +264,7 @@
       <section id="tab-integrations" class="view wide" hidden>
         <header class="page-h">
           <h1>Integrations</h1>
-          <p>Everything is off until you turn it on.</p>
+          <p>Everything is off until you turn it on. Hover an option to see what it does.</p>
         </header>
         <div id="integ-filters" class="filters" role="group" aria-label="Show"></div>
         <p id="integ-error" class="error" hidden></p>
@@ -463,13 +464,13 @@
           </div>
         </div>
 
-        <section id="blocked-card" class="card pad">
-          <div class="ch"><span>Blocked parameters <span id="blocked-n" class="dim normal"></span></span><button id="blocked-reload" class="link">Refresh</button></div>
-          <p class="hint">Never sent to the server. Blocked by mistake? Ask for a review.</p>
+        <details id="blocked-card" class="card fold">
+          <summary>Blocked parameters <span id="blocked-n" class="dim"></span></summary>
+          <div class="ch"><span class="hint">Never sent to the server. Blocked by mistake? Ask for a review.</span><button id="blocked-reload" class="link">Refresh</button></div>
           <p id="blocked-empty" class="empty-s">Nothing on this avatar is blocked.</p>
           <p id="blocked-error" class="error" hidden></p>
           <div id="blocked"></div>
-        </section>
+        </details>
       </section>
 
       <section id="tab-settings" class="view" hidden>

@@ -213,7 +213,6 @@ const kinkCards = (() => {
     return card(el('div', { class: 'row head' }, 'Feel it for real'),
       toggle('Toys', 'Pumps, milking, treats and commands each feel different.', f.on, put('feel', 'on')),
       f.on && numberRow('Strength', f.power, 1, 100, put('feel', 'power'), '%'),
-      f.on && note('Of your toy\'s own maximum. Air and suction toys squeeze as you swell or get milked.'),
       openRow('vest', v.enabled, 'Haptic vest', 'You can feel it on a haptic vest too.'),
       toggle('Pulse boost', 'A fast heart fills milk faster and raises arousal more.', p.on, put('pulse', 'on')),
       p.on && numberRow(['Resting pulse', 'Your heart rate when you sit still.'], p.rest, 40, 120, put('pulse', 'rest'), 'bpm'),
@@ -319,7 +318,7 @@ const kinkCards = (() => {
       await saveInteg((n) => save(n, to));
     } });
     input.checked = on;
-    return el('label', { class: 'row switch' }, el('span', {}, name, hint && el('span', { class: 'hint' }, hint)), input, el('span', { class: 'knob' }));
+    return el('label', { class: 'row switch' }, el('span', {}, name, hintLine(hint)), input, el('span', { class: 'knob' }));
   }
   const ANYONE = 'Anyone near you can set this off. Your own limits still hold.';
   const PANEL = 'Whoever you let touch your feet on a panel can do it. Your own limits still hold.';
@@ -400,7 +399,7 @@ const kinkCards = (() => {
       g.on && g.pulse > 0 && numberRow('From', g.pulse_at, 80, 200, set('pulse_at'), 'bpm'),
       g.on && row_(['Being worshipped', `Every minute.${k.feet.on ? '' : ' Needs Foot play.'}`], 'worship'),
       g.on && row_(['Stomping', `You stand on someone.${k.steps.on ? '' : ' Needs Footsteps.'}`], 'stomp'),
-      g.on && askedRow('Toys', `They follow each growth spurt.${i.height.spurts > 1 ? '' : ' Turn those on in Height.'}`, g.toys, 'Let growing run your toys?', 'Never from headpats. Your own limits still hold.', set('toys')),
+      g.on && askedRow('Toys', i.height.spurts > 1 ? 'They follow each growth spurt.' : stay('Turn on Growth spurts in Height first.'), g.toys, 'Let growing run your toys?', 'Never from headpats. Your own limits still hold.', set('toys')),
       g.on && g.toys && numberRow('Strength', g.power, 1, 100, set('power'), '%'));
   }
 

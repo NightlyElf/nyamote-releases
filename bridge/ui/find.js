@@ -12,12 +12,7 @@ const finder = (() => {
     return cards.flat().filter((c) => c instanceof Element).flatMap((c) => [...c.querySelectorAll('.row')]).map(nameOf).filter(Boolean);
   }
 
-  /** A row's name without its hint and value. */
-  function nameOf(row) {
-    const first = row.querySelector(':scope > span, :scope > label');
-    const own = [...(first ?? row).childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join('').trim();
-    return own.length > 1 && own.length < 60 ? own : '';
-  }
+  const { nameOf } = help;
 
   /** Scrolls until the row is in view. An integration's settings stick to the top, which scrollIntoView can't get past. */
   function reach(node) {

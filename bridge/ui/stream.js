@@ -371,7 +371,7 @@ const streamPage = (() => {
       saveInteg((n) => { n.streaming.level = to; });
     } }, ...LEVELS.map(([v, t]) => el('option', { value: v }, t)));
     allow.value = s.level;
-    return [card(el('div', { class: 'row' }, el('span', {}, 'Your stream may use', el('span', { class: 'hint' }, 'Never your locks.')), allow),
+    return [card(el('div', { class: 'row' }, el('span', {}, 'Your stream may use', stay('Never your locks.')), allow),
       order(s.level) > 0 && numberRow(['Most per stream', 'How often devices run, all together.'], s.most_devices, 1, 500, set('most_devices'), 'times')),
     ...s.actions.map((a) => actionCard(a, s)),
     el('div', { class: 'row foot' }, el('span', { class: 'hint' }, s.actions.length ? '' : 'Add one, then press Start on Live.'),

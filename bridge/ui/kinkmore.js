@@ -41,8 +41,7 @@ const kinkMore = (() => {
         numberRow('Wake up after', t.minutes, 1, 60, set('minutes'), 'min'),
         toggle('In heat', `Heat brings one.${k.heat.on ? '' : ' Needs Heat.'}`, t.heat, set('heat')),
         ...shows('trance', k, m, [['trance', 'Effect']]),
-        el('div', { class: 'row keep' }, el('span', { id: 'live-kink-trance', class: 'dim' }, '-'), btn(m.trance ? 'Wake' : 'Start', () => send({ do: 'trance', on: !live().trance }))),
-        note('Trigger words can start and end one too.')] : []));
+        el('div', { class: 'row keep' }, el('span', { id: 'live-kink-trance', class: 'dim' }, '-'), btn(m.trance ? 'Wake' : 'Start', () => send({ do: 'trance', on: !live().trance })))] : []));
   }
 
   function spankCard(i, k, m) {
@@ -76,9 +75,8 @@ const kinkMore = (() => {
       ...(s.on ? [numberRow('Stays', s.hours, 1, 24, set('hours'), 'hours'),
         toggle('Long hugs', '10 seconds mark you too.', s.hugs, set('hugs')),
         toggle('Show on panels', 'Viewers see it.', s.show, set('show')),
-        s.show && toggle('Their name', 'Ask your linked partner first.', s.names, set('names')),
+        s.show && toggle('Their name', stay('Ask your linked partner first.'), s.names, set('names')),
         !i.adult.sps.enabled && note('Finishes inside need SPS stats.', true),
-        note('It shows with any musk on your avatar.'),
         el('div', { class: 'row keep' }, el('span', { id: 'live-kink-scent', class: 'dim' }, '-'), btn('Wash off', () => send({ do: 'clean' })))] : []));
   }
 

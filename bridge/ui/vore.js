@@ -65,7 +65,7 @@ const vorePage = (() => {
       w.on && numberRow(['Biggest', 'How far your size slider goes.'], w.max, 10, 100, set('max'), '%'),
       w.on && !own.system && (picked('sensor') || own.sensor) && toggle('Auto let out', 'When the sensor or toggle goes off again.', w.follow, set('follow')),
       w.on && kind === 'cock' && toggle('SPS eats', 'Whoever is all the way on your plug for 3 seconds.', w.sps, set('sps')),
-      w.on && kind === 'cock' && el('p', { class: 'hint foot-note' }, `Digest someone and you cum ${nums().boost}x as much, a few times.${spsCock(integ) ? '' : ' Needs SPS stats and a cock on the Body page.'}`),
+      w.on && kind === 'cock' && !spsCock(integ) && el('p', { class: 'hint foot-note' }, 'To cum more after digesting: needs SPS stats and a cock on the Body page.'),
       note && el('p', { class: 'hint warn foot-note' }, note),
       w.on && advanced(`vore-${kind}`, false,
         foundRow(['Eats by itself', 'When this sensor or toggle goes on.'], { key: `sensor.${kind}`, all: w.sensor, found: own.system ?? own.sensor, title: 'Sensor that eats someone', fits: (p) => p.kind !== 'int' }),

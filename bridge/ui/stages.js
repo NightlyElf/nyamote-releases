@@ -32,8 +32,7 @@ const sweatPage = (() => {
       a.arousal?.enabled || a.sps.enabled ? toggle('Arousal', 'More as you get closer.', s.aroused, set('aroused')) : null,
       a.sps.enabled || a.thrust.enabled ? toggle('SPS pace', 'More the faster it goes.', s.pace, set('pace')) : null,
       a.kink?.enabled ? toggle('Heat', `While you are in heat.${needs(a.kink.heat.on, 'Heat in Kinks')}`, s.heat, set('heat')) : null,
-      a.kink?.enabled ? toggle('Tickling', `Someone tickles your feet.${needs(a.kink.feet.on, 'Foot play')}`, s.tickled, set('tickled')) : null,
-      el('p', { class: 'hint foot-note' }, 'The strongest one counts. It dries slowly after.'))];
+      a.kink?.enabled ? toggle('Tickling', `Someone tickles your feet.${needs(a.kink.feet.on, 'Foot play')}`, s.tickled, set('tickled')) : null)];
   }
 
   function draw(l) {
